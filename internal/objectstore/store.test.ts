@@ -1,0 +1,738 @@
+// Port of internal/objectstore/store_test.go (local store over a
+// real filesystem through the LocalFileSystem seam), plus Azure/GCS
+// store semantics over fake seam clients and SAS / signed-URL golden
+// vectors produced with the pinned Go SDKs (azblob v1.8.0,
+// cloud.google.com/go/storage v1.41.0).
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open as fsOpen,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { test } from "node:test";
+import { initConfigDefaults, resetConfigForTest } from "../../config/config.ts";
+import { FakeClock } from "../types/clock.ts";
+import { PortError, errorsIs } from "../types/errors.ts";
+import {
+  AzureResponseError,
+  AzureStore,
+  signBlobSas,
+  type AzureClient,
+  type AzureListPage,
+} from "./azure.ts";
+import {
+  GcsStore,
+  errObjectNotExist,
+  signedUrl,
+  type GcsClient,
+  type GcsListPage,
+  type GcsWriter,
+} from "./gcs.ts";
+import {
+  LocalNotExistError,
+  type LocalDirEntry,
+  type LocalFileHandle,
+  type LocalFileStat,
+  type LocalFileSystem,
+} from "./local.ts";
+import { withPrefix } from "./prefixed.ts";
+import { resetS3ConfigForTest } from "./s3.ts";
+import {
+  initObjectStore,
+  locationKind,
+  modeAzure,
+  modeGcs,
+  modeLocal,
+  modeS3,
+  open,
+  openDedicated,
+  openFeatureStore,
+  resetObjectStoreForTest,
+  resolveMode,
+  updatesLocation,
+  validateKey,
+  type Store,
+} from "./store.ts";
+
+const ctx = new AbortController().signal;
+
+// A real-filesystem LocalFileSystem: the platform client shape,
+// exercised here so local semantics are judged against an actual
+// directory tree, not a mock.
+let tempCounter = 0;
+class NodeLocalFileSystem implements LocalFileSystem {
+  private notExist(path: string): LocalNotExistError {
+    return new LocalNotExistError(`open ${path}: no such file or directory`);
+  }
+
+  private rethrow(path: string, err: unknown): never {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { code?: string }).code === "ENOENT"
+    ) {
+      throw this.notExist(path);
+    }
+    throw err;
+  }
+
+  async stat(path: string): Promise<LocalFileStat> {
+    try {
+      const info = await lstat(path);
+      return {
+        isDir: info.isDirectory(),
+        modTimeNs: BigInt(Math.round(info.mtimeMs)) * 1_000_000n,
+      };
+    } catch (err) {
+      this.rethrow(path, err);
+    }
+  }
+
+  async openRead(path: string): Promise<{
+    stream: ReadableStream<Uint8Array>;
+    modTimeNs: bigint;
+    close(): Promise<void>;
+  }> {
+    let info;
+    try {
+      info = await lstat(path);
+    } catch (err) {
+      this.rethrow(path, err);
+    }
+    const stream = Readable.toWeb(
+      createReadStream(path),
+    ) as ReadableStream<Uint8Array>;
+    return {
+      stream,
+      modTimeNs: BigInt(Math.round(info.mtimeMs)) * 1_000_000n,
+      close: async () => {
+        await stream.cancel().catch(() => undefined);
+      },
+    };
+  }
+
+  async mkdirAll(path: string, mode: number): Promise<void> {
+    await mkdir(path, { recursive: true, mode });
+  }
+
+  async createTemp(
+    dir: string,
+    prefix: string,
+  ): Promise<{ path: string; handle: LocalFileHandle }> {
+    for (;;) {
+      const path = join(dir, `${prefix}${process.pid}-${tempCounter++}`);
+      try {
+        const handle = await fsOpen(path, "wx", 0o600);
+        return {
+          path,
+          handle: {
+            write: async (chunk) => {
+              await handle.write(chunk);
+            },
+            sync: async () => {
+              await handle.sync();
+            },
+            close: async () => {
+              await handle.close();
+            },
+            chmod: async (mode) => {
+              await handle.chmod(mode);
+            },
+          },
+        };
+      } catch (err) {
+        if ((err as { code?: string }).code !== "EEXIST") {
+          throw err;
+        }
+      }
+    }
+  }
+
+  async remove(path: string): Promise<void> {
+    // os.Remove: unlinks a file, removes an empty directory.
+    try {
+      await rm(path, { recursive: false });
+    } catch (err) {
+      if ((err as { code?: string }).code === "ERR_FS_EISDIR") {
+        await rmdir(path);
+        return;
+      }
+      this.rethrow(path, err);
+    }
+  }
+
+  async removeAll(path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true });
+  }
+
+  async rename(oldPath: string, newPath: string): Promise<void> {
+    await rename(oldPath, newPath);
+  }
+
+  async readDir(path: string): Promise<LocalDirEntry[]> {
+    try {
+      const entries = await readdir(path, { withFileTypes: true });
+      return entries
+        .map((entry) => ({ name: entry.name, isDir: entry.isDirectory() }))
+        .sort((a, b) => (a.name < b.name ? -1 : 1));
+    } catch (err) {
+      this.rethrow(path, err);
+    }
+  }
+}
+
+const env = new Map<string, string>();
+function setupEnv(values: Record<string, string> = {}): void {
+  env.clear();
+  for (const [k, v] of Object.entries(values)) env.set(k, v);
+  resetConfigForTest();
+  initConfigDefaults((key) => env.get(key) ?? "");
+  resetObjectStoreForTest();
+  resetS3ConfigForTest();
+  initObjectStore({ localFs: new NodeLocalFileSystem() });
+}
+
+function bodyOf(content: string): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(content));
+      controller.close();
+    },
+  });
+}
+
+async function put(store: Store, key: string, content: string): Promise<void> {
+  await store.put(ctx, key, bodyOf(content));
+}
+
+async function read(store: Store, key: string): Promise<string> {
+  const file = await store.get(ctx, key);
+  assert.notEqual(file, null, key);
+  return new Response((file as NonNullable<typeof file>).reader).text();
+}
+
+async function tempDir(): Promise<string> {
+  return mkdtemp(join(tmpdir(), "objectstore-test-"));
+}
+
+test("openDedicated refuses the updates location", async () => {
+  const dir = await tempDir();
+  setupEnv({
+    STORAGE_MODE: "local",
+    LOCAL_BUCKET_BASE_PATH: dir,
+    LOCAL_ARCHIVE_DIR: dir,
+  });
+  assert.throws(
+    () => openDedicated(new Map([[modeLocal, "LOCAL_ARCHIVE_DIR"]])),
+    /dedicated directory/,
+  );
+
+  setupEnv({
+    STORAGE_MODE: "s3",
+    S3_BUCKET_NAME: "updates",
+    S3_ARCHIVE_BUCKET: "updates",
+  });
+  assert.throws(
+    () => openDedicated(new Map([[modeS3, "S3_ARCHIVE_BUCKET"]])),
+    /dedicated bucket/,
+  );
+});
+
+test("openDedicated requires a location", () => {
+  setupEnv({ STORAGE_MODE: "s3", S3_ARCHIVE_BUCKET: "" });
+  assert.throws(
+    () => openDedicated(new Map([[modeS3, "S3_ARCHIVE_BUCKET"]])),
+    /S3_ARCHIVE_BUCKET is not set/,
+  );
+});
+
+test("openFeatureStore reports sharing when allowed", async () => {
+  const dir = await tempDir();
+  setupEnv({
+    STORAGE_MODE: "local",
+    LOCAL_BUCKET_BASE_PATH: dir,
+    LOCAL_SOURCEMAPS_BASE_PATH: dir,
+  });
+  const [store, shares] = openFeatureStore(
+    new Map([[modeLocal, "LOCAL_SOURCEMAPS_BASE_PATH"]]),
+    true,
+  );
+  assert.equal(shares, true);
+  await put(store, "app/map", "{}");
+  assert.equal(await readFile(join(dir, "app", "map"), "utf8"), "{}");
+});
+
+test("local store roundtrip", async () => {
+  setupEnv();
+  const store = open(modeLocal, await tempDir());
+  await put(store, "2026/07/22/1-5.ndjson", '{"stream":"audit"}\n');
+  assert.equal(await store.exists(ctx, "2026/07/22/1-5.ndjson"), true);
+  assert.equal(
+    await read(store, "2026/07/22/1-5.ndjson"),
+    '{"stream":"audit"}\n',
+  );
+  assert.equal(await store.get(ctx, "2026/07/22/missing.ndjson"), null);
+  assert.equal(await store.exists(ctx, "2026/07/22/missing.ndjson"), false);
+});
+
+test("local store refuses escaping keys", async () => {
+  setupEnv();
+  const dir = await tempDir();
+  const store = open(modeLocal, dir);
+  await assert.rejects(
+    store.put(ctx, "../escape.ndjson", bodyOf("x")),
+    /invalid object key/,
+  );
+  await assert.rejects(stat(join(dirname(dir), "escape.ndjson")), /ENOENT/);
+  for (const key of ["", "/abs", "a\\b", "a/../b", ".."]) {
+    assert.throws(() => validateKey(key), PortError, key);
+  }
+  validateKey("a/b/c.js");
+  validateKey(".uploads/a.js");
+});
+
+test("local store lists and deletes like an object store", async () => {
+  setupEnv();
+  const dir = await tempDir();
+  const store = open(modeLocal, dir);
+  await put(store, "app/main/1/100/.check", "");
+  await put(store, "app/main/1/100/assets/a.png", "a");
+  await put(store, "app/main/1/200/.check", "");
+  await put(store, "app/cas/blob", "b");
+
+  assert.deepEqual(
+    [...((await store.list(ctx, "app/main/1/100/")) ?? [])].sort(),
+    ["app/main/1/100/.check", "app/main/1/100/assets/a.png"],
+  );
+  assert.deepEqual(
+    [...((await store.listPrefixes(ctx, "app/")) ?? [])].sort(),
+    ["cas", "main"],
+  );
+  assert.equal(await store.listPrefixes(ctx, "app/missing/"), null);
+  assert.equal(await store.list(ctx, "app/missing/"), null);
+
+  await store.copy(ctx, "app/cas/blob", "app/main/1/200/blob");
+  assert.equal(await read(store, "app/main/1/200/blob"), "b");
+  await assert.rejects(store.copy(ctx, "app/cas/absent", "app/elsewhere"));
+
+  await store.delete(ctx, "app/main/1/100/assets/a.png");
+  await assert.rejects(
+    stat(join(dir, "app", "main", "1", "100", "assets")),
+    /ENOENT/,
+  );
+  assert.equal(
+    await readFile(join(dir, "app", "main", "1", "100", ".check"), "utf8"),
+    "",
+  );
+
+  await store.deletePrefix(ctx, "app/main/1/200/");
+  assert.deepEqual(await store.listPrefixes(ctx, "app/main/1/"), ["100"]);
+});
+
+test("staged upload promotes to the CAS key only after verification", async () => {
+  setupEnv();
+  const store = open(modeLocal, await tempDir());
+  const staged = "app/main/1/100/.uploads/bundle.js";
+  const cas = "app/cas/abc123";
+  await put(store, staged, "bundle-bytes");
+  // Hash-verify reads the staged object back; the CAS key must not
+  // exist before promotion.
+  assert.equal(await read(store, staged), "bundle-bytes");
+  assert.equal(await store.exists(ctx, cas), false);
+  await store.copy(ctx, staged, cas);
+  await store.delete(ctx, staged);
+  assert.equal(await read(store, cas), "bundle-bytes");
+  assert.equal(await store.exists(ctx, staged), false);
+});
+
+test("interrupted local put leaves nothing at the key", async () => {
+  setupEnv();
+  const dir = await tempDir();
+  const store = open(modeLocal, dir);
+  const failing = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("partial"));
+      controller.error(new PortError("upload interrupted"));
+    },
+  });
+  await assert.rejects(store.put(ctx, "app/bundle.js", failing), /interrupted/);
+  assert.equal(await store.exists(ctx, "app/bundle.js"), false);
+  // No temp file is left behind in the target directory.
+  assert.deepEqual(await readdir(join(dir, "app")), []);
+});
+
+test("withPrefix keeps keys relative", async () => {
+  setupEnv();
+  const dir = await tempDir();
+  const store = withPrefix(open(modeLocal, dir), "tenant/");
+  await put(store, "app/cas/blob", "b");
+  assert.equal(
+    await readFile(join(dir, "tenant", "app", "cas", "blob"), "utf8"),
+    "b",
+  );
+  assert.deepEqual(await store.list(ctx, "app/"), ["app/cas/blob"]);
+  assert.deepEqual(await store.listPrefixes(ctx, "app/"), ["cas"]);
+  const inner = open(modeLocal, dir);
+  assert.equal(withPrefix(inner, ""), inner);
+});
+
+test("deletePrefix refuses the whole store", async () => {
+  setupEnv();
+  const dir = await tempDir();
+  const store = open(modeLocal, dir);
+  await put(store, "tenant/app/cas/blob", "b");
+  await assert.rejects(store.deletePrefix(ctx, ""), /refusing/);
+  await assert.rejects(store.deletePrefix(ctx, "/"), /refusing/);
+  await assert.rejects(
+    withPrefix(store, "tenant/").deletePrefix(ctx, ""),
+    /refusing/,
+  );
+  assert.equal(
+    await readFile(join(dir, "tenant", "app", "cas", "blob"), "utf8"),
+    "b",
+  );
+});
+
+test("local file permissions: dedicated private, updates readable", async () => {
+  const archiveDir = join(await tempDir(), "archive");
+  setupEnv({
+    STORAGE_MODE: "local",
+    LOCAL_BUCKET_BASE_PATH: await tempDir(),
+    LOCAL_ARCHIVE_DIR: archiveDir,
+  });
+  const archive = openDedicated(new Map([[modeLocal, "LOCAL_ARCHIVE_DIR"]]));
+  await put(archive, "2026/07/22/1-5.ndjson", "{}");
+  for (const dir of [archiveDir, join(archiveDir, "2026", "07", "22")]) {
+    assert.equal((await stat(dir)).mode & 0o777, 0o700, dir);
+  }
+  assert.equal(
+    (await stat(join(archiveDir, "2026", "07", "22", "1-5.ndjson"))).mode &
+      0o777,
+    0o600,
+  );
+
+  const updatesDir = await tempDir();
+  await put(open(modeLocal, updatesDir), "app/main/1/100/metadata.json", "{}");
+  assert.equal(
+    (await stat(join(updatesDir, "app", "main", "1", "100", "metadata.json")))
+      .mode & 0o777,
+    0o644,
+  );
+});
+
+test("local presignPut refuses; unknown mode throws; mode helpers", async () => {
+  setupEnv({ STORAGE_MODE: "gcs", GCS_BUCKET_NAME: "b" });
+  assert.equal(resolveMode(), modeGcs);
+  assert.equal(updatesLocation(modeGcs), "b");
+  assert.equal(locationKind(modeS3), "bucket");
+  assert.equal(locationKind(modeAzure), "container");
+  assert.equal(locationKind(modeLocal), "directory");
+  assert.throws(() => open("bogus", "x"), /objectstore: unknown mode "bogus"/);
+  await assert.rejects(
+    open(modeLocal, await tempDir()).presignPut(ctx, "k"),
+    /uploads go through the server's upload route/,
+  );
+  setupEnv({ STORAGE_MODE: "nonsense" });
+  assert.equal(resolveMode(), modeLocal);
+});
+
+// --- Azure ---
+
+function fakeAzureClient(overrides: Partial<AzureClient>): AzureClient {
+  const missing = async (): Promise<never> => {
+    throw new PortError("not implemented in fake");
+  };
+  return {
+    getProperties: missing,
+    downloadStream: missing,
+    uploadStream: missing,
+    deleteBlob: missing,
+    startCopyFromUrl: missing,
+    listBlobsFlat: missing,
+    listBlobsHierarchy: missing,
+    ...overrides,
+  };
+}
+
+const azureEnv = {
+  STORAGE_MODE: "azure",
+  AZURE_BLOB_CONTAINER_NAME: "updates",
+  AZURE_STORAGE_ACCOUNT_NAME: "devstoreaccount1",
+  AZURE_STORAGE_ACCOUNT_KEY:
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==",
+};
+const fixedNs = BigInt(Date.UTC(2026, 11, 31, 12, 0, 0)) * 1_000_000n;
+
+test("azure SAS golden vectors (read and create+write)", () => {
+  setupEnv(azureEnv);
+  initObjectStore({
+    localFs: new NodeLocalFileSystem(),
+    clock: new FakeClock({ wallNs: fixedNs }),
+  });
+  assert.equal(
+    signBlobSas("updates", "prefix/app-1/cas/hash", { read: true }, 15n * 60n * 1_000_000_000n),
+    "https://devstoreaccount1.blob.core.windows.net/updates/prefix/app-1/cas/hash?se=2026-12-31T12%3A15%3A00Z&sig=BGr3%2FWm%2B%2B33lF44kPSN3JHQQCmbNA8MdfUBBiVMXwcc%3D&sp=r&spr=https&sr=b&st=2026-12-31T11%3A55%3A00Z&sv=2026-06-06",
+  );
+  assert.equal(
+    signBlobSas("updates", "a b/c+d/é.js", { create: true, write: true }, 15n * 60n * 1_000_000_000n),
+    "https://devstoreaccount1.blob.core.windows.net/updates/a%20b/c+d/%C3%A9.js?se=2026-12-31T12%3A15%3A00Z&sig=6xqgjPI%2BbIAQ5lBV9Q4FL9G5RYv%2BLKCn6Df1cqMQb0s%3D&sp=cw&spr=https&sr=b&st=2026-12-31T11%3A55%3A00Z&sv=2026-06-06",
+  );
+});
+
+test("azure exists hides an unfinished copy; get/delete tolerate BlobNotFound", async () => {
+  setupEnv(azureEnv);
+  const notFound = new AzureResponseError("BlobNotFound", "BlobNotFound");
+  initObjectStore({
+    azureClient: fakeAzureClient({
+      getProperties: async (_ctx, _container, key) => {
+        if (key === "pending") return { copyStatus: "pending" };
+        if (key === "done") return { copyStatus: "success" };
+        if (key === "plain") return { copyStatus: null };
+        throw notFound;
+      },
+      downloadStream: async () => {
+        throw notFound;
+      },
+      deleteBlob: async () => {
+        throw notFound;
+      },
+    }),
+  });
+  const store = new AzureStore({ container: "updates" });
+  assert.equal(await store.exists(ctx, "pending"), false);
+  assert.equal(await store.exists(ctx, "done"), true);
+  assert.equal(await store.exists(ctx, "plain"), true);
+  assert.equal(await store.exists(ctx, "missing"), false);
+  assert.equal(await store.get(ctx, "missing"), null);
+  await store.delete(ctx, "missing");
+});
+
+test("azure copy polls until success and signs the source", async () => {
+  setupEnv(azureEnv);
+  const statuses: (string | null)[] = ["pending", null, "success"];
+  let sourceUrl = "";
+  initObjectStore({
+    clock: new FakeClock({ wallNs: fixedNs }),
+    sleep: async () => undefined,
+    azureClient: fakeAzureClient({
+      startCopyFromUrl: async (_ctx, _container, _key, url) => {
+        sourceUrl = url;
+        return { copyStatus: "pending" };
+      },
+      getProperties: async () => ({ copyStatus: statuses.shift() ?? "success" }),
+    }),
+  });
+  await new AzureStore({ container: "updates" }).copy(ctx, "app/cas/a", "app/cas/b");
+  assert.ok(sourceUrl.startsWith("https://devstoreaccount1.blob.core.windows.net/updates/app/cas/a?"));
+  assert.ok(sourceUrl.includes("sp=r"));
+});
+
+test("azure copy failure status and abort surface", async () => {
+  setupEnv(azureEnv);
+  initObjectStore({
+    clock: new FakeClock({ wallNs: fixedNs }),
+    sleep: async () => undefined,
+    azureClient: fakeAzureClient({
+      startCopyFromUrl: async () => ({ copyStatus: "failed" }),
+    }),
+  });
+  await assert.rejects(
+    new AzureStore({ container: "updates" }).copy(ctx, "a", "b"),
+    /copy a -> b finished with status failed/,
+  );
+
+  const controller = new AbortController();
+  initObjectStore({
+    clock: new FakeClock({ wallNs: fixedNs }),
+    azureClient: fakeAzureClient({
+      startCopyFromUrl: async () => ({ copyStatus: "pending" }),
+      getProperties: async () => ({ copyStatus: "pending" }),
+    }),
+  });
+  const copyPromise = new AzureStore({ container: "updates" }).copy(
+    controller.signal,
+    "a",
+    "b",
+  );
+  controller.abort();
+  await assert.rejects(copyPromise, /context canceled/);
+});
+
+test("azure presignPut carries the BlockBlob header; list paginates", async () => {
+  setupEnv(azureEnv);
+  const pages: AzureListPage[] = [
+    { names: ["app/a", null], nextMarker: "m1" },
+    { names: ["app/b"], nextMarker: null },
+  ];
+  initObjectStore({
+    clock: new FakeClock({ wallNs: fixedNs }),
+    azureClient: fakeAzureClient({
+      listBlobsFlat: async () => pages.shift() as AzureListPage,
+      listBlobsHierarchy: async () => ({
+        names: ["app/main/", "app/cas/"],
+        nextMarker: null,
+      }),
+    }),
+  });
+  const store = new AzureStore({ container: "updates" });
+  const req = await store.presignPut(ctx, "app/cas/hash");
+  assert.equal(req.method, "PUT");
+  assert.equal(req.headers?.get("x-ms-blob-type"), "BlockBlob");
+  assert.ok(req.url.includes("sp=cw"));
+  assert.deepEqual(await store.list(ctx, "app/"), ["app/a", "app/b"]);
+  assert.deepEqual(await store.listPrefixes(ctx, "app/"), ["main", "cas"]);
+});
+
+// --- GCS ---
+
+function fakeGcsClient(overrides: Partial<GcsClient>): GcsClient {
+  const missing = async (): Promise<never> => {
+    throw new PortError("not implemented in fake");
+  };
+  return {
+    attrs: missing,
+    newReader: missing,
+    newWriter: () => {
+      throw new PortError("not implemented in fake");
+    },
+    deleteObject: missing,
+    copyObject: missing,
+    listObjects: missing,
+    ...overrides,
+  };
+}
+
+test("gcs exists/get treat ErrObjectNotExist as absence; attrs error discarded", async () => {
+  setupEnv();
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      attrs: async () => {
+        throw errObjectNotExist;
+      },
+      newReader: async () => {
+        throw errObjectNotExist;
+      },
+    }),
+  });
+  const store = new GcsStore({ bucket: "b" });
+  assert.equal(await store.exists(ctx, "k"), false);
+  assert.equal(await store.get(ctx, "k"), null);
+
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      newReader: async () => bodyOf("data"),
+      attrs: async () => {
+        throw new PortError("attrs unavailable");
+      },
+    }),
+  });
+  const file = await store.get(ctx, "k");
+  assert.notEqual(file, null);
+  assert.equal(await new Response(file?.reader).text(), "data");
+  // Zero time, as Go leaves it when Attrs fails.
+  assert.equal(file?.createdAt, -62135596800000000000n);
+});
+
+test("gcs put closes the writer on copy error and rethrows it", async () => {
+  setupEnv();
+  let closed = false;
+  const writer: GcsWriter = {
+    write: async () => undefined,
+    close: async () => {
+      closed = true;
+    },
+  };
+  initObjectStore({
+    gcsClient: fakeGcsClient({ newWriter: () => writer }),
+  });
+  const failing = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new PortError("source broke"));
+    },
+  });
+  await assert.rejects(new GcsStore({ bucket: "b" }).put(ctx, "k", failing), /source broke/);
+  assert.equal(closed, true);
+});
+
+test("gcs deletePrefix bounds concurrency and first error cancels siblings", async () => {
+  setupEnv();
+  let running = 0;
+  let maxRunning = 0;
+  const seenSignals: AbortSignal[] = [];
+  initObjectStore({
+    concurrencyLimit: 2,
+    gcsClient: fakeGcsClient({
+      listObjects: async (): Promise<GcsListPage> => ({
+        items: ["a", "b", "c", "d", "e"].map((name) => ({ name, prefix: "" })),
+        nextPageToken: null,
+      }),
+      deleteObject: async (signal, _bucket, key) => {
+        seenSignals.push(signal);
+        running++;
+        maxRunning = Math.max(maxRunning, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        if (key === "b") {
+          throw new PortError("delete b: refused");
+        }
+      },
+    }),
+  });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).deletePrefix(ctx, "app/"),
+    /delete b: delete b: refused|refused/,
+  );
+  assert.ok(maxRunning <= 2, `maxRunning=${maxRunning}`);
+  assert.ok(seenSignals.some((signal) => signal.aborted));
+});
+
+test("gcs signed URL golden vectors", async () => {
+  setupEnv();
+  const privateKey = await readFile(
+    new URL("../../test/keys/private-key-cloudfront-test.pem", import.meta.url),
+    "utf8",
+  );
+  // Go vector: X-Goog-Date 20261231T142641Z, X-Goog-Expires 207198.
+  const clockNs = BigInt(Date.UTC(2026, 11, 31, 14, 26, 41)) * 1_000_000n;
+  initObjectStore({
+    clock: new FakeClock({ wallNs: clockNs }),
+    gcsCredentials: {
+      clientEmail: "svc@project.iam.gserviceaccount.com",
+      privateKey,
+    },
+  });
+  assert.equal(
+    await signedUrl("test-bucket", "prefix/app-1/cas/hash", "GET", "", 207198n * 1_000_000_000n),
+    "https://storage.googleapis.com/test-bucket/prefix/app-1/cas/hash?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%40project.iam.gserviceaccount.com%2F20261231%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261231T142641Z&X-Goog-Expires=207198&X-Goog-Signature=2ffe5225aa1778c7ca384ddbc3de054d7a27306a86c7000bd3cee2e865b3a54bd63107416165507ec6aed1d0cd89f3442d4658a1f9d0179fcb2605b8736a75975675c05d938cf39b4c0ef37681c2acc27d60b1482b45bd1e8b871c37db7e09836eda05cbe481eae491de45b20100e37e000381353aa3e13508efb943b0f6326fc3385d5b1802f19fb907b372d298eb26378fcd0a272511c6ef664caf0f94e59e5b1d474600230da74ab552f6afd5ad555dd9e8566fa31f7e66bab2568668fa1823fd86554648190dd6427777261645b16be3e828cd7ef9c3c7f5d06e111cf3c8931a4ee516cbb3051fa7068c7d73e6338b9f7128575b59da6c1131f58174fb91&X-Goog-SignedHeaders=host",
+  );
+  assert.equal(
+    await signedUrl("test-bucket", "x/y.js", "PUT", "application/json", 207198n * 1_000_000_000n),
+    "https://storage.googleapis.com/test-bucket/x/y.js?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%40project.iam.gserviceaccount.com%2F20261231%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261231T142641Z&X-Goog-Expires=207198&X-Goog-Signature=497ec9c801a9cc3ffac262977a533f9adc6dbaf8fad19bbdba4f5fc83ce4eafb399165a340b4e1b677ec915716bec5c9ee5225e4f074e9f42c7814cce409693d2072986256b6173db8371265d732f7f010687677758185ee73df9c00a292512df98cd4f9b683b0d9ed81ff6bbbdc766448bfcc91e41c502ed9d95f9a91a81f34138400c14dc119899bb8f6797ab38373098dead633bc06bb25f6d8c77b1649b00d0af1bdf38684f824c79b65e5b4aa489c4475457214d8540c01b692ae9713d4eca2131eac054d334c933e0b748a3d5f27d60bde90906254d04b8aef17406f1d5126f74f1d574e6fd3c87dbc8eb981dc60f282ad35f20aafddf0b3cb3e5af833&X-Goog-SignedHeaders=content-type%3Bhost",
+  );
+});
+
+test("gcs presignPut wraps credential failures; sentinel identity", async () => {
+  setupEnv({ GOOGLE_APPLICATION_CREDENTIALS_B64: "" });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).presignPut(ctx, "k"),
+    /error generating signed URL: GOOGLE_APPLICATION_CREDENTIALS_B64 not set/,
+  );
+  assert.ok(errorsIs(errObjectNotExist, errObjectNotExist));
+  // A chmod/writeFile smoke check that the seam helpers are real FS.
+  const dir = await tempDir();
+  await writeFile(join(dir, "x"), "y");
+  await chmod(join(dir, "x"), 0o600);
+});
