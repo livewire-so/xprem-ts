@@ -731,6 +731,9 @@ test("OutputOf matches Go partial decode and warnings omitempty", () => {
 
 test("tracker records ordered snapshots, logs persistence failure, and continues", async (t) => {
   const messages: unknown[][] = [];
+  // Bun runs test files in one process; another file may have captured
+  // config defaults already (handlers.test.ts inits at module load).
+  resetConfigForTest();
   initConfigDefaults(() => "", {
     logger: {
       printf: (...args) => { messages.push(args); },
