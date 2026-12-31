@@ -177,8 +177,12 @@
       "loc": 7728
     },
     "pending": {
-      "files": 820,
-      "loc": 187555
+      "files": 819,
+      "loc": 187473
+    },
+    "stub": {
+      "files": 1,
+      "loc": 82
     }
   },
   "packages": {

@@ -396,7 +396,7 @@ apps/example-app/scripts/trust_local_certs.js	apps/example-app/scripts/trust_loc
 apps/example-app/tsconfig.json	apps/example-app/tsconfig.json	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 apps/example-app/yarn.lock	apps/example-app/yarn.lock	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 apps/updates-debugger/.gitignore	apps/updates-debugger/.gitignore	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
-cmd/api/main.go	cmd/api/main.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+cmd/api/main.go	cmd/api/main.ts	stub	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-4 skeleton: env load, boot probe handler, composition-root placeholder; migrations/router not wired, graceful shutdown pending D-8 (docs/porting/stage4-slice.md)
 config/apps.go	config/apps.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 config/apps_test.go	config/apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 config/config.go	config/config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	

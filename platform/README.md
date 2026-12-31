@@ -1,0 +1,91 @@
+# platform/: runtime implementations behind mirrored interfaces
+
+Stage-4 skeleton. This directory holds the runtime-specific
+implementations; `cmd/api/*.ts` holds the thin entry points that wire
+them. No implementation lives here yet — this file freezes the
+structure and the isolation rules so stage-5 fan-out has exactly one
+place to put each runtime difference. The per-runtime Postgres
+driver decision (PORTING.md D-4) is owned by the stage-4 shard A
+document and is referenced, not restated, here; this file describes
+only where the chosen driver will sit.
+
+## Isolation rules (PORTING.md sections 1 and 12)
+
+- Runtime-specific code lives only in `platform/<runtime>/` and
+  `cmd/api/*.ts`. Mirrored code (the tree-mirrored packages outside
+  those two places) uses web-standard APIs only: `Request`/`Response`,
+  `crypto.subtle`, `TextEncoder`, `URL`, `AbortSignal`, `fetch`.
+- Mirrored code never imports `platform/<runtime>/`. It depends on an
+  interface owned by the consuming package (or the stage-4 frozen
+  interface home); the composition root in the entry point constructs
+  the platform implementation and injects it. Platform code may
+  import mirrored types; the reverse direction is a lint failure.
+- Partial-compatibility layers are not a portability strategy:
+  `nodejs_compat`, `npm:` specifiers, and Bun's Node surface each
+  prove themselves per API in `conformance` before use.
+- A platform implementation must not change observable behavior
+  behind the interface: same bytes, same errors (translated to the
+  section 5 sentinels at the same layer Go translates them), same
+  retry and duplicate-execution contracts. A capability a runtime
+  cannot provide is recorded in `docs/porting/compatibility.md` with
+  a reason, never silently emulated where durability or atomicity is
+  observable (section 15).
+- Injected clock/RNG/ID sources (section 8) are constructed here or
+  in the entry point and passed in; mirrored code never reads a
+  clock, RNG, or UUID source directly.
+
+## Layout
+
+```
+platform/
+  README.md          this file
+  node/              Node.js implementations (node:* allowed)
+  bun/               Bun implementations (web-standard first)
+  workers/           Cloudflare Workers (bindings, waitUntil)
+  vercel/            Vercel Node functions
+  supabase-edge/     Supabase Edge Functions (Deno web-standard surface)
+```
+
+Directories are created with their first implementation, not before;
+an empty directory is not evidence of support. Forbidden/allowed API
+sets per directory are the table in PORTING.md section 12, encoded by
+the lint gate.
+
+## Wiring table
+
+Structure only: which slot each runtime fills, not which library
+fills it. Driver selection is D-4 (shard A document); the queue
+replacement is D-10; Redis-vs-local cache availability per runtime
+is D-18; bounded-memory hashing on edge is D-9.
+
+| Slot | Node | Bun | Workers | Vercel | Supabase Edge |
+|---|---|---|---|---|---|
+| Entry point | `cmd/api/main.ts` (node:http adapter) | `cmd/api/bun.ts` (`Bun.serve`) | `cmd/api/workers.ts` (fetch + scheduled) | `cmd/api/vercel.ts` (Node function, fetch form) | `cmd/api/supabase-edge.ts` (`Deno.serve`) |
+| Postgres driver | `platform/node/` implementation of the repository executor interface; driver per D-4 | `platform/bun/`; driver per D-4 | `platform/workers/` via Hyperdrive/connect; driver per D-4 | `platform/vercel/`; driver per D-4 | `platform/supabase-edge/` via Supavisor pooler; driver per D-4 |
+| Object storage | local filesystem + S3/GCS/Azure clients behind the object-store interface | same interface; local filesystem allowed | R2 binding or S3-compatible client; no filesystem persistence | S3/GCS/Azure clients; no filesystem persistence | S3-compatible client; no filesystem persistence |
+| Cache | in-memory local cache; Redis implementation where configured (D-18) | same | runtime-appropriate implementation behind the cache interface (D-18) | same | same |
+| Cron / jobs host | in-process scheduler in the entry composition | in-process scheduler | cron triggers -> `scheduled` handler | platform cron -> HTTP invocation | pg_cron / scheduled invocation |
+| Clock / RNG / ID | `systemClock` (`internal/types/clock.ts`) injected by entry | same | same | same | same |
+| Secrets / key storage | env, files, DB-sealed, cloud secret managers behind the key-store interface | same | bindings/secrets + DB-sealed | env + DB-sealed | env + DB-sealed |
+| Filesystem features | local object store, key files, dashboard assets | same | routed through object storage or unavailable per compatibility table | same | same |
+
+Job definitions are identical on every runtime; only the executing
+host differs (`docs/porting/compatibility.md`, intentional
+differences). The same holds for the probe contract: every entry
+point serves the boot state (`/hc` 200, `/ready` 503 with
+`Retry-After: 15`) until its composition root completes, or records
+the difference.
+
+## What does not belong here
+
+- Domain logic. Bucketing, signing, rollout, publishing, and every
+  other mirrored behavior live in the mirrored packages; a platform
+  file that branches on domain state is a defect.
+- Clean-room replacements for excluded functionality. Those sit at
+  the mirrored interface points, fail closed (PORTING.md section
+  12), and are selected by the composition root like any other
+  dependency; they are not a runtime difference.
+- Configuration parsing. Env keys, defaults, and validation belong
+  to the `config` package port; the entry point only supplies the
+  raw environment (process env, bindings, function env) and the
+  pre-dotenv snapshot the capture-order rule requires.
