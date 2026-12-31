@@ -23,6 +23,7 @@ go_path	ts_path	status	license	difficulty	divergence	last_synced_sha	notes
 .github/img/logos/supabase.svg	.github/img/logos/supabase.svg	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 .github/img/observe-metrics.png	.github/img/observe-metrics.png	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 .github/img/observe-overview.png	.github/img/observe-overview.png	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
+	.github/workflows/conformance.yml	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
 .github/workflows/create-tag.yml	.github/workflows/create-tag.yml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 	.github/workflows/porting-boundary.yml	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 .github/workflows/promote-latest.yml	.github/workflows/promote-latest.yml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -1106,6 +1107,18 @@ mcp.json	mcp.json	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c
 	platform/workers/postgres.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/workers/redisSocket.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 prometheus.yml	prometheus.yml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
+	scripts/conformance/README.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/eoas-e2e.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/lib.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/mixed.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/periodic.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/redis.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/runtime.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/streaming-worker.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/streaming-workers.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/streaming.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/suite.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
+	scripts/conformance/vercel-shim.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 conformance harness; black-box gate, no upstream file counterpart
 	scripts/porting/async-inventory.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 async-inventory lint gate
 	scripts/porting/check-async-inventory.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 async-inventory lint gate
 	scripts/porting/check-async-inventory.test.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 async-inventory lint gate

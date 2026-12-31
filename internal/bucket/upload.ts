@@ -17,7 +17,6 @@ import {
   closeBucketFile,
   copyObject,
   detachedContext,
-  readAllBytes,
   requireBucket,
   requireObjectStore,
   requireReader,
@@ -505,10 +504,22 @@ export async function checkObjectHash(
   }
   const reader = requireReader(file);
   try {
-    // hashCheckedReader releases its lock on the underlying reader
-    // at EOF/error, so the close below can cancel it instead of
-    // rejecting on a locked stream and leaking the descriptor.
-    await readAllBytes(hashCheckedReader(reader, hash));
+    // Drain chunk by chunk, discarding bytes: the verified blob can
+    // be arbitrarily large and buffering it would break the
+    // bounded-memory rule for edge runtimes (D-9). The mismatch
+    // error surfaces at EOF, exactly as a full read would surface
+    // it. hashCheckedReader releases its lock on the underlying
+    // reader at EOF/error, so the close below can cancel it instead
+    // of rejecting on a locked stream and leaking the descriptor.
+    const checked = hashCheckedReader(reader, hash).getReader();
+    try {
+      for (;;) {
+        const { done } = await checked.read();
+        if (done) break;
+      }
+    } finally {
+      checked.releaseLock();
+    }
   } finally {
     await closeBucketFile(file);
   }
