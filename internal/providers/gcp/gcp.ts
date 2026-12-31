@@ -3,112 +3,80 @@
 // No Google SDK dependency is added: V4 signed URLs are implemented here
 // (GOOG4-RSA-SHA256 canonical request verified against the Go storage
 // SDK's signature; RSA signing is a WebCrypto boundary, so signedUrl is
-// async). The storage data-plane client sits behind the GcsClient seam.
-// TODO(port): GCS object operations behind the GcsClient seam (OAuth2 +
-// JSON/XML REST), Application Default Credentials beyond
-// GOOGLE_APPLICATION_CREDENTIALS_B64 (metadata server, gcloud ADC file),
-// or a recorded dependency decision for a Google SDK. Until the seam is
-// injected, getClient fails closed instead of handing out a placeholder
-// client that only fails at first use.
+// async). Object operations use the GCS JSON API.
 
 import { getEnv } from "../../../config/config.ts";
 import { sha256Hex } from "../../gostd/crypto_sha256.ts";
-import { base64StdDecode } from "../../gostd/encoding_base64.ts";
+import { base64RawUrlEncode, base64StdDecode } from "../../gostd/encoding_base64.ts";
 import { jsonUnmarshal } from "../../gostd/encoding_json.ts";
 import { bytesToHex } from "../../gostd/crypto_sha256.ts";
 import { sprintf } from "../../gostd/fmt.ts";
 import { queryEscape } from "../../gostd/net_url.ts";
 import { fields, utf8Bytes } from "../../gostd/strings.ts";
-import { formatRFC3339Nano } from "../../gostd/time.ts";
+import { formatRFC3339Nano, parseRFC3339Nano, zeroTime } from "../../gostd/time.ts";
+import { parseRSAPrivateKeyPEM } from "../../crypto/crypto.ts";
 import { systemClock, type Clock } from "../../types/clock.ts";
 import { PortError } from "../../types/errors.ts";
 
-// GcsClient is the storage.Client surface this package hands out. The
-// credentials JSON carries the service-account private key, so it is
-// held in a private field and never exposed as a readable property:
-// callers get hasCredentials only, and the objectstore shard must take
-// a signing/token method here when it lands, not the raw JSON.
-// TODO(port): credential-consuming operations on GcsClient (objectstore
-// shard), without re-exposing the raw credentials JSON
-export class GcsClient {
-  #credentialsJson: Uint8Array | null;
-
-  constructor(credentialsJson: Uint8Array | null) {
-    // Copy: the caller must not retain a mutable alias to the key bytes.
-    this.#credentialsJson =
-      credentialsJson === null ? null : new Uint8Array(credentialsJson);
-  }
-
-  // True when explicit credentials JSON was supplied; false is
-  // Application Default Credentials (option.WithCredentialsJSON absent
-  // in Go).
-  get hasCredentials(): boolean {
-    return this.#credentialsJson !== null;
-  }
+export interface GoogleFetchInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array<ArrayBuffer>;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
 }
 
-function unimplementedClient(): GcsClient {
-  throw new PortError(
-    "TODO(port): GCS data-plane client is not implemented; inject " +
-      "newClient through initGcpProvider (stage-5 integration)",
-  );
-}
+type GoogleFetch = (url: string, init?: GoogleFetchInit) => Promise<Response>;
+type AuthFetch = (url: string, init?: Omit<GoogleFetchInit, "body"> & { body?: string }) => Promise<Response>;
 
-export interface GcpProviderDeps {
+export interface GcpAuthDeps {
   clock?: Clock;
-  newClient?: (credentialsJson: Uint8Array | null) => GcsClient;
+  fetch?: AuthFetch;
+  // The platform supplies filesystem access and the well-known path
+  // for its user (including CLOUDSDK_CONFIG, where applicable).
+  readFile?: (path: string, signal: AbortSignal) => Promise<string | Uint8Array | null>;
+  adcFilePath?: string;
 }
 
-let deps: Required<GcpProviderDeps> = {
-  clock: systemClock,
-  newClient: unimplementedClient,
-};
+export interface GcpTransportDeps extends GcpAuthDeps {
+  fetch?: GoogleFetch;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  random?: () => number;
+}
+
+export interface GcpProviderDeps extends GcpTransportDeps {
+  newClient?: (credentialsJson: Uint8Array | null) => ConfiguredGcsClient;
+}
+
+let deps: GcpProviderDeps = {};
+let clients = new WeakMap<GcpTransportDeps, ConfiguredGcsClient | PortError>();
+const defaultTransport: GcpTransportDeps = {};
 
 export function initGcpProvider(next: GcpProviderDeps): void {
-  deps = {
-    clock: next.clock ?? systemClock,
-    newClient: next.newClient ?? unimplementedClient,
-  };
-  gcsClient = null;
-  gcsClientErr = null;
-  gcsClientInitialized = false;
+  deps = { ...next };
+  clients = new WeakMap();
 }
 
 export function gcpProviderClock(): Clock {
-  return deps.clock;
+  return deps.clock ?? systemClock;
 }
 
-let gcsClient: GcsClient | null = null;
-let gcsClientErr: PortError | null = null;
-let gcsClientInitialized = false;
-
-export function getClient(): GcsClient {
-  if (!gcsClientInitialized) {
-    gcsClientInitialized = true;
-    try {
-      const credentialsJson = clientOptions();
-      try {
-        gcsClient = deps.newClient(credentialsJson);
-      } catch (err) {
-        throw new PortError(
-          sprintf(
-            "error initializing GCS client: %v",
-            err instanceof Error ? err.message : String(err),
-          ),
-          { causes: [err] },
-        );
-      }
-    } catch (err) {
-      gcsClientErr =
-        err instanceof PortError
-          ? err
-          : new PortError(String(err), { causes: [err] });
-    }
+export function getClient(options: GcpTransportDeps = defaultTransport): ConfiguredGcsClient {
+  const existing = clients.get(options);
+  if (existing instanceof PortError) throw existing;
+  if (existing !== undefined) return existing;
+  try {
+    const credentials = clientOptions();
+    const client = deps.newClient === undefined
+      ? new GcsClient(credentials, { ...deps, ...options })
+      : deps.newClient(credentials);
+    clients.set(options, client);
+    return client;
+  } catch (err) {
+    const failure = err instanceof PortError ? err : new PortError("error initializing GCS client");
+    clients.set(options, failure);
+    throw failure;
   }
-  if (gcsClientErr !== null) {
-    throw gcsClientErr;
-  }
-  return gcsClient as GcsClient;
 }
 
 // clientOptions authenticates with GOOGLE_APPLICATION_CREDENTIALS_B64 when
@@ -177,6 +145,7 @@ export function loadGoogleCreds(): GoogleCreds {
       { causes: [err] },
     );
   }
+  parsed = responseObject(parsed, "parse GOOGLE_APPLICATION_CREDENTIALS");
   const c = new GoogleCreds({
     clientEmail:
       typeof parsed["client_email"] === "string" ? parsed["client_email"] : "",
@@ -190,12 +159,11 @@ export function loadGoogleCreds(): GoogleCreds {
         : "",
     type: typeof parsed["type"] === "string" ? parsed["type"] : "",
   });
-  // TODO(port): an authorized_user credentials JSON (client_id /
-  // client_secret / refresh_token, no client_email/private_key) is
-  // accepted by the Go SDK through clientOptions but cannot sign URLs
-  // or mint JWTs here; it fails the check below exactly as Go's
-  // loadGoogleCreds does. The refresh-token flow belongs to the ADC
-  // work in secretmanager.ts.
+  // Go calls storage.SignedURL directly with the base64 key. Its
+  // signing path never delegates to a storage client or IAM signBlob.
+  if (c.type === "authorized_user") {
+    throw new PortError("authorized_user credentials cannot sign GCS URLs");
+  }
   if (c.clientEmail === "" || c.privateKey === "") {
     throw new PortError("credentials missing client_email or private_key");
   }
@@ -333,7 +301,7 @@ export async function signedUrl(
   // signed header value this way); an all-whitespace type signs no
   // content-type header at all.
   const normalizedContentType = fields(contentType).join(" ");
-  const nowNs = deps.clock.nowWallNs();
+  const nowNs = gcpProviderClock().nowWallNs();
   const { googDate, dateStamp } = formatGoogDate(nowNs);
   const expiresSeconds = Number(expiresNs / 1_000_000_000n);
   const credentialScope = `${dateStamp}/auto/storage/goog4_request`;
@@ -415,3 +383,746 @@ async function signRsaSha256Hex(
   return bytesToHex(new Uint8Array(signature));
 }
 
+
+// These defaults come from the pinned Go storage and Secret Manager clients.
+export const cloudPlatformScope = "https://www.googleapis.com/auth/cloud-platform";
+const storageScope = "https://www.googleapis.com/auth/devstorage.full_control " + cloudPlatformScope;
+const defaultTokenUri = "https://oauth2.googleapis.com/token";
+const metadataHeaders = { "Metadata-Flavor": "Google" };
+const tokenSkewNs = 60_000_000_000n;
+const nsPerSecond = 1_000_000_000n;
+
+export class GoogleApiError extends PortError {
+  statusCode: number;
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+export class GoogleNetworkError extends PortError {}
+
+export const errContextDeadlineExceeded = new PortError(
+  "context deadline exceeded",
+  { code: "DeadlineExceeded" },
+);
+
+export function classifyTransportError(err: unknown): PortError {
+  if (err instanceof Error && err.name === "TimeoutError") {
+    return errContextDeadlineExceeded;
+  }
+  if (err instanceof TypeError) {
+    return new GoogleNetworkError("Google request: network connection failed");
+  }
+  return new PortError("Google request failed");
+}
+
+export function responseObject(value: unknown, error: string): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new PortError(error);
+  }
+  return value as Record<string, unknown>;
+}
+
+// Bound control responses independently of streaming object bodies.
+export async function googleResponseText(response: Response, limit = 8 * 1024 * 1024): Promise<string> {
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let length = 0;
+  let text = "";
+  try {
+    for (;;) {
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await reader.read();
+      } catch (err) {
+        throw classifyTransportError(err);
+      }
+      if (result.done) return text + decoder.decode();
+      length += result.value.byteLength;
+      if (length > limit) {
+        void reader.cancel().catch(() => undefined);
+        throw new PortError("Google response exceeds its size limit");
+      }
+      text += decoder.decode(result.value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function googleResponseJson(response: Response, error: string, limit?: number): Promise<Record<string, unknown>> {
+  return parseCredentialDocument(await googleResponseText(response, limit), error);
+}
+
+function parseCredentialDocument(text: string | Uint8Array, error: string): Record<string, unknown> {
+  try {
+    return responseObject(JSON.parse(typeof text === "string" ? text : new TextDecoder().decode(text)), error);
+  } catch {
+    throw new PortError(error);
+  }
+}
+
+// Waiting callers can cancel independently of the bounded shared exchange.
+function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(classifyTransportError(signal.reason));
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    void promise.then(resolve, reject).then(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+interface AccessToken {
+  value: string;
+  refreshAtNs: bigint;
+}
+
+type Exchange = (signal: AbortSignal) => Promise<AccessToken>;
+
+// Each composition owns its own source and cache. An old in-flight exchange
+// can settle only its own closure, including after Secret Manager is reinitialized.
+export function createAccessTokenSource(
+  scope: string,
+  options: GcpAuthDeps = {},
+  explicit = clientOptions(),
+): (signal: AbortSignal) => Promise<string> {
+  const config = { ...deps, ...options };
+  const clock = config.clock ?? systemClock;
+  const fetcher = config.fetch ?? ((url, init) => fetch(url, init));
+  const envFile = getEnv("GOOGLE_APPLICATION_CREDENTIALS");
+  const metadataHost = getEnv("GCE_METADATA_HOST");
+  const explicitBytes = explicit === null ? null : new Uint8Array(explicit);
+  let exchange: Exchange | undefined;
+  let cached: AccessToken | undefined;
+  let flight: Promise<AccessToken> | undefined;
+
+  async function send(url: string, init: Parameters<AuthFetch>[1], signal: AbortSignal): Promise<Response> {
+    try {
+      signal.throwIfAborted();
+      return await waitFor(fetcher(url, { ...init, signal, redirect: "error" }), signal);
+    } catch (err) {
+      if (err instanceof PortError) throw err;
+      throw classifyTransportError(err);
+    }
+  }
+
+  async function tokenResponse(url: string, init: Parameters<AuthFetch>[1], signal: AbortSignal, metadata = false): Promise<AccessToken> {
+    const started = clock.nowMonotonicNs();
+    const response = await send(url, init, signal);
+    if (response.status !== 200 || (metadata && response.headers.get("Metadata-Flavor") !== "Google")) {
+      discardResponse(response);
+      throw new GoogleApiError(response.status, `oauth2: cannot fetch token: HTTP ${response.status}`);
+    }
+    const token = await waitFor(googleResponseJson(response, "oauth2: invalid token response", 64 * 1024), signal);
+    const value = token["access_token"];
+    const expiresIn = token["expires_in"];
+    const tokenType = token["token_type"];
+    if (typeof value !== "string" || !/^[A-Za-z0-9._~+/-]+=*$/.test(value) ||
+        typeof expiresIn !== "number" || !Number.isSafeInteger(expiresIn) || expiresIn <= 0 ||
+        (tokenType !== undefined && (typeof tokenType !== "string" || tokenType.toLowerCase() !== "bearer"))) {
+      throw new PortError("oauth2: invalid token response");
+    }
+    const expiresNs = BigInt(expiresIn) * nsPerSecond;
+    // Use a smaller skew for short-lived tokens so they still memoize.
+    const skew = expiresNs / 10n < tokenSkewNs ? expiresNs / 10n : tokenSkewNs;
+    if (clock.nowMonotonicNs() >= started + expiresNs) {
+      throw new PortError("oauth2: token already expired");
+    }
+    return { value, refreshAtNs: started + expiresNs - skew };
+  }
+
+  function post(url: string, body: URLSearchParams, signal: AbortSignal): Promise<AccessToken> {
+    return tokenResponse(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }, signal);
+  }
+
+  async function resolveCredentials(signal: AbortSignal): Promise<Exchange> {
+    const source = explicitBytes ?? await adcFile(config, envFile, signal);
+    if (source === null) {
+      const endpoint = metadataEndpoint(metadataHost);
+      const request = { method: "GET", headers: metadataHeaders };
+      // Probe for the default account with a short deadline before requesting
+      // a token. A reachable non-GCE host must also return Metadata-Flavor.
+      const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(1000)]);
+      const probe = await send(endpoint + "/email", request, probeSignal);
+      if (probe.status !== 200 || probe.headers.get("Metadata-Flavor") !== "Google") {
+        discardResponse(probe);
+        throw new GoogleApiError(probe.status, "ADC: GCE metadata service account unavailable");
+      }
+      const email = await waitFor(googleResponseText(probe, 4096), probeSignal);
+      if (!/^[^\s@]+@[^\s@]+$/.test(email.trim())) {
+        throw new PortError("ADC: invalid GCE metadata service-account email");
+      }
+      return (signal) => tokenResponse(
+        endpoint + "/token", request, AbortSignal.any([signal, AbortSignal.timeout(1000)]), true,
+      );
+    }
+
+    const credential = parseCredentialDocument(source, "ADC: invalid credential JSON");
+    const type = credential["type"];
+    if (type === "authorized_user") {
+      const body = new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: credentialString(credential, "client_id"),
+        client_secret: credentialString(credential, "client_secret"),
+        refresh_token: credentialString(credential, "refresh_token"),
+      });
+      return (signal) => post(defaultTokenUri, body, signal);
+    }
+    // The Go SDK can exchange these credential types. This port fails
+    // closed until the corresponding federation/impersonation flows exist.
+    if (type === "external_account" || type === "impersonated_service_account") {
+      throw new PortError(`ADC: unsupported credential type ${type}`);
+    }
+    if (type !== "service_account") throw new PortError("ADC: unknown or missing credential type");
+
+    const email = credentialString(credential, "client_email");
+    const uri = credential["token_uri"] === undefined || credential["token_uri"] === ""
+      ? defaultTokenUri : credentialString(credential, "token_uri");
+    validateTokenUri(uri);
+    const headerFields: Record<string, string> = { alg: "RS256", typ: "JWT" };
+    if (credential["private_key_id"] !== undefined && credential["private_key_id"] !== "") {
+      headerFields["kid"] = credentialString(credential, "private_key_id");
+    }
+    let key: CryptoKey;
+    try {
+      key = (await parseRSAPrivateKeyPEM(credentialString(credential, "private_key"))).cryptoKey;
+    } catch {
+      throw new PortError("oauth2: invalid service-account private key");
+    }
+    const header = base64RawUrlEncode(utf8Bytes(JSON.stringify(headerFields)));
+    return async (signal) => {
+      const now = Number(clock.nowWallNs() / nsPerSecond);
+      const claims = base64RawUrlEncode(utf8Bytes(JSON.stringify({
+        iss: email, scope, aud: uri, iat: now, exp: now + 3600,
+      })));
+      const input = `${header}.${claims}`;
+      let signature: ArrayBuffer;
+      try {
+        signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, utf8Bytes(input) as BufferSource);
+      } catch {
+        throw new PortError("oauth2: cannot sign JWT");
+      }
+      return post(uri, new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion: `${input}.${base64RawUrlEncode(new Uint8Array(signature))}`,
+      }), signal);
+    };
+  }
+
+  return async (signal) => {
+    if (signal.aborted) throw classifyTransportError(signal.reason);
+    if (cached !== undefined && clock.nowMonotonicNs() < cached.refreshAtNs) return cached.value;
+    if (flight === undefined) {
+      const deadline = AbortSignal.timeout(10_000);
+      const pending = (async () => {
+        exchange ??= await waitFor(resolveCredentials(deadline), deadline);
+        return cached = await waitFor(exchange(deadline), deadline);
+      })();
+      flight = pending;
+      const settled = () => { flight = undefined; };
+      void pending.then(settled, settled);
+    }
+    return (await waitFor(flight, signal)).value;
+  };
+}
+
+function credentialString(credential: Record<string, unknown>, field: string): string {
+  const value = credential[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new PortError(`ADC: missing or invalid ${field}`);
+  }
+  return value;
+}
+
+async function adcFile(config: GcpAuthDeps, envFile: string, signal: AbortSignal): Promise<string | Uint8Array | null> {
+  const path = envFile || config.adcFilePath;
+  if (!path) return null;
+  // Explicit configuration must succeed. A missing well-known file is normal.
+  if (config.readFile === undefined) {
+    if (envFile !== "") throw new PortError("ADC: GOOGLE_APPLICATION_CREDENTIALS requires platform file access");
+    return null;
+  }
+  let file: string | Uint8Array | null;
+  try {
+    file = await config.readFile(path, signal);
+  } catch {
+    throw new PortError("ADC: cannot read credential file");
+  }
+  if (file === null && envFile !== "") throw new PortError("ADC: GOOGLE_APPLICATION_CREDENTIALS file is missing");
+  return file;
+}
+
+function validateTokenUri(uri: string): void {
+  try {
+    const url = new URL(uri);
+    if (url.protocol === "https:" && url.username === "" && url.password === "" && url.hash === "") return;
+  } catch {
+    // Report configuration errors without including the URL.
+  }
+  throw new PortError("ADC: invalid token_uri (HTTPS is required)");
+}
+
+function metadataEndpoint(host: string): string {
+  const authority = host || "metadata.google.internal";
+  try {
+    const url = new URL(`http://${authority}/`);
+    if (!/[\s/@?#\\]/.test(authority) && url.hostname !== "") {
+      return url.origin + "/computeMetadata/v1/instance/service-accounts/default";
+    }
+  } catch {
+    // Report configuration errors without including the host.
+  }
+  throw new PortError("ADC: invalid GCE_METADATA_HOST");
+}
+
+function discardResponse(response: Response): void {
+  void response.body?.cancel().catch(() => undefined);
+}
+
+// errObjectNotExist is storage.ErrObjectNotExist, the sentinel the
+// seam throws (or wraps) for a missing object.
+export const errObjectNotExist = new PortError(
+  "storage: object doesn't exist",
+  { code: "ErrObjectNotExist" },
+);
+
+export interface GcsWriter {
+  write(chunk: Uint8Array): Promise<void>;
+  // Close commits the object atomically: the full object becomes
+  // visible at the key, or — when close rejects — no partial
+  // object does.
+  close(): Promise<void>;
+  // Abort discards everything written so far without committing:
+  // after a failed copy the store aborts instead of closing, so a
+  // truncated object never becomes visible at the key. (Go closes
+  // the writer on copy error, which commits the partial object;
+  // refusing that partial-object outcome is a recorded fail-closed
+  // divergence.) Abort is idempotent and its error is discarded
+  // by the store in favor of the original copy error.
+  abort(): Promise<void>;
+}
+
+export interface GcsListPage {
+  // Object names and, with a delimiter, common prefixes; either may
+  // be "" on an item, which the store skips as Go does.
+  items: { name: string; prefix: string }[];
+  nextPageToken: string | null;
+}
+
+// GcsClient is the cloud.google.com/go/storage surface gcs.go uses,
+// scoped to one bucket per call. It must honor the AbortSignal.
+//
+// Seam contracts: a writer commits only on close() and discards on
+// abort() (see GcsWriter), so put is atomic and never leaves a
+// partial object; newReader's stream is caller-owned through
+// BucketFile.close(), which cancels it; list pages return a null
+// or empty page token exactly when exhausted and never repeat one.
+export interface GcsClient {
+  attrs(
+    ctx: AbortSignal,
+    bucket: string,
+    key: string,
+  ): Promise<{ updatedNs: bigint }>;
+  newReader(
+    ctx: AbortSignal,
+    bucket: string,
+    key: string,
+  ): Promise<ReadableStream<Uint8Array>>;
+  newWriter(ctx: AbortSignal, bucket: string, key: string): GcsWriter;
+  deleteObject(ctx: AbortSignal, bucket: string, key: string): Promise<void>;
+  copyObject(
+    ctx: AbortSignal,
+    bucket: string,
+    from: string,
+    to: string,
+  ): Promise<void>;
+  listObjects(
+    ctx: AbortSignal,
+    bucket: string,
+    prefix: string,
+    delimiter: string,
+    pageToken: string | null,
+  ): Promise<GcsListPage>;
+}
+
+const storageOrigin = "https://storage.googleapis.com";
+const storageApi = storageOrigin + "/storage/v1";
+const uploadApi = storageOrigin + "/upload/storage/v1";
+const chunkSize = 256 * 1024;
+const maxAttempts = 5;
+const maxRewriteRequests = 1024;
+
+type SendRequest = (url: string, init: GoogleFetchInit, signal: AbortSignal) => Promise<Response>;
+type RetryDelay = (attempt: number, signal: AbortSignal) => Promise<void>;
+
+function retryable(err: unknown): boolean {
+  if (err instanceof GoogleNetworkError) return true;
+  if (!(err instanceof GoogleApiError)) return false;
+  const status = err.statusCode;
+  return status === 408 || status === 429 || (status >= 500 && status < 600);
+}
+
+async function retry<T>(action: () => Promise<T>, delay: RetryDelay, signal: AbortSignal): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await action();
+    } catch (err) {
+      if (signal.aborted || attempt >= maxAttempts || !retryable(err)) throw err;
+      await delay(attempt, signal);
+    }
+  }
+}
+
+function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function objectPath(bucket: string, key: string): string {
+  if (key === "" || key === "." || key === ".." || /[\uD800-\uDFFF]/u.test(key)) {
+    throw new PortError("storage: invalid object name");
+  }
+  return `${bucketPath(bucket)}/o/${encodeURIComponent(key)}`;
+}
+
+function bucketPath(bucket: string): string {
+  if (bucket === "" || bucket === "." || bucket === ".." || /[\uD800-\uDFFF]/u.test(bucket)) {
+    throw new PortError("storage: invalid bucket name");
+  }
+  return `/b/${encodeURIComponent(bucket)}`;
+}
+
+function storageFailure(response: Response, missingObject = false): never {
+  discardResponse(response);
+  if (response.status === 404 && missingObject) throw errObjectNotExist;
+  throw new GoogleApiError(response.status, `GCS request failed: HTTP ${response.status}`);
+}
+
+export interface ConfiguredGcsClient extends GcsClient {
+  readonly hasCredentials: boolean;
+}
+
+// The interface stays structural for callers injecting the GCS seam. The
+// constructor still accepts explicit credential bytes and exposes only their presence.
+export const GcsClient = class implements ConfiguredGcsClient {
+  readonly #hasCredentials: boolean;
+  readonly #send: SendRequest;
+  readonly #authorized: SendRequest;
+  readonly #delay: RetryDelay;
+
+  constructor(credentialsJson: Uint8Array | null, options: GcpTransportDeps = deps) {
+    this.#hasCredentials = credentialsJson !== null;
+    const token = createAccessTokenSource(storageScope, options, credentialsJson);
+    const fetcher = options.fetch ?? ((url, init) => fetch(url, init));
+    this.#send = async (url, init, signal) => {
+      signal.throwIfAborted();
+      try {
+        return await fetcher(url, { ...init, signal, redirect: "manual" });
+      } catch (err) {
+        signal.throwIfAborted();
+        throw classifyTransportError(err);
+      }
+    };
+    this.#authorized = async (url, init, signal) => this.#send(url, {
+      ...init,
+      headers: { ...init.headers, Authorization: "Bearer " + await token(signal) },
+    }, signal);
+    this.#delay = async (attempt, signal) => {
+      signal.throwIfAborted();
+      const sample = options.random?.() ?? crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000;
+      const max = Math.min(30_000, 1000 * 2 ** (attempt - 1));
+      const ms = Number.isFinite(sample) ? Math.floor(Math.max(0, Math.min(1, sample)) * max) : max;
+      await waitFor((options.sleep ?? defaultSleep)(ms, signal), signal);
+    };
+  }
+
+  get hasCredentials(): boolean {
+    return this.#hasCredentials;
+  }
+
+  async attrs(signal: AbortSignal, bucket: string, key: string): Promise<{ updatedNs: bigint }> {
+    const url = storageApi + objectPath(bucket, key);
+    return retry(async () => {
+      const response = await this.#authorized(url, { method: "GET" }, signal);
+      if (!response.ok) storageFailure(response, true);
+      const attrs = await googleResponseJson(response, "GCS: invalid object metadata");
+      const updated = attrs["updated"];
+      if (updated === undefined || updated === "") return { updatedNs: zeroTime };
+      if (typeof updated === "string") {
+        try {
+          return { updatedNs: parseRFC3339Nano(updated) };
+        } catch {
+          // Use a fixed diagnostic without echoing the payload.
+        }
+      }
+      throw new PortError("GCS: invalid object update time");
+    }, this.#delay, signal);
+  }
+
+  async newReader(signal: AbortSignal, bucket: string, key: string): Promise<ReadableStream<Uint8Array>> {
+    const url = storageApi + objectPath(bucket, key) + "?alt=media";
+    return retry(async () => {
+      const response = await this.#authorized(url, { method: "GET" }, signal);
+      if (!response.ok) storageFailure(response, true);
+      // Once handed off, a media stream surfaces body errors to its caller.
+      // The Go reader can reopen a broken stream with a generation-pinned range.
+      return response.body ?? new ReadableStream({ start: (controller) => controller.close() });
+    }, this.#delay, signal);
+  }
+
+  newWriter(signal: AbortSignal, bucket: string, key: string): GcsWriter {
+    objectPath(bucket, key);
+    return new ResumableWriter(signal, async (signal) => {
+      const response = await this.#authorized(
+        `${uploadApi}${bucketPath(bucket)}/o?uploadType=resumable`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json; charset=UTF-8" },
+          body: JSON.stringify({ name: key }),
+        },
+        signal,
+      );
+      if (!response.ok) storageFailure(response);
+      const location = response.headers.get("Location");
+      discardResponse(response);
+      return sessionUrl(location);
+    }, this.#send, this.#delay);
+  }
+
+  async deleteObject(signal: AbortSignal, bucket: string, key: string): Promise<void> {
+    // Go's default only retries deletes pinned to an object generation.
+    const response = await this.#authorized(storageApi + objectPath(bucket, key), { method: "DELETE" }, signal);
+    if (!response.ok) storageFailure(response, true);
+    discardResponse(response);
+  }
+
+  async copyObject(signal: AbortSignal, bucket: string, from: string, to: string): Promise<void> {
+    const base = storageApi + objectPath(bucket, from) + "/rewriteTo" + objectPath(bucket, to);
+    let rewriteToken = "";
+    for (let page = 0; page < maxRewriteRequests; page++) {
+      signal.throwIfAborted();
+      const params = rewriteToken === "" ? "" : "?" + new URLSearchParams({ rewriteToken });
+      // No destination generation precondition, so Go does not retry rewrite.
+      const response = await this.#authorized(base + params, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=UTF-8" },
+        body: "{}",
+      }, signal);
+      if (!response.ok) storageFailure(response, true);
+      const result = await googleResponseJson(response, "GCS: invalid rewrite response");
+      if (result["done"] === true) return;
+      const next = result["rewriteToken"];
+      if (typeof next !== "string" || next === "") throw new PortError("GCS: rewrite response has no continuation token");
+      // The server can reuse a token for the same rewrite operation.
+      rewriteToken = next;
+    }
+    throw new PortError("GCS: rewrite continuation limit exceeded");
+  }
+
+  async listObjects(signal: AbortSignal, bucket: string, prefix: string, delimiter: string, pageToken: string | null): Promise<GcsListPage> {
+    const params = new URLSearchParams({ prefix });
+    if (delimiter !== "") params.set("delimiter", delimiter);
+    if (pageToken) params.set("pageToken", pageToken);
+    const url = `${storageApi}${bucketPath(bucket)}/o?${params}`;
+    return retry(async () => {
+      const response = await this.#authorized(url, { method: "GET" }, signal);
+      if (!response.ok) storageFailure(response);
+      const result = await googleResponseJson(response, "GCS: invalid list response");
+      const objects = result["items"] ?? [];
+      const prefixes = result["prefixes"] ?? [];
+      const token = result["nextPageToken"] ?? null;
+      if (!Array.isArray(objects) || !Array.isArray(prefixes) || (token !== null && typeof token !== "string")) {
+        throw new PortError("GCS: invalid list response");
+      }
+      const items = objects.map((object: unknown) => {
+        const { name = "" } = responseObject(object, "GCS: invalid listed object");
+        if (typeof name !== "string") throw new PortError("GCS: invalid object name in list response");
+        return { name, prefix: "" };
+      });
+      for (const prefix of prefixes as unknown[]) {
+        if (typeof prefix !== "string") throw new PortError("GCS: invalid prefix in list response");
+        items.push({ name: "", prefix });
+      }
+      return { items, nextPageToken: token };
+    }, this.#delay, signal);
+  }
+};
+
+function sessionUrl(location: string | null): string {
+  if (location !== null) {
+    try {
+      const url = new URL(location);
+      // A resumable URI is itself a bearer credential. Keep it on the
+      // Google upload origin and do not forward it through redirects.
+      if (url.origin === storageOrigin && url.username === "" && url.password === "" &&
+          url.hash === "" && url.pathname.startsWith("/upload/storage/v1/") &&
+          url.searchParams.get("upload_id")) {
+        return url.href;
+      }
+    } catch {
+      // Do not echo the URI in the diagnostic.
+    }
+  }
+  throw new PortError("GCS: invalid resumable upload session");
+}
+
+class ResumableWriter implements GcsWriter {
+  readonly #cancel = new AbortController();
+  readonly #signal: AbortSignal;
+  readonly #initiate: (signal: AbortSignal) => Promise<string>;
+  readonly #send: SendRequest;
+  readonly #delay: RetryDelay;
+  #session: string | undefined;
+  // Retain at most one 256 KiB chunk. Keep a full last chunk until a
+  // subsequent write proves it is non-final, so close can send the total.
+  #buffer: Uint8Array<ArrayBuffer> | undefined;
+  #used = 0;
+  #offset = 0;
+  #active: Promise<void> | undefined;
+  #ending = false;
+  #cleanup: Promise<void> | undefined;
+
+  constructor(signal: AbortSignal, initiate: (signal: AbortSignal) => Promise<string>, send: SendRequest, delay: RetryDelay) {
+    this.#signal = AbortSignal.any([signal, this.#cancel.signal]);
+    this.#initiate = initiate;
+    this.#send = send;
+    this.#delay = delay;
+  }
+
+  write(chunk: Uint8Array): Promise<void> {
+    return this.#run(async () => {
+      const buffer = this.#buffer ??= new Uint8Array(chunkSize);
+      for (let pos = 0; pos < chunk.length;) {
+        if (this.#used === chunkSize) {
+          await this.#upload(buffer, false);
+          this.#used = 0;
+        }
+        const count = Math.min(chunkSize - this.#used, chunk.length - pos);
+        buffer.set(chunk.subarray(pos, pos + count), this.#used);
+        this.#used += count;
+        pos += count;
+      }
+    });
+  }
+
+  async close(): Promise<void> {
+    const active = this.#run(async () => {
+      await this.#upload(this.#buffer?.subarray(0, this.#used) ?? new Uint8Array(0), true);
+      this.#session = undefined;
+      this.#buffer = undefined;
+    });
+    // A concurrent operation owns the writer and cannot be interrupted by
+    // a second close. Only a successfully started close owns cleanup.
+    if (this.#active !== active) return active;
+    this.#ending = true;
+    try {
+      await active;
+    } catch (err) {
+      await this.abort().catch(() => undefined);
+      throw err;
+    }
+  }
+
+  abort(): Promise<void> {
+    if (this.#cleanup !== undefined) return this.#cleanup;
+    this.#ending = true;
+    this.#cancel.abort();
+    return this.#cleanup = (async () => {
+      await this.#active?.catch(() => undefined);
+      this.#buffer = undefined;
+      if (this.#session === undefined) return;
+      const session = this.#session;
+      this.#session = undefined;
+      // Cleanup uses its own deadline even when the caller was canceled.
+      const response = await this.#send(session, { method: "DELETE" }, AbortSignal.timeout(5000));
+      if (!response.ok && ![404, 410, 499].includes(response.status)) storageFailure(response);
+      discardResponse(response);
+    })();
+  }
+
+  #run(action: () => Promise<void>): Promise<void> {
+    if (this.#ending || this.#active !== undefined) {
+      return Promise.reject(new PortError("GCS: writer is closed, failed, or busy"));
+    }
+    const active = this.#active = Promise.resolve().then(() => {
+      this.#signal.throwIfAborted();
+      return action();
+    });
+    void active.then(
+      () => { this.#active = undefined; },
+      () => { this.#active = undefined; this.#ending = true; },
+    );
+    return active;
+  }
+
+  async #upload(chunk: Uint8Array<ArrayBuffer>, final: boolean): Promise<void> {
+    const signal = this.#signal;
+    signal.throwIfAborted();
+    const session = this.#session ??= await this.#initiate(signal);
+    const start = this.#offset;
+    const end = start + chunk.length;
+    const total = final ? String(end) : "*";
+    let next = start;
+    const put = async (range: string, body?: Uint8Array<ArrayBuffer>) => {
+      const response = await this.#send(session, {
+        method: "PUT",
+        headers: { "Content-Range": range, "Content-Type": "application/octet-stream" },
+        body: body ?? new Uint8Array(0),
+      }, signal);
+      if (response.status !== 200 && response.status !== 201 && response.status !== 308) storageFailure(response);
+      discardResponse(response);
+      return response;
+    };
+
+    for (let attempt = 1; ; attempt++) {
+      let response: Response;
+      try {
+        const range = next === end ? `bytes */${total}` : `bytes ${next}-${end - 1}/${total}`;
+        response = await put(range, chunk.subarray(next - start));
+      } catch (err) {
+        if (signal.aborted || !retryable(err)) throw err;
+        // Never initiate a replacement session after an ambiguous result.
+        // A status probe can confirm a committed final chunk or reveal the
+        // acknowledged offset before replaying bytes in the same session.
+        await this.#delay(attempt, signal);
+        response = await retry(() => put(`bytes */${total}`), this.#delay, signal);
+      }
+      if (response.status !== 308) {
+        if (!final) throw new PortError("GCS: upload completed before close");
+        this.#offset = end;
+        return;
+      }
+      const range = response.headers.get("Range");
+      const match = range === null ? null : /^bytes=0-(\d+)$/.exec(range);
+      const received = range === null ? 0 : match === null ? NaN : Number(match[1]) + 1;
+      if (!Number.isSafeInteger(received) || received < next || received > end) {
+        throw new PortError("GCS: invalid resumable upload offset");
+      }
+      if (!final && received === end) {
+        this.#offset = end;
+        return;
+      }
+      if (attempt >= maxAttempts) throw new PortError("GCS: resumable upload did not complete");
+      // All bytes acknowledged with a 308 still requires a commit probe.
+      next = received;
+      await this.#delay(attempt, signal);
+    }
+  }
+}

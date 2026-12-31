@@ -287,7 +287,7 @@ test("s3 presignPut signs with env credentials and the injected clock", async ()
 });
 
 test("s3 presignPut without credentials fails closed with the Go wrap", async () => {
-  setupEnv({ AWS_REGION: "us-east-1" });
+  setupEnv({ AWS_REGION: "us-east-1", AWS_EC2_METADATA_DISABLED: "true" });
   initObjectStore({ clock: new FakeClock({ wallNs: fixedNs }) });
   await assert.rejects(
     new S3Store({ bucket: "test-bucket" }).presignPut(ctx, "k"),
@@ -476,4 +476,52 @@ test("s3 list pagination guard, put body cancel, BucketFile close contract", asy
   await file?.close();
   await file?.close();
   assert.equal(getCancelled, true);
+});
+
+test("the default S3 store uses injected file and fetch seams for listing, streaming and presigning", async () => {
+  setupEnv({ AWS_CONFIG_FILE: "/config", AWS_SHARED_CREDENTIALS_FILE: "/keys" });
+  const urls: string[] = [];
+  initObjectStore({
+    clock: new FakeClock({ wallNs: fixedNs }),
+    readFile: async (path) => path === "/config"
+      ? "[default]\nregion=eu-west-2"
+      : "[default]\naws_access_key_id=PROFILE\naws_secret_access_key=profile-key\naws_session_token=profile-token",
+    fetch: async (url, init) => {
+      urls.push(url);
+      assert.equal(new URL(url).hostname, "test-bucket.s3.eu-west-2.amazonaws.com");
+      assert.equal(init?.headers?.["X-Amz-Security-Token"], "profile-token");
+      assert.equal(init?.signal, ctx);
+      const params = new URL(url).searchParams;
+      if (!params.has("list-type")) {
+        return new Response("object contents", { headers: { "Last-Modified": "Thu, 31 Dec 2026 12:00:00 GMT" } });
+      }
+      if (params.has("continuation-token")) {
+        assert.equal(params.get("continuation-token"), "page+/=");
+        return new Response("<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>dir/b</Key></Contents></ListBucketResult>");
+      }
+      return new Response("<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>dir/a</Key></Contents><NextContinuationToken>page+/=</NextContinuationToken></ListBucketResult>");
+    },
+  });
+  const store = new S3Store({ bucket: "test-bucket" });
+  assert.deepEqual(await store.list(ctx, "dir/"), ["dir/a", "dir/b"]);
+  const file = await store.get(ctx, "dir/a");
+  assert.ok(file);
+  assert.equal(file.createdAt, fixedNs);
+  assert.equal(await new Response(file.reader).text(), "object contents");
+  await file.close();
+  const presigned = new URL((await store.presignPut(ctx, "dir/c")).url);
+  assert.equal(presigned.hostname, "test-bucket.s3.eu-west-2.amazonaws.com");
+  assert.equal(presigned.searchParams.get("X-Amz-Security-Token"), "profile-token");
+  assert.equal(urls.length, 3);
+});
+
+test("S3 presigning gives the existing injected credentials override precedence over the default chain", async () => {
+  setupEnv({ AWS_REGION: "us-east-1", AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: "/credentials" });
+  initObjectStore({
+    awsCredentialsProvider: async () => ({ ...credentials, sessionToken: "override-token" }),
+    fetch: async () => assert.fail("credential override must not contact metadata"),
+  });
+  const store = new S3Store({ bucket: "test-bucket" });
+  const req = new URL((await store.presignPut(ctx, "file")).url);
+  assert.equal(req.searchParams.get("X-Amz-Security-Token"), "override-token");
 });

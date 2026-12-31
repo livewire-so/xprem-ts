@@ -166,9 +166,12 @@ test("signedUrl accepts a PKCS#1 RSA PRIVATE KEY block", async () => {
   assert.ok(url.includes("X-Goog-Signature="), url);
 });
 
-test("getClient fails closed without an injected client, key stays private", () => {
+test("getClient returns the real data-plane client, key stays private", () => {
   setup({ GOOGLE_APPLICATION_CREDENTIALS_B64: testCredsB64 });
-  assert.throws(() => getClient(), /TODO\(port\).*not implemented/);
+  const direct = getClient();
+  assert.equal(direct.hasCredentials, true);
+  assert.equal(typeof direct.attrs, "function");
+  assert.equal(typeof direct.newWriter, "function");
 
   initGcpProvider({
     clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),

@@ -1,27 +1,34 @@
 // Port of internal/providers/gcp/secretmanager.go.
 //
 // No Google SDK dependency is added: Secret Manager is called over its
-// REST API through the fetch seam, authenticated by an OAuth2 access
-// token obtained the way the Go client library does — service-account
-// JWT exchange when GOOGLE_APPLICATION_CREDENTIALS_B64 is set, the GCE
-// metadata server otherwise (Application Default Credentials).
-// TODO(port): ADC sources beyond those two (GOOGLE_APPLICATION_CREDENTIALS
-// file, gcloud well-known file, workload identity federation, and the
-// authorized_user refresh-token flow for a B64 credentials JSON of that
-// type) behind the getAccessToken seam (stage-5 integration)
+// REST API through the fetch seam, authenticated by the shared ADC
+// access-token source in gcp.ts (B64 credentials, credentials file via
+// the platform readFile seam, well-known ADC file, authorized_user
+// refresh, GCE metadata; external_account/impersonated types fail
+// closed there as a recorded divergence).
 
-import { getEnv } from "../../../config/config.ts";
-import { base64RawUrlEncode, base64StdDecode } from "../../gostd/encoding_base64.ts";
+import { base64StdDecode } from "../../gostd/encoding_base64.ts";
 import { jsonUnmarshal } from "../../gostd/encoding_json.ts";
 import { sprintf } from "../../gostd/fmt.ts";
-import { stringFromUtf8, utf8Bytes } from "../../gostd/strings.ts";
+import { stringFromUtf8 } from "../../gostd/strings.ts";
+import { Cache } from "../../secretcache/secretcache.ts";
 import { errorsAs, errorsIs, PortError } from "../../types/errors.ts";
 import {
+  classifyTransportError as classifyGoogleTransportError,
   clientOptions,
+  cloudPlatformScope,
+  createAccessTokenSource,
+  errContextDeadlineExceeded,
   gcpProviderClock,
-  loadGoogleCreds,
-  pemToPkcs8Der,
+  GoogleApiError,
+  GoogleNetworkError,
+  type GcpAuthDeps,
 } from "./gcp.ts";
+
+// Error identities live in gcp.ts (the SDK surface home); re-exported
+// here because this file's consumers/tests import them from the
+// secretmanager module. One identity per class, never a copy.
+export { errContextDeadlineExceeded, GoogleApiError, GoogleNetworkError };
 
 const secretCacheTTLNs = 5n * 60n * 1_000_000_000n;
 const secretAccessTimeoutNs = 10n * 1_000_000_000n;
@@ -36,12 +43,10 @@ export type FetchLike = (
   },
 ) => Promise<Response>;
 
-// SecretCacheLike mirrors internal/secretcache.Cache (that shard has not
-// landed in this base); see aws.ts for the same seam. The default is a
-// local implementation of the secretcache contract (memo, failure
-// pause, stale-on-transient, failure logs), never a silent direct read.
-// TODO(port): replace the local default with internal/secretcache once
-// that shard lands (stage-5 integration)
+// SecretCacheLike is the internal/secretcache.Cache surface; the
+// default composition constructs the home-package Cache, and the
+// composition root may inject another implementation of the same
+// contract via newSecretCache.
 export interface SecretCacheLike {
   get(name: string): Promise<string>;
   getWithoutRecordingFailure(name: string): Promise<string>;
@@ -60,7 +65,7 @@ export interface SecretManagerService {
   getAccessToken: (signal: AbortSignal) => Promise<string>;
 }
 
-export interface SecretManagerDeps {
+export interface SecretManagerDeps extends GcpAuthDeps {
   fetch?: FetchLike;
   logPrintf?: (message: string) => void;
   // Full service override (tests point this at a fake, like Go's
@@ -74,11 +79,13 @@ export interface SecretManagerDeps {
 }
 
 let deps: {
+  auth: GcpAuthDeps;
   fetch: FetchLike;
   logPrintf: (message: string) => void;
   service: SecretManagerService | null;
   newSecretCache: ((ttlNs: bigint, read: (name: string) => Promise<string>, transient: (err: unknown) => boolean) => SecretCacheLike) | null;
 } = {
+  auth: {},
   fetch: (input, init) => fetch(input, init),
   logPrintf: (message) => console.error(message),
   service: null,
@@ -87,6 +94,12 @@ let deps: {
 
 export function initSecretManager(next: SecretManagerDeps): void {
   deps = {
+    auth: {
+      clock: next.clock,
+      fetch: next.fetch,
+      readFile: next.readFile,
+      adcFilePath: next.adcFilePath,
+    },
     fetch: next.fetch ?? ((input, init) => fetch(input, init)),
     logPrintf: next.logPrintf ?? ((message) => console.error(message)),
     service: next.service ?? null,
@@ -95,12 +108,10 @@ export function initSecretManager(next: SecretManagerDeps): void {
   secretManagerService = null;
   secretManagerErr = null;
   secretManagerInitialized = false;
-  // A new composition root is a new process: drop the cached token and
-  // invalidate any token fetch still in flight from the previous one,
-  // so it cannot repopulate the new cache when it lands.
-  tokenGeneration++;
-  cachedToken = null;
-  tokenFlight = null;
+  // A new composition root is a new process: drop the token source so
+  // its cached token and in-flight exchange cannot serve the new
+  // composition (the source closure owns both).
+  tokenSource = null;
   secretCache = makeSecretCache();
 }
 
@@ -120,7 +131,7 @@ function getSecretManager(): SecretManagerService {
         clientOptions();
         secretManagerService = {
           endpoint: "https://secretmanager.googleapis.com",
-          getAccessToken: (signal) => accessToken(signal),
+          getAccessToken: (signal) => accessTokenSource()(signal),
         };
       }
     } catch (err) {
@@ -153,203 +164,24 @@ function getSecretManager(): SecretManagerService {
 // Anything else (caller cancellation, a programming error in a seam)
 // propagates unchanged and is not transient.
 function classifyTransportError(err: unknown): unknown {
-  if (err instanceof Error && err.name === "TimeoutError") {
-    return new PortError(errContextDeadlineExceeded.message, {
-      causes: [errContextDeadlineExceeded],
-    });
-  }
-  if (err instanceof TypeError) {
-    return new GoogleNetworkError(err.message, { causes: [err] });
+  if (
+    (err instanceof Error && err.name === "TimeoutError") ||
+    err instanceof TypeError
+  ) {
+    return classifyGoogleTransportError(err);
   }
   return err;
 }
 
-let cachedToken: { value: string; expiresAtNs: bigint } | null = null;
-// Singleflight: concurrent lookups share one token fetch. The
-// generation guard keeps a fetch started before initSecretManager
-// replaced the composition from writing into the new cache.
-let tokenGeneration = 0;
-let tokenFlight: {
-  generation: number;
-  promise: Promise<{ value: string; expiresAtNs: bigint }>;
-} | null = null;
+// The shared ADC token source (gcp.ts) owns caching, singleflight and
+// the generation guard: each composition gets its own closure, and
+// initSecretManager drops it whole. Scope is cloud-platform, as the Go
+// secretmanager client requests.
+let tokenSource: ((signal: AbortSignal) => Promise<string>) | null = null;
 
-async function accessToken(signal: AbortSignal): Promise<string> {
-  const nowNs = gcpProviderClock().nowWallNs();
-  if (cachedToken !== null && nowNs < cachedToken.expiresAtNs) {
-    return cachedToken.value;
-  }
-  if (tokenFlight === null || tokenFlight.generation !== tokenGeneration) {
-    const generation = tokenGeneration;
-    const promise = (async () => {
-      const token =
-        getEnv("GOOGLE_APPLICATION_CREDENTIALS_B64") !== ""
-          ? await serviceAccountToken(signal)
-          : await metadataToken(signal);
-      if (generation === tokenGeneration) {
-        cachedToken = token;
-      }
-      return token;
-    })();
-    tokenFlight = { generation, promise };
-    const flight = tokenFlight;
-    void promise.then(
-      () => {
-        if (tokenFlight === flight) tokenFlight = null;
-      },
-      () => {
-        if (tokenFlight === flight) tokenFlight = null;
-      },
-    );
-  }
-  // A caller joining another caller's flight still honors its own
-  // deadline: it stops waiting when its signal fires, even though the
-  // shared fetch continues for the caller that started it.
-  const token = await raceWithSignal(tokenFlight.promise, signal);
-  return token.value;
-}
-
-function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(classifyTransportError(signal.reason));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(classifyTransportError(signal.reason));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
-}
-
-async function serviceAccountToken(signal: AbortSignal): Promise<{
-  value: string;
-  expiresAtNs: bigint;
-}> {
-  const creds = loadGoogleCreds();
-  const nowSeconds = Number(gcpProviderClock().nowWallNs() / 1_000_000_000n);
-  // token_uri from the credentials JSON is both the JWT audience and
-  // the exchange endpoint, as in the Go oauth2 library; private_key_id
-  // becomes the JWT kid header when present.
-  const tokenUri =
-    creds.tokenUri !== "" ? creds.tokenUri : "https://oauth2.googleapis.com/token";
-  const headerFields: Record<string, string> = { alg: "RS256", typ: "JWT" };
-  if (creds.privateKeyId !== "") {
-    headerFields["kid"] = creds.privateKeyId;
-  }
-  const header = base64RawUrlEncode(utf8Bytes(JSON.stringify(headerFields)));
-  const claims = base64RawUrlEncode(
-    utf8Bytes(
-      JSON.stringify({
-        iss: creds.clientEmail,
-        scope: "https://www.googleapis.com/auth/cloud-platform",
-        aud: tokenUri,
-        iat: nowSeconds,
-        exp: nowSeconds + 3600,
-      }),
-    ),
-  );
-  const signingInput = `${header}.${claims}`;
-  let signature: ArrayBuffer;
-  try {
-    const key = await crypto.subtle.importKey(
-      "pkcs8",
-      pemToPkcs8Der(creds.privateKey) as BufferSource,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    signature = await crypto.subtle.sign(
-      "RSASSA-PKCS1-v1_5",
-      key,
-      utf8Bytes(signingInput) as BufferSource,
-    );
-  } catch (err) {
-    throw new PortError(
-      sprintf(
-        "oauth2: cannot sign JWT: %v",
-        err instanceof Error ? err.message : String(err),
-      ),
-      { causes: [err] },
-    );
-  }
-  const assertion = `${signingInput}.${base64RawUrlEncode(new Uint8Array(signature))}`;
-  return fetchTokenResponse(
-    tokenUri,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body:
-        "grant_type=" +
-        encodeURIComponent("urn:ietf:params:oauth:grant-type:jwt-bearer") +
-        "&assertion=" +
-        encodeURIComponent(assertion),
-    },
-    signal,
-  );
-}
-
-async function metadataToken(signal: AbortSignal): Promise<{
-  value: string;
-  expiresAtNs: bigint;
-}> {
-  return fetchTokenResponse(
-    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
-    { method: "GET", headers: { "Metadata-Flavor": "Google" } },
-    signal,
-  );
-}
-
-// fetchTokenResponse runs one token request under the caller's deadline
-// signal. Network and body-read failures classify exactly like secret
-// lookup failures (timeout / no connection are transient outages; an
-// HTTP error answer or an undecodable body is an answer).
-async function fetchTokenResponse(
-  url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
-  signal: AbortSignal,
-): Promise<{ value: string; expiresAtNs: bigint }> {
-  let resp: Response;
-  try {
-    resp = await deps.fetch(url, { ...init, signal });
-  } catch (err) {
-    throw classifyTransportError(err);
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await resp.arrayBuffer());
-  } catch (err) {
-    throw classifyTransportError(err);
-  }
-  if (resp.status !== 200) {
-    throw new GoogleApiError(
-      resp.status,
-      sprintf(
-        "oauth2: cannot fetch token: %d %s",
-        resp.status,
-        stringFromUtf8(bytes),
-      ),
-    );
-  }
-  const parsed = jsonUnmarshal(bytes) as Record<string, unknown>;
-  const value = parsed["access_token"];
-  const expiresIn =
-    typeof parsed["expires_in"] === "number" ? parsed["expires_in"] : 3600;
-  if (typeof value !== "string" || value === "") {
-    throw new PortError("oauth2: token response carries no access_token");
-  }
-  // Refresh a minute early, as the Go token source does.
-  const expiresAtNs =
-    gcpProviderClock().nowWallNs() +
-    BigInt(Math.max(0, expiresIn - 60)) * 1_000_000_000n;
-  return { value, expiresAtNs };
+function accessTokenSource(): (signal: AbortSignal) => Promise<string> {
+  tokenSource ??= createAccessTokenSource(cloudPlatformScope, deps.auth);
+  return tokenSource;
 }
 
 // --- Secret reads --------------------------------------------------------
@@ -362,198 +194,14 @@ function makeSecretCache(): SecretCacheLike {
       secretReadIsTransient,
     );
   }
-  return newDefaultSecretCache(
+  return new Cache(
     secretCacheTTLNs,
     readSecretInternal,
     secretReadIsTransient,
-    () => gcpProviderClock().nowWallNs(),
+    gcpProviderClock(),
     (message) => deps.logPrintf(message),
   );
 }
-
-// newDefaultSecretCache is a local implementation of the
-// internal/secretcache contract (that shard has not landed in this
-// base), so the default composition memoizes exactly like Go instead
-// of silently reading through on every call:
-// - a known value is served for the TTL, then served at once while one
-//   background refresh runs;
-// - a transient refresh failure keeps the last value (retry after the
-//   pause), a non-transient one drops it;
-// - an unknown secret is read once for all concurrent callers
-//   (singleflight), and its failure is answered to every caller until
-//   the retry pause ends;
-// - reads of one secret never overlap (per-name lock);
-// - every failed settle logs, as secretcache does.
-// TODO(port): delete this stand-in and inject internal/secretcache
-// once that shard lands (stage-5 integration)
-const secretCacheRetryPauseNs = 10n * 1_000_000_000n;
-
-function newDefaultSecretCache(
-  ttlNs: bigint,
-  read: (name: string) => Promise<string>,
-  transient: (err: unknown) => boolean,
-  nowNs: () => bigint,
-  logPrintf: (message: string) => void,
-): SecretCacheLike {
-  interface Entry {
-    value: string;
-    refreshAtNs: bigint;
-    refreshing: boolean;
-  }
-  const entries = new Map<string, Entry>();
-  const failures = new Map<string, { err: unknown; retryAtNs: bigint }>();
-  const flights = new Map<string, Promise<string>>();
-  const readLocks = new Map<string, Promise<void>>();
-
-  async function withReadLock<T>(
-    name: string,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    const previous = readLocks.get(name) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const chained = previous.then(() => current);
-    readLocks.set(name, chained);
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-      if (readLocks.get(name) === chained) {
-        readLocks.delete(name);
-      }
-    }
-  }
-
-  // settle makes one read and records its outcome; the caller holds
-  // the secret's read lock.
-  async function settle(name: string): Promise<string> {
-    const known = entries.get(name);
-    let value: string;
-    try {
-      value = await read(name);
-    } catch (err) {
-      if (known === undefined) {
-        logPrintf(
-          sprintf(
-            "Failed to read secret %s: %v",
-            name,
-            err instanceof Error ? err.message : String(err),
-          ),
-        );
-      } else if (transient(err)) {
-        logPrintf(
-          sprintf(
-            "Failed to read secret %s, its last value stays in use: %v",
-            name,
-            err instanceof Error ? err.message : String(err),
-          ),
-        );
-        entries.set(name, {
-          value: known.value,
-          refreshAtNs: nowNs() + secretCacheRetryPauseNs,
-          refreshing: false,
-        });
-      } else {
-        logPrintf(
-          sprintf(
-            "Failed to read secret %s, its last value is dropped: %v",
-            name,
-            err instanceof Error ? err.message : String(err),
-          ),
-        );
-        entries.delete(name);
-      }
-      throw err;
-    }
-    entries.set(name, {
-      value,
-      refreshAtNs: nowNs() + ttlNs,
-      refreshing: false,
-    });
-    failures.delete(name);
-    return value;
-  }
-
-  return {
-    async get(name: string): Promise<string> {
-      const known = entries.get(name);
-      if (known !== undefined) {
-        if (nowNs() >= known.refreshAtNs && !known.refreshing) {
-          known.refreshing = true;
-          void withReadLock(name, async () => {
-            // Refresh only if no other read settled it meanwhile.
-            if (entries.get(name) === known) {
-              await settle(name).catch(() => "");
-            }
-          });
-        }
-        return known.value;
-      }
-      const existing = flights.get(name);
-      if (existing !== undefined) {
-        return existing;
-      }
-      const flight = withReadLock(name, async () => {
-        const settled = entries.get(name);
-        if (settled !== undefined) {
-          return settled.value;
-        }
-        const failure = failures.get(name);
-        if (failure !== undefined && nowNs() < failure.retryAtNs) {
-          throw failure.err;
-        }
-        // Counted from the start of the read: one that timed out has
-        // already made its callers wait.
-        const retryAtNs = nowNs() + secretCacheRetryPauseNs;
-        try {
-          return await settle(name);
-        } catch (err) {
-          failures.set(name, { err, retryAtNs });
-          throw err;
-        }
-      });
-      flights.set(name, flight);
-      try {
-        return await flight;
-      } finally {
-        if (flights.get(name) === flight) {
-          flights.delete(name);
-        }
-      }
-    },
-    async getWithoutRecordingFailure(name: string): Promise<string> {
-      const known = entries.get(name);
-      if (known !== undefined) {
-        return known.value;
-      }
-      return withReadLock(name, async () => {
-        const settled = entries.get(name);
-        if (settled !== undefined) {
-          return settled.value;
-        }
-        return settle(name);
-      });
-    },
-    fresh(name: string): Promise<string> {
-      return withReadLock(name, () => settle(name));
-    },
-    reread(name: string): Promise<string> {
-      return withReadLock(name, async () => {
-        const value = await read(name);
-        failures.delete(name);
-        return value;
-      });
-    },
-    clear(): void {
-      entries.clear();
-      failures.clear();
-    },
-  };
-}
-
 
 // See secretcache for how long a value is served, and what happens while
 // Secret Manager does not answer.
@@ -565,8 +213,7 @@ let secretCache: SecretCacheLike = makeSecretCache();
 // It does not exit the process on failure, since one app's unreadable
 // secret would otherwise stop the server for every app. It logs and
 // returns "", which fails that app's signing the same way an unsealable
-// mode=database key does. The failure log line is secretcache's (the
-// local default cache emits it; see newDefaultSecretCache).
+// mode=database key does. The failure log line is secretcache's.
 export async function fetchSecret(versionName: string): Promise<string> {
   try {
     return await secretCache.get(versionName);
@@ -596,30 +243,6 @@ async function readSecretInternal(versionName: string): Promise<string> {
     versionName,
   );
 }
-
-// GoogleApiError mirrors googleapi.Error: the HTTP status code plus the
-// API's message.
-export class GoogleApiError extends PortError {
-  // Go's Code field; statusCode here because PortError.code is the
-  // string diagnostic code (PORTING.md section 5).
-  statusCode: number;
-
-  constructor(statusCode: number, message: string) {
-    super(message);
-    this.statusCode = statusCode;
-  }
-}
-
-// GoogleNetworkError is a transport failure (no connection, or one closed
-// before the answer): Go's *net.OpError / *url.Error-with-EOF class.
-export class GoogleNetworkError extends PortError {}
-
-// errContextDeadlineExceeded mirrors context.DeadlineExceeded for the
-// transient check (identity, not message).
-export const errContextDeadlineExceeded = new PortError(
-  "context deadline exceeded",
-  { code: "DeadlineExceeded" },
-);
 
 // secretReadIsTransient reports a failure known to be an outage: a read
 // that timed out, no connection or one closed before the answer, a 5xx

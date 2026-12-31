@@ -20,7 +20,7 @@ import {
   signSigV4,
   uriEncode,
   type FetchLike,
-  type S3Client,
+  type S3ClientConfig,
 } from "./aws.ts";
 
 const env = new Map<string, string>();
@@ -75,7 +75,7 @@ function writeSecretsManagerError(status: number, code: string): Response {
 
 test("applyS3ClientOptions uses path style when enabled", () => {
   setup({ AWS_S3_FORCE_PATH_STYLE: "true" }, async () => writeSecretString(""));
-  const options: S3Client = {
+  const options: S3ClientConfig = {
     region: "",
     credentials: null,
     baseEndpoint: null,
@@ -87,7 +87,7 @@ test("applyS3ClientOptions uses path style when enabled", () => {
 
 test("applyS3ClientOptions uses virtual-host style by default", () => {
   setup({}, async () => writeSecretString(""));
-  const options: S3Client = {
+  const options: S3ClientConfig = {
     region: "",
     credentials: null,
     baseEndpoint: null,

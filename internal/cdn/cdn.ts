@@ -5,7 +5,12 @@
 // (PORTING.md section 6 interface rule); availability stays sync,
 // as in Go.
 
-import { configLogger, getEnv } from "../../config/config.ts";
+import { getEnv } from "../../config/config.ts";
+import {
+  blobObjectKey,
+  bsDiffObjectKey,
+  resolveKeyPrefix,
+} from "../bucket/keys.ts";
 import { systemClock, type Clock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
 import { AzureBlobDirectCDN } from "./azure_direct.ts";
@@ -47,10 +52,10 @@ export interface CDN {
   ): Promise<string>;
 }
 
-// BucketKeys is the internal/bucket surface the CDN builders use.
-// TODO(port): import from internal/bucket/keys.ts when it ports;
-// the default below reproduces keys.go exactly so signed URLs name
-// the objects the bucket backend writes (staged/CAS layout included)
+// BucketKeys is the internal/bucket surface the CDN builders use;
+// the default is the home package (internal/bucket/keys.ts), so
+// signed URLs name exactly the objects the bucket backend writes.
+// CdnDeps.bucketKeys overrides it in tests.
 export interface BucketKeys {
   resolveKeyPrefix(): string;
   blobObjectKey(appId: string, hash: string): string;
@@ -62,70 +67,20 @@ export interface BucketKeys {
   ): string;
 }
 
-let s3KeyPrefixDeprecationLogged = false;
-
 const defaultBucketKeys: BucketKeys = {
-  // ResolveKeyPrefix: BUCKET_KEY_PREFIX, falling back to the legacy
-  // S3_KEY_PREFIX, normalized to end with "/" when non-empty.
-  // Panics (throws) on unsafe values to fail fast on operator
-  // misconfiguration that could let the local backend escape.
-  resolveKeyPrefix(): string {
-    let prefix = getEnv("BUCKET_KEY_PREFIX");
-    if (prefix === "") {
-      // TODO: remove S3_KEY_PREFIX backward-compat once users
-      // migrated to BUCKET_KEY_PREFIX
-      prefix = getEnv("S3_KEY_PREFIX");
-      if (prefix !== "" && !s3KeyPrefixDeprecationLogged) {
-        s3KeyPrefixDeprecationLogged = true;
-        configLogger().printf(
-          "%s",
-          "WARNING: S3_KEY_PREFIX is deprecated and will be removed in a future release; use BUCKET_KEY_PREFIX instead",
-        );
-      }
-    }
-    if (prefix === "") {
-      return "";
-    }
-    if (prefix.includes("\\")) {
-      throw new PortError("bucket key prefix must not contain '\\' characters");
-    }
-    if (prefix.startsWith("/")) {
-      throw new PortError(
-        "bucket key prefix must not be absolute (starts with '/')",
-      );
-    }
-    for (const segment of prefix.split("/")) {
-      if (segment === "..") {
-        throw new PortError("bucket key prefix must not contain '..' segments");
-      }
-    }
-    if (!prefix.endsWith("/")) {
-      prefix += "/";
-    }
-    return prefix;
-  },
-  blobObjectKey(appId: string, hash: string): string {
-    return appId + "/cas/" + hash;
-  },
-  bsDiffObjectKey(
-    appId: string,
-    branch: string,
-    targetUpdateUUID: string,
-    sourceUpdateUUID: string,
-  ): string {
-    return (
-      appId + "/bsdiff/" + branch + "/" + targetUpdateUUID + "/" + sourceUpdateUUID
-    );
-  },
+  resolveKeyPrefix,
+  blobObjectKey,
+  bsDiffObjectKey,
 };
 
 // CloudfrontKeySource is the internal/keyStore surface cloudfront.go
-// uses. TODO(port): import from internal/keyStore/keyStore.ts when
-// it ports; the default in cloudfront.ts reproduces its env-source
-// selection, with the Secrets Manager read behind fetchSecret
+// uses. Selection (has) stays sync as in Go — env-source presence
+// only — while key material is read async at sign time from the
+// keyStore home package (its mode selection and warnings are the
+// source of truth there).
 export interface CloudfrontKeySource {
   hasPrivateCloudfrontKey(): boolean;
-  getPrivateCloudfrontKey(): string;
+  getPrivateCloudfrontKey(): Promise<string>;
 }
 
 // CdnDeps is the composition-root seam.
@@ -135,13 +90,12 @@ export interface CdnDeps {
   clock?: Clock;
   bucketKeys?: BucketKeys;
   cloudfrontKey?: CloudfrontKeySource;
-  // AWS Secrets Manager read for the CloudFront key
-  // (providers/aws FetchSecret): "" when unreadable, never a key.
+  // Legacy overrides for the CloudFront key reads; absent, the
+  // keyStore home package reads the secret/PEM through its own
+  // composition. A selected-but-unreadable key keeps CloudFront
+  // selected and signing fails explicitly — never a silent fallback
+  // to another CDN mode.
   fetchSecret?: (secretName: string) => string;
-  // PEM file read for PRIVATE_CLOUDFRONT_KEY_PATH; "" on failure.
-  // Absent while a PEM path is the selected key source, CloudFront
-  // stays selected and signing fails explicitly naming the unwired
-  // seam — it never silently falls back to another CDN mode.
   readPemFile?: (path: string) => string;
 }
 
@@ -153,7 +107,6 @@ export function initCdn(cdnDeps: CdnDeps): void {
 
 export function resetCdnDepsForTest(): void {
   deps = {};
-  s3KeyPrefixDeprecationLogged = false;
 }
 
 // Package-internal accessors for the driver files.

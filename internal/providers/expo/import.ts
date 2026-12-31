@@ -1,11 +1,14 @@
 // Port of internal/providers/expo/import.go.
-// TODO(port): replace the structural decoders with the D-21 generated
-// marshal/decode pairs when the generator lands (D-21)
+//
+// Cache payloads marshal/decode through the D-21 generated pairs in
+// import.marshal.ts; anonymous GraphQL envelopes decode through the
+// strict helpers in expo.ts. APIError.statusHint is bigint per the
+// D-21 type table (Go int).
 
 import { isTestMode } from "../../../config/config.ts";
 import { getJson, setJson } from "../../cache/json.ts";
-import { sprintf } from "../../gostd/fmt.ts";
 import { jsonDecode } from "../../gostd/encoding_json.ts";
+import { sprintf } from "../../gostd/fmt.ts";
 import { PortError } from "../../types/errors.ts";
 import {
   asArray,
@@ -271,6 +274,12 @@ async function fetchAccountAppsUncached(
   return ordered;
 }
 
+// getJson hands the decoder raw bytes (cache/json D-21 seam), so the
+// generated pair consumes them directly.
+function decodeCachedProjectStructure(bytes: Uint8Array): ProjectStructure {
+  return decodeProjectStructure(bytes);
+}
+
 // Cached per (credential, project): PreviewImport and ImportApp both read
 // it, so a preview followed by its import fetches once and plans off one
 // snapshot.
@@ -285,7 +294,7 @@ export async function fetchProjectStructure(
     const [structure, ok] = await getJson(
       deps.cache,
       projectStructureCacheKey(expoAppId, fingerprint),
-      decodeProjectStructure,
+      decodeCachedProjectStructure,
     );
     if (ok && structure !== null) {
       return structure;

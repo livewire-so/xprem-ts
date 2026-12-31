@@ -68,7 +68,7 @@ test("fetchServedManifest parses multipart manifest + extensions", async () => {
   );
   assert.equal(served.manifest.launchAsset.key, "bundle");
   assert.equal(
-    served.assetRequestHeaders?.["bundle"]?.["x-token"],
+    served.assetRequestHeaders?.get("bundle")?.get("x-token"),
     "secret",
   );
   assert.deepEqual(served.manifest.expoClientConfig(), { name: "app" });
@@ -119,7 +119,7 @@ test("expoClientConfig nil cases", () => {
   assert.equal(historyManifestExpoClientConfig(null), null);
   assert.equal(new HistoryManifest().expoClientConfig(), null);
   assert.equal(
-    new HistoryManifest({ extra: { expoClient: "nope" } }).expoClientConfig(),
+    new HistoryManifest({ extra: new Map([["expoClient", "nope"]]) }).expoClientConfig(),
     null,
   );
 });
@@ -296,9 +296,10 @@ test("fetchServedManifest wraps empty boundary and body read failures", async ()
 
 test("assetRequestHeaders values must be strings", async () => {
   assert.equal(decodeAssetRequestHeaders(null), null);
-  assert.deepEqual(decodeAssetRequestHeaders({ a: { h: "v" } }), {
-    a: { h: "v" },
-  });
+  assert.deepEqual(
+    decodeAssetRequestHeaders({ a: { h: "v" } }),
+    new Map([["a", new Map([["h", "v"]])]]),
+  );
   assert.throws(
     () => decodeAssetRequestHeaders({ a: { h: 42 } }),
     /not a string/,
