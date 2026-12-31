@@ -1092,6 +1092,11 @@ async function main() {
     // backend pid, and each runs the named statement interleaved.
     {
       const pool = new pg.Pool({ connectionString: dbUrl(DB.a), max: 4 });
+      // An idle client's error is re-emitted as the pool's 'error'
+      // event; unhandled, it kills the process. Teardown drops the
+      // owned databases WITH (FORCE) after pool.end(), which resolves
+      // before client sockets finish closing, so log and continue.
+      pool.on("error", (err) => console.log(`     (pool error: ${err.message})`));
       const clients = await Promise.all([0, 1, 2, 3].map(() => pool.connect()));
       for (const c of clients) await verifyClientIdentity(c, DB.a);
       try {

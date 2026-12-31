@@ -35,10 +35,17 @@
 //   cf-connecting-ip, Vercel x-forwarded-for), documented at the
 //   wiring site.
 // - httpVersion: Go's r.Proto form "HTTP/1.1" / "HTTP/2", or null.
+// - waitUntil: the edge execution-context seam (Workers
+//   ctx.waitUntil) for work that must outlive the response, or
+//   absent/null where the process outlives the request anyway
+//   (Node/Bun servers). Added by the stage-6 composition amendment
+//   (stage4-freeze.md section 6); the three frozen fields above are
+//   unchanged.
 export interface RequestContext {
   rawTarget: string | null;
   peerAddress: string | null;
   httpVersion: string | null;
+  waitUntil?: ((promise: Promise<unknown>) => void) | null;
 }
 
 export const UNKNOWN_REQUEST_CONTEXT: RequestContext = Object.freeze({
@@ -64,6 +71,11 @@ export const DRAIN_DEADLINE_MS = 25_000;
 export interface CompositionRoot {
   handler: FetchHandler;
   cleanup: () => Promise<void>;
+  // One external-runner cycle for platform cron (Workers scheduled,
+  // Vercel/Supabase scheduled invocation): D-10 edge execution.
+  // Absent on in-process hosts, where the jobs poll loop runs
+  // continuously and there is nothing to dispatch.
+  scheduled?: () => Promise<void>;
 }
 
 export interface App {
@@ -77,6 +89,11 @@ export interface App {
   // a root that completes during the drain; entry points race this
   // against the drain deadline so hung init cannot extend it.
   shutdown: () => Promise<void>;
+  // Platform-cron dispatch: waits for initialization, then runs the
+  // root's scheduled cycle if it has one. Rejects when init failed,
+  // so a cron invocation on a misconfigured deployment is loud in
+  // the platform log instead of silently doing nothing.
+  scheduled: () => Promise<void>;
 }
 
 const BOOT_BODY = "storage migration in progress, updates are on hold\n";
@@ -220,12 +237,9 @@ export function createApp(
       })();
       return shutdownPromise;
     },
+    async scheduled(): Promise<void> {
+      await ready;
+      if (root?.scheduled) await root.scheduled();
+    },
   };
-}
-
-// Placeholder composition root: never resolves, so the entry point
-// stays in the Go boot probe state instead of claiming readiness
-// with no migrations run and no router wired. Stage 5 replaces it.
-export function pendingCompositionRoot(): Promise<CompositionRoot> {
-  return new Promise<CompositionRoot>(() => undefined);
 }

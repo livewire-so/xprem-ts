@@ -38,6 +38,7 @@ class FakePool implements PgPoolLike {
   configs: Record<string, unknown>[] = [];
   queries: PgQueryConfig[] = [];
   releases: (Error | undefined)[] = [];
+  errorListeners: Array<(err: Error) => void> = [];
   connects = 0;
   ends = 0;
   pid?: number;
@@ -47,6 +48,11 @@ class FakePool implements PgPoolLike {
     this.configs.push(config);
     return this;
   };
+
+  on(_event: "error", listener: (err: Error) => void): unknown {
+    this.errorListeners.push(listener);
+    return this;
+  }
 
   async connect(): Promise<PgClientLike> {
     this.connects++;
@@ -193,6 +199,33 @@ test("pre-abort prevents checkout, ping runs SELECT 1, close ends once", async (
   assert.deepEqual(fake.sql, ["SELECT 1"]);
   await Promise.all([pool.close(), pool.close()]);
   assert.equal(fake.ends, 1);
+});
+
+test("idle-client pool errors are observed, never unhandled", async () => {
+  // pg-pool re-emits an idle client's error as the pool's 'error'
+  // event; without a listener the process dies when an idle
+  // connection is terminated underneath the pool. The executor must
+  // attach the guard at construction and route to the observer.
+  const fake = new FakePool();
+  const seen: Error[] = [];
+  const pool = new PgPoolExecutor({
+    connectionString: url,
+    poolFactory: fake.factory,
+    onIdleClientError: (err) => seen.push(err),
+  });
+  assert.equal(fake.errorListeners.length, 1);
+  const fatal = new Error("terminating connection due to administrator command");
+  fake.errorListeners[0](fatal);
+  assert.deepEqual(seen, [fatal]);
+  // The pool stays usable after an idle client is discarded.
+  await pool.ping(ctx);
+  await pool.close();
+
+  // Without an observer the guard still attaches and swallows.
+  const quiet = new FakePool();
+  quiet.executor();
+  assert.equal(quiet.errorListeners.length, 1);
+  quiet.errorListeners[0](fatal);
 });
 
 test("transaction pins a single checkout and serializes concurrent queries", async () => {

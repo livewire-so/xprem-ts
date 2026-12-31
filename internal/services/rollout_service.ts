@@ -102,7 +102,7 @@ export interface RolloutRepository {
     ctx: AbortSignal,
     appId: string,
     branchName: string,
-  ): Promise<string[]>;
+  ): Promise<string[] | null>;
   getActiveRolloutUpdates(
     ctx: AbortSignal,
     appId: string,
@@ -229,7 +229,7 @@ export class RolloutService {
   ): Promise<PortError> {
     let channels;
     try {
-      channels = await this.channelRepoInternal.getChannels(ctx.signal, appId);
+      channels = (await this.channelRepoInternal.getChannels(ctx.signal, appId)) ?? [];
     } catch (err) {
       return wrapError("failed to disambiguate rollout start refusal", err);
     }

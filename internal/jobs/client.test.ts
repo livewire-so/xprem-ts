@@ -322,6 +322,71 @@ test("poll fetches, runs, completes; failure retries then discards", async () =>
   await client.stop();
 });
 
+test("pollOnce waitForJobs waits for started jobs; default does not", async () => {
+  const executor = new FakeExecutor();
+  const client = new Client(executor, {
+    clock: new FakeClock({ wallNs: NOW_NS, monotonicNs: 0n }),
+    randomFloat: () => 0.5,
+    logger: () => undefined,
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let workStarted = 0;
+  let workFinished = 0;
+  addWorker(client.workers(), {
+    kind: "test-kind",
+    decodeArgs: () => ({}),
+    timeout: () => 60_000_000_000n,
+    work: async () => {
+      workStarted++;
+      await gate;
+      workFinished++;
+    },
+  });
+  client.startEnqueueOnly(signal());
+  let fetched = 0;
+  executor.handler = (text, params) => {
+    if (text.includes("locked_jobs")) {
+      if (params[0] !== "default" || fetched >= 2) return [];
+      fetched++;
+      return [jobRow({ 0: String(40 + fetched), 1: "running", 2: 1, 4: NOW_TEXT })];
+    }
+    return [];
+  };
+
+  // Default (in-process loop semantics): resolves after start,
+  // while the job is still blocked.
+  await client.pollOnce(signal());
+  assert.equal(workStarted, 1);
+  assert.equal(workFinished, 0);
+  assert.equal(executor.find("attempt = CASE").length, 0);
+
+  // External runner: must not resolve until the job it started has
+  // finished and finalized its row.
+  let cycleResolved = false;
+  const cycle = client
+    .pollOnce(signal(), { waitForJobs: true })
+    .then(() => {
+      cycleResolved = true;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(workStarted, 2);
+  assert.equal(cycleResolved, false);
+  release();
+  await cycle;
+  assert.equal(cycleResolved, true);
+  // The waited job finalized before the cycle resolved (the first
+  // cycle's job is not this cycle's to wait for; stop drains it).
+  const finalize = executor.find("attempt = CASE");
+  assert.ok(finalize.length >= 1);
+  assert.ok(finalize.every((q) => q.params[1] === "completed"));
+  await client.stop();
+  assert.equal(workFinished, 2);
+  assert.equal(executor.find("attempt = CASE").length, 2);
+});
+
 test("snooze and cancel worker errors", async () => {
   const executor = new FakeExecutor();
   const client = await startedClient(executor);

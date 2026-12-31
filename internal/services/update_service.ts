@@ -147,14 +147,14 @@ export interface UpdateRepository {
     branchName: string,
     runtimeVersion: string,
     publishGroup: string,
-  ): Promise<PublishGroupMember[]>;
+  ): Promise<PublishGroupMember[] | null>;
   getPublishGroupsPage(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
     cursor: bigint | null,
-    limit: number,
+    limit: bigint,
   ): Promise<PublishGroupsPage>;
   getUpdatesByRunTimeVersionAndBranchName(
     ctx: AbortSignal,
@@ -162,13 +162,13 @@ export interface UpdateRepository {
     runtimeVersion: string,
     branchName: string,
     cursor: bigint | null,
-    limit: number,
+    limit: bigint,
   ): Promise<UpdatesPage>;
   getUpdateFeed(
     ctx: AbortSignal,
     appId: string,
     query: UpdateFeedQuery,
-  ): Promise<UpdateFeedItem[]>;
+  ): Promise<UpdateFeedItem[] | null>;
   retrieveUpdateStoredMetadata(
     ctx: AbortSignal,
     update: Update,
@@ -481,7 +481,7 @@ export class UpdateService {
       runtimeVersion,
       branchName,
       cursor,
-      limit,
+      BigInt(limit),
     );
   }
 
@@ -501,7 +501,7 @@ export class UpdateService {
       branchName,
       runtimeVersion,
       cursor,
-      limit,
+      BigInt(limit),
     );
   }
 
@@ -510,7 +510,7 @@ export class UpdateService {
     appId: string,
     query: UpdateFeedQuery,
   ): Promise<UpdateFeedItem[]> {
-    return this.updateRepoInternal.getUpdateFeed(ctx.signal, appId, query);
+    return (await this.updateRepoInternal.getUpdateFeed(ctx.signal, appId, query)) ?? [];
   }
 }
 

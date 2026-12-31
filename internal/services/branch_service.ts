@@ -58,20 +58,20 @@ export interface BranchRepository {
     ctx: AbortSignal,
     appId: string,
     branchName: string,
-  ): Promise<UpdateRef[]>;
+  ): Promise<UpdateRef[] | null>;
   deleteBranchByName(ctx: AbortSignal, appId: string, branchName: string): Promise<void>;
-  getBranches(ctx: AbortSignal, appId: string): Promise<BranchMapping[]>;
+  getBranches(ctx: AbortSignal, appId: string): Promise<BranchMapping[] | null>;
   getSurfableBranches(
     ctx: AbortSignal,
     appId: string,
     runtimeVersion: string,
     platform: Platform,
-  ): Promise<SurfableBranch[]>;
+  ): Promise<SurfableBranch[] | null>;
   getRuntimeVersionsWithUpdateStats(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
-  ): Promise<RuntimeVersionWithStats[]>;
+  ): Promise<RuntimeVersionWithStats[] | null>;
   updateChannelBranchMapping(
     ctx: AbortSignal,
     appId: string,
@@ -152,11 +152,12 @@ export class BranchService {
     validationName("branchName", branchName);
     let channels: string[];
     try {
-      channels = await this.channelRepoInternal.getChannelNameByBranchName(
+      channels =
+        (await this.channelRepoInternal.getChannelNameByBranchName(
         ctx.signal,
         appId,
-        branchName,
-      );
+          branchName,
+        )) ?? [];
     } catch (err) {
       throw wrapError("failed to validate branch dependencies", err);
     }
@@ -169,11 +170,11 @@ export class BranchService {
       let rolloutChannels: string[];
       try {
         rolloutChannels =
-          await this.rolloutRepoInternal.getChannelRolloutsByBranch(
+          (await this.rolloutRepoInternal.getChannelRolloutsByBranch(
             ctx.signal,
             appId,
             branchName,
-          );
+          )) ?? [];
       } catch (err) {
         throw wrapError("failed to validate branch rollout dependencies", err);
       }
@@ -183,11 +184,12 @@ export class BranchService {
     }
     let rows: UpdateRef[];
     try {
-      rows = await this.branchRepoInternal.getUpdateRefsByBranchName(
-        ctx.signal,
-        appId,
-        branchName,
-      );
+      rows =
+        (await this.branchRepoInternal.getUpdateRefsByBranchName(
+          ctx.signal,
+          appId,
+          branchName,
+        )) ?? [];
     } catch (err) {
       throw wrapError(
         "failed to retrieve updates linked to the branch from database",
@@ -268,7 +270,7 @@ export class BranchService {
     ctx: ServiceContext,
     appId: string,
   ): Promise<BranchMapping[]> {
-    return this.branchRepoInternal.getBranches(ctx.signal, appId);
+    return (await this.branchRepoInternal.getBranches(ctx.signal, appId)) ?? [];
   }
 
   async getRuntimeVersionsWithUpdateStats(
@@ -277,10 +279,12 @@ export class BranchService {
     branchName: string,
   ): Promise<RuntimeVersionWithStats[]> {
     validationName("branchName", branchName);
-    return this.branchRepoInternal.getRuntimeVersionsWithUpdateStats(
-      ctx.signal,
-      appId,
-      branchName,
+    return (
+      (await this.branchRepoInternal.getRuntimeVersionsWithUpdateStats(
+        ctx.signal,
+        appId,
+        branchName,
+      )) ?? []
     );
   }
 

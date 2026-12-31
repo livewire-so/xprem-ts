@@ -61,7 +61,8 @@ import type { SigningKeyWriter } from "./signing_keys.ts";
 export interface AppRepository extends SigningKeyWriter {
   insertApp(ctx: AbortSignal, app: InsertAppParameters): Promise<string>;
   deleteAppById(ctx: AbortSignal, id: string): Promise<void>;
-  getApps(ctx: AbortSignal): Promise<AppDescriptor[]>;
+  // Null is Go's nil slice (no apps); the service coalesces.
+  getApps(ctx: AbortSignal): Promise<AppDescriptor[] | null>;
   updateAppNameById(ctx: AbortSignal, id: string, newName: string): Promise<void>;
   updateAppGitUrlById(ctx: AbortSignal, id: string, gitUrl: string): Promise<void>;
   getAppById(ctx: AbortSignal, id: string): Promise<AppConfig>;
@@ -228,7 +229,7 @@ export class AppService {
   }
 
   async getApps(ctx: ServiceContext): Promise<AppDescriptor[]> {
-    return this.appRepoInternal.getApps(ctx.signal);
+    return (await this.appRepoInternal.getApps(ctx.signal)) ?? [];
   }
 
   async getAppById(ctx: ServiceContext, appId: string): Promise<AppConfig> {

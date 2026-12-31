@@ -1170,13 +1170,14 @@ export class DeploymentService {
     runtimeVersion: string,
     publishGroup: string,
   ): Promise<GroupOperationResult> {
-    const members = await this.updateRepoInternal.getUpdatesByPublishGroup(
+    const members =
+      (await this.updateRepoInternal.getUpdatesByPublishGroup(
       ctx.signal,
       appId,
       branchName,
       runtimeVersion,
-      publishGroup,
-    );
+        publishGroup,
+      )) ?? [];
     if (members.length === 0) {
       throw errPublishGroupNotFound;
     }

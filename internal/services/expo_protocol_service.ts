@@ -293,10 +293,14 @@ export class ExpoProtocolService {
       logPrintf("[RequestID: %s] Error signing content: %v", params.requestId, err);
       return httpError("Error signing content", 500);
     }
+    // Header spellings are Go's map keys verbatim
+    // (expo_protocol_service.go putRawResponse): mime/multipart
+    // CreatePart writes keys exactly as spelled, so the second
+    // content type and the signature stay lowercase on the wire.
     const headers: Array<[string, string]> = [
       ["Content-Disposition", sprintf('form-data; name="%s"', fieldName)],
       ["Content-Type", "application/json"],
-      ["Content-Type", "application/json; charset=utf-8"],
+      ["content-type", "application/json; charset=utf-8"],
     ];
     if (signedHash !== "") {
       headers.push([
@@ -1091,34 +1095,17 @@ export class ExpoAssetResult {
 }
 
 // createMultipartResponse builds Go's mime/multipart single-part
-// body: boundary line, part headers sorted by canonical name, blank
-// line, content, closing boundary. The boundary is 60 hex chars from
-// the injected RNG, as Go's randomBoundary.
-// canonicalMIMEHeaderKey is Go's textproto.CanonicalMIMEHeaderKey:
-// the first letter and any letter after a hyphen uppercase, the
-// rest lowercase; a key carrying a byte that cannot appear in a
-// header field name is returned unchanged. Go's multipart writer
-// canonicalizes every part header key, so the bytes carry
-// Expo-Signature, not the expo-signature the caller spelled.
-export function canonicalMIMEHeaderKey(key: string): string {
-  let upper = true;
-  let out = "";
-  for (const ch of key) {
-    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]$/.test(ch)) {
-      return key;
-    }
-    if (upper && ch >= "a" && ch <= "z") {
-      out += ch.toUpperCase();
-    } else if (!upper && ch >= "A" && ch <= "Z") {
-      out += ch.toLowerCase();
-    } else {
-      out += ch;
-    }
-    upper = ch === "-";
-  }
-  return out;
-}
-
+// body: boundary line, part headers, blank line, content, closing
+// boundary. The boundary is 60 hex chars from the injected RNG, as
+// Go's randomBoundary.
+//
+// Header keys are written exactly as the caller spelled them:
+// Go's multipart Writer.CreatePart sorts the header map's keys as
+// given and writes them verbatim -- it does not canonicalize them
+// (textproto.CanonicalMIMEHeaderKey is not applied on this path),
+// so "content-type" and "expo-signature" stay lowercase on the
+// wire, after the capitalized keys in byte order. The sort is
+// stable, so values under one repeated key keep insertion order.
 export function createMultipartResponse(
   headers: Array<[string, string]>,
   contentJson: Uint8Array,
@@ -1126,12 +1113,9 @@ export function createMultipartResponse(
   const boundary = [...servicesRandomBytes(30)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-  // Go's writer holds part headers in a textproto map: keys
-  // canonicalized, written sorted by canonical key, values under
-  // one key in insertion order (the sort is stable).
-  const sorted = headers
-    .map(([name, value]): [string, string] => [canonicalMIMEHeaderKey(name), value])
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const sorted = [...headers].sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+  );
   let head = "--" + boundary + "\r\n";
   for (const [name, value] of sorted) {
     head += name + ": " + value + "\r\n";

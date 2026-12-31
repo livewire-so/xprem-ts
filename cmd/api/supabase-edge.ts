@@ -1,18 +1,33 @@
-// Supabase Edge Functions (Deno) entry point skeleton (stage 4).
-// Thin by rule: platform wiring only, no domain logic. The
-// boot/probe state machine is shared with every entry point
-// (cmd/api/boot.ts); what belongs here is the Deno serve shape.
-// node:* and npm: specifiers stay out of this path without a
-// conformance proof per API (PORTING.md section 12).
+// Supabase Edge Functions (Deno) entry point. Thin by rule:
+// platform wiring only, no domain logic. The boot/probe state
+// machine is shared with every entry point (cmd/api/boot.ts) and
+// the composition root with every runtime (cmd/api/compose.ts);
+// what belongs here is the Deno serve shape. node:* and npm:
+// specifiers stay out of this path without a conformance proof per
+// API (PORTING.md section 12).
 //
-// Until stage 5 wires the composition root, the handler stays in the
-// Go boot state (/hc 200, /ready 503 with Retry-After: 15). How
-// readiness is established in a function deployment with no
-// long-lived boot phase is a hosted gate recorded in
-// docs/porting/stage4-slice.md, not assumed here.
+// Runtime constraints (stage4-freeze.md): no signals, so no drain
+// (D-8); local cache only — CACHE_MODE=redis refuses at composition
+// init and readiness never flips, never a silent local fallback
+// (D-18); no persistent filesystem, so local storage mode refuses
+// and dashboard assets are not served from here; Postgres through
+// the deno-postgres driver behind the frozen executor interface
+// (D-4); schema migrations are the release job's step (D-5); jobs
+// are enqueue-only and scheduledHandler runs one pollOnce cycle
+// per platform-scheduled invocation (D-10). There is no standard
+// header distinguishing a pg_cron HTTP call from user traffic, so
+// HTTP cron to the fetch URL is not dispatched; the scheduler must
+// invoke scheduledHandler (recorded in the stage-6 composition
+// amendment), and no hosted scheduler can do that today, so
+// periodic execution is unwired on this runtime (see
+// platform/supabase-edge/config.toml.example). Supervised
+// background work rides EdgeRuntime.waitUntil when present.
 
-import { createApp, pendingCompositionRoot } from "./boot.ts";
-import type { RequestContext } from "./boot.ts";
+import { systemClock } from "../../internal/types/clock.ts";
+import { createSupabaseEdgePostgresDriverFactory } from "../../platform/supabase-edge/postgres.ts";
+import { createApp } from "./boot.ts";
+import type { App, RequestContext } from "./boot.ts";
+import { composeApp } from "./compose.ts";
 
 // Minimal local declaration of the Deno global this entry uses, so
 // the file needs no Deno type package. The guard keeps the module
@@ -29,19 +44,42 @@ declare const Deno:
           info: DenoServeInfo,
         ) => Promise<Response>,
       ): unknown;
+      env: { get(key: string): string | undefined };
     }
   | undefined;
 
-// Composition root placeholder, same contract as the Node entry:
-// stage 5 wires config from the function environment, database and
-// object-store platform implementations, services, and the router,
-// in package dependency order. Scheduled work arrives through the
-// platform scheduler (pg_cron or scheduled invocation) and
-// dispatches through the same job definitions as every runtime; the
-// queue behind it is the poll-only TS queue on the River tables
-// (D-10, stage4-freeze.md section 9).
-// TODO(port): wire composition root and cron dispatch (gap G-22)
-const app = createApp(() => pendingCompositionRoot());
+// Supabase Edge Functions expose EdgeRuntime.waitUntil for work
+// that must outlive the response (the Workers ctx.waitUntil
+// analogue). It is absent under plain Deno (local conformance),
+// where the process outlives the request anyway.
+declare const EdgeRuntime:
+  | { waitUntil(promise: Promise<unknown>): void }
+  | undefined;
+
+let app: App | null = null;
+
+function ensureApp(): App {
+  if (app !== null) return app;
+  const created = createApp(() =>
+    composeApp({
+      env: (key) =>
+        typeof Deno !== "undefined" ? (Deno.env.get(key) ?? "") : "",
+      loadDotenv: () => true,
+      clock: systemClock,
+      // No redisConnect: D-18 refusal for CACHE_MODE=redis here.
+      postgresDriverFactory: createSupabaseEdgePostgresDriverFactory(),
+      jobsHost: "enqueue-only",
+    }),
+  );
+  // Composition failure is permanent for this isolate: /hc stays
+  // 200, /ready stays 503 (never-ready), cause logged once.
+  created.ready.catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`composition failed, staying not-ready: ${message}`);
+  });
+  app = created;
+  return app;
+}
 
 // Frozen context (stage4-freeze.md section 6): Deno.serve exposes
 // the socket peer through the serve info, but no raw target or
@@ -61,9 +99,19 @@ export const fetchHandler = (
           ? `[${peer.hostname}]:${peer.port}`
           : `${peer.hostname}:${peer.port}`,
     httpVersion: null,
+    waitUntil:
+      typeof EdgeRuntime !== "undefined"
+        ? (promise) => EdgeRuntime.waitUntil(promise)
+        : null,
   };
-  return app.fetch(request, context);
+  return ensureApp().fetch(request, context);
 };
+
+// One external-runner pollOnce cycle for the platform scheduler
+// (D-10); see the header for why this is an export, not an HTTP
+// dispatch.
+export const scheduledHandler = (): Promise<void> =>
+  ensureApp().scheduled();
 
 if (typeof Deno !== "undefined") {
   Deno.serve(fetchHandler);

@@ -1,0 +1,45 @@
+# Example only — copy to wrangler.toml and fill placeholders.
+# Procedure and gate criteria: docs/porting/stage6-hosting.md
+# Secrets (JWT_SECRET, storage credentials, DB_KEYS_MASTER_KEY_B64)
+# go through `wrangler secret put`, never into this file or [vars].
+
+name = "xprem-ts"
+main = "../../cmd/api/workers.ts"
+compatibility_date = "2026-01-01"
+# nodejs_compat is REQUIRED, not optional: the composition root
+# imports the pg driver factory (platform/postgres/pg-executor.ts)
+# on every runtime, and pg needs the Node.js compatibility layer
+# (node:net et al. over Cloudflare sockets) to load at all. The
+# conformance emulator runs with the same flag. Hosted proof that
+# pg behaves correctly under it is still a release gate
+# (stage6.md gate 13); do not remove the flag to make an import
+# error go away, and do not read its presence as that proof.
+compatibility_flags = ["nodejs_compat"]
+
+# Postgres via Hyperdrive. Baseline: direct connection to Postgres,
+# query cache disabled so rollout/rollback/key-revocation reads are
+# never stale (stage6-hosting.md). Create with:
+#   wrangler hyperdrive create xprem-ts-db --connection-string=...
+# then disable query caching on the config.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "<hyperdrive-config-id>"
+
+# Object storage goes through the S3-compatible API (STORAGE_MODE=s3
+# below) with credentials as secrets. There is deliberately no R2
+# bucket binding: nothing in the entry point reads one, and a
+# declared-but-unused binding invites configuring storage the code
+# never touches. Point the S3 endpoint/credentials at R2's
+# S3-compatible API if R2 is the store.
+
+# Periodic jobs arrive as scheduled invocations; the scheduled
+# handler waits for the jobs its cycle starts. Single-fire rests
+# on the river_job unique index, not on the trigger.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+BASE_URL = "https://updates.example.com"
+STORAGE_MODE = "s3"
+# PROMETHEUS_ENABLED stays unset on edge unless /metrics is
+# perimeter-restricted (stage6-security-review.md F-3).

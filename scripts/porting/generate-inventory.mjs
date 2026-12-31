@@ -98,9 +98,12 @@ const TS_ONLY = [
   // Entry points and the shared boot/probe state machine.
   "cmd/api/boot.ts",
   "cmd/api/boot.test.ts",
+  "cmd/api/compose.test.ts",
+  "cmd/api/compose.ts",
   "cmd/api/bun.ts",
   "cmd/api/supabase-edge.ts",
   "cmd/api/vercel.ts",
+  "cmd/api/vercel.test.ts",
   "cmd/api/workers.ts",
   "platform/README.md",
   // D-21 marshal generator and generated pairs (stage-5 T1).
@@ -139,9 +142,11 @@ const TS_ONLY = [
   "internal/providers/expo/import.marshal.ts",
   "internal/providers/gcp/gcp_dataplane.test.ts",
   "internal/services/deployment_service.marshal.ts",
+  "platform/bun/localFs.ts",
   "platform/bun/postgres.ts",
   "platform/bun/redisSocket.test.ts",
   "platform/bun/redisSocket.ts",
+  "platform/node/localFs.ts",
   "platform/node/migrations.test.ts",
   "platform/node/migrations.ts",
   "platform/node/pgtest.ts",
@@ -164,6 +169,20 @@ const TS_ONLY = [
   "scripts/porting/check-async-inventory.mjs",
   "scripts/porting/check-async-inventory.test.mjs",
   "test/expo_multipart_parser.test.ts",
+  // Stage-6 conformance harnesses (black-box; no upstream counterpart).
+  ".github/workflows/conformance.yml",
+  "scripts/conformance/README.md",
+  "scripts/conformance/eoas-e2e.mjs",
+  "scripts/conformance/lib.mjs",
+  "scripts/conformance/mixed.mjs",
+  "scripts/conformance/periodic.ts",
+  "scripts/conformance/redis.ts",
+  "scripts/conformance/runtime.mjs",
+  "scripts/conformance/streaming-worker.ts",
+  "scripts/conformance/streaming-workers.mjs",
+  "scripts/conformance/streaming.ts",
+  "scripts/conformance/suite.mjs",
+  "scripts/conformance/vercel-shim.mjs",
 ];
 
 function tsOnlyNotes(path) {
@@ -176,11 +195,17 @@ function tsOnlyNotes(path) {
   if (path === "internal/types/clock.ts") {
     return "stage-4 injected clock contract (PORTING.md section 8); no upstream file counterpart";
   }
+  if (path === "cmd/api/vercel.test.ts") {
+    return "stage-6 PR #27 review round: Vercel cron fail-closed without CRON_SECRET, constant-time bearer comparison";
+  }
   if (path.startsWith("cmd/api/")) {
     return "stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts";
   }
   if (path.includes(".marshal.") || path.includes("generate-marshal")) {
     return "stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit";
+  }
+  if (path.startsWith("scripts/conformance/") || path === ".github/workflows/conformance.yml") {
+    return "stage-6 conformance harness; black-box gate, no upstream file counterpart";
   }
   if (path.startsWith("platform/")) {
     return "stage-4 platform layout and isolation rules; implementations land per runtime";

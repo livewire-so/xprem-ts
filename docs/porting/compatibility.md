@@ -122,8 +122,12 @@ documentation.
   points without a raw request target (Bun/Workers/Vercel/Supabase
   Edge) judge probes/routing on the platform-normalized path
   (stage4-freeze.md section 6).
-- Job execution host per runtime (cron triggers, pg_cron, in-process
-  scheduler) behind identical job definitions. During mixed Go/TS
+- Job execution host per runtime (Workers cron triggers, Vercel
+  platform cron with required `CRON_SECRET`, in-process scheduler
+  on Node/Bun) behind identical job definitions; edge cycles wait
+  for the jobs they start. Supabase Edge has no execution host
+  today — `scheduledHandler` cannot be invoked by pg_cron — so
+  jobs there enqueue without executing. During mixed Go/TS
   operation, periodic-job firing is owned by one side only (Go
   leader or TS schedulers); TS-only operation enforces
   single-fire by unique-key insert (D-10).

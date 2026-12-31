@@ -4,19 +4,25 @@
 // Go's order from injected infrastructure: repositories, bucket
 // stores, cache and the jobs client. Repository/store/cache
 // resolution itself (database vs stateless selection, bucket/CDN
-// resolution, migrations, worker registration) belongs to the
-// platform shards and cmd/api; this file is the graph those parts
-// plug into, and it refuses to boot when a required part is missing
-// rather than inventing one.
+// resolution, migrations) belongs to cmd/api; this file is the
+// graph those parts plug into, and it refuses to boot when a
+// required part is missing rather than inventing one. Worker
+// registration happens here, where the services exist (Go wire.go);
+// starting the jobs client is the composition root's, after this
+// returns and before readiness.
 //
 // The ee-backed parts (licensing, SSO, RBAC, audit, identity,
 // observe, symbolication, API-key restrictions, branch protection,
 // GeoIP) get fail-closed clean-room stubs by default (PORTING.md
 // section 12): their routes stay registered and answer an explicit
 // not-supported refusal, never an allow. A deployment with a real
-// implementation injects it through overrides. MCP/OAuth construction
-// likewise arrives through overrides until its batch lands; without
-// them the routes stay unregistered, as in Go stateless mode.
+// implementation injects it through overrides. OAuth/MCP are MIT
+// and constructed here when the composition root supplies the
+// OAuth repositories (DB mode, as in Go); their RBAC decision
+// inputs stay null, so gated tools and app visibility fail closed
+// until a real RBAC implementation is injected. Without the OAuth
+// repositories the routes stay unregistered, as in Go stateless
+// mode.
 
 import { legacyFallbackAppId } from "../../config/apps.ts";
 import {
@@ -24,7 +30,9 @@ import {
   configLogger,
   getEnv,
 } from "../../config/config.ts";
+import type { SourcemapStore } from "../bucket/sourcemaps.ts";
 import type { Cache } from "../cache/cache.ts";
+import { registerWorker as registerExpoImportWorker } from "../expoimport/history.ts";
 import { newService as newExpoImportService } from "../expoimport/service.ts";
 import { bindHandleAssets } from "../handlers/assets_handler.ts";
 import { newBranchListHandler } from "../handlers/branch_list_handler.ts";
@@ -91,7 +99,12 @@ import {
   type UploadHandler,
 } from "../handlers/upload_handler.ts";
 import type { Client as JobsClient } from "../jobs/client.ts";
-import type { McpHandler } from "../mcp/handler.ts";
+import { newMcpHandler, type McpHandler } from "../mcp/handler.ts";
+import { newMcpService } from "../mcp/service.ts";
+import {
+  configurator as mcptoolsConfigurator,
+  Deps as McptoolsDeps,
+} from "../mcptools/register.ts";
 import {
   httpError,
   newRequestScope,
@@ -99,8 +112,16 @@ import {
   type MiddlewareFunc,
   type RequestScope,
 } from "../middleware/http.ts";
-import type { OAuthHandler } from "../oauth/handler.ts";
-import type { OAuthService } from "../oauth/service.ts";
+import {
+  newOAuthHandler,
+  type OAuthHandler,
+} from "../oauth/handler.ts";
+import {
+  newOAuthService,
+  type ClientRepository as OAuthClientRepository,
+  type CodeRepository as OAuthCodeRepository,
+  type OAuthService,
+} from "../oauth/service.ts";
 import { newLimiter, type Limiter } from "../ratelimit/ratelimit.ts";
 import {
   newAppService,
@@ -118,6 +139,7 @@ import {
 } from "../services/branch_service.ts";
 import {
   newBsDiffService,
+  registerBsDiffWorker,
   type BundlePatchRepository,
 } from "../services/bsdiff_service.ts";
 import {
@@ -159,6 +181,7 @@ import {
   FailClosedRbacService,
   type AppVisibilitySeam,
   type CliAccessPolicy,
+  type CliRequest,
   type RbacService,
 } from "./access_app.ts";
 import type { BranchListHandler } from "../handlers/branch_list_handler.ts";
@@ -324,7 +347,8 @@ function notSupportedGroup<T extends object>(
 
 // Fail-closed API-key access policy: a keyed credential cannot be judged
 // without the restrictions engine, so it is refused (403 with the reason),
-// not waved through.
+// not waved through. This stays the default when the composition root
+// injects no policy (stage6-security-review.md F-1, option (a)).
 export const failClosedApiKeyAccess: CliAccessPolicy = {
   async authorize(): Promise<void> {
     throw new PortError(
@@ -333,6 +357,73 @@ export const failClosedApiKeyAccess: CliAccessPolicy = {
     );
   },
 };
+
+// ApiKeyRestrictionProbe is the composition root's evidence read for the
+// community policy below. It resolves true only when the backing store
+// proves no restriction rows exist for the key (no IP allow-list, no
+// branch rules); it resolves false when restriction rows exist or the
+// key itself cannot be found live, and it throws when the lookup
+// itself fails. The app binding needs no re-proof here: the credential
+// was authenticated for req.appId and access_cli.ts re-checks it
+// against the route before the policy runs.
+export type ApiKeyRestrictionProbe = (
+  scope: RequestScope,
+  req: CliRequest,
+) => Promise<boolean>;
+
+// Community API-key access policy (F-1, option (b)): Go community mode
+// allows an authenticated API key unrestricted, but this build cannot
+// evaluate ee restriction rows, so allowance is conditioned on proof
+// that none exist for this key. Restriction rows present, an unknown
+// or revoked key, and a failed lookup all refuse -- never a bare
+// allow-all, and never fail-open on a database outage.
+export function communityApiKeyAccessPolicy(
+  probe: ApiKeyRestrictionProbe,
+): CliAccessPolicy {
+  return {
+    async authorize(scope: RequestScope, req: CliRequest): Promise<void> {
+      let unrestricted: boolean;
+      try {
+        unrestricted = await probe(scope, req);
+      } catch (err) {
+        throw new PortError(
+          "access denied: API key restrictions could not be verified",
+          { causes: [errCliAccessDenied, err] },
+        );
+      }
+      if (!unrestricted) {
+        throw new PortError(
+          "access denied: this API key carries access restrictions this deployment cannot enforce",
+          { causes: [errCliAccessDenied] },
+        );
+      }
+    },
+  };
+}
+
+// Stateless API-key access policy: stateless mode has no database and
+// therefore no restriction rows to enforce -- the flat-env app
+// configuration is the whole policy surface, and authentication is
+// already scoped to one configured app (access_cli.ts skips the
+// policy entirely for the stateless keyId 0 credential). This policy
+// exists so the composition choice is explicit and logged rather
+// than an absent default: it allows exactly the configured apps and
+// refuses anything else, so a keyed credential shape reaching it by
+// some future path still cannot cross into an unconfigured app.
+export function statelessApiKeyAccessPolicy(
+  isConfiguredApp: (appId: string) => boolean,
+): CliAccessPolicy {
+  return {
+    async authorize(_scope: RequestScope, req: CliRequest): Promise<void> {
+      if (!isConfiguredApp(req.appId)) {
+        throw new PortError(
+          "access denied: this credential is not valid for this app",
+          { causes: [errCliAccessDenied] },
+        );
+      }
+    },
+  };
+}
 
 // geoConfigured reports whether the operator configured GeoIP in any
 // spelling. Detection is conservative on purpose: TRUST_GEOIP_HEADERS
@@ -412,6 +503,17 @@ export interface InitDependenciesDeps {
   refreshTokenRepo?: RefreshTokenRepository | null;
   rolloutRepo?: RolloutRepository | null;
   bundlePatchRepo?: BundlePatchRepository | null;
+  // DB mode only (Go: oauthClientRepo != nil gates OAuth + MCP
+  // construction). Both or neither; one alone refuses to boot
+  // rather than registering half an OAuth surface.
+  oauthClientRepo?: OAuthClientRepository | null;
+  oauthCodeRepo?: OAuthCodeRepository | null;
+  // Null unless UPLOAD_SOURCEMAPS is on (bucket.OpenSourcemapStore);
+  // the composition root opens it and refuses the CDN-shared shape
+  // before this graph is built, as Go wire.go does. The indexer is
+  // the ee symbolication seam and stays null here: maps are stored,
+  // indexing is not scheduled.
+  sourcemapStore?: SourcemapStore | null;
   blobStore: BlobStore;
   updateStore: UpdateStore;
   patchStore: PatchStore;
@@ -430,6 +532,14 @@ export interface InitDependenciesDeps {
   // principals (FailClosedRbacService). The composition root must
   // make this choice explicitly; there is no permissive default.
   appVisibility?: AppVisibilitySeam;
+  // Composition choice point for the API-key access policy
+  // (stage6-security-review.md F-1): the composition root injects
+  // the community policy (allow only on proof that no restriction
+  // rows exist for the key) in DB mode, or the stateless policy in
+  // flat-env mode, and logs the choice at boot. The default is
+  // failClosedApiKeyAccess -- a root that makes no choice refuses
+  // every keyed credential rather than waving it through.
+  apiKeyAccessPolicy?: CliAccessPolicy;
   // The dashboard app-list visibility filter (Go's
   // rbacService.VisibleAppsForPrincipal). Null (the default) fails
   // closed: the app listing and settings 500 rather than serving
@@ -543,6 +653,18 @@ export function initDependencies(
     deps.updateRepo,
     deploymentService,
   );
+  if (deps.sourcemapStore) {
+    deploymentService.setSourcemapStore(deps.sourcemapStore);
+  }
+  // Go registers the MIT workers before starting the jobs client;
+  // registration is here because the services are, starting is the
+  // composition root's (async, cleanup-owned). The ee workers
+  // (symbolication, error-groups sweep) have no clean-room
+  // implementation and are not registered.
+  if (jobsClient !== null) {
+    registerExpoImportWorker(jobsClient.workers(), expoImportService);
+    registerBsDiffWorker(jobsClient.workers(), bsDiffService);
+  }
 
   // Shared across handlers; with Redis configured, also across
   // replicas. Without JWT_SECRET the limiter cannot hash subjects,
@@ -554,6 +676,49 @@ export function initDependencies(
   } catch {
     configLogger().printf(
       "ratelimit: JWT_SECRET is not set; credential routes refuse until it is configured",
+    );
+  }
+
+  // OAuth + MCP (MIT), DB mode only. The RBAC decision inputs
+  // (visibleApps, canUseSomewhere, authorize, describePermissions)
+  // are ee and stay null: gated tools are hidden and app-scoped
+  // tools refuse, never allow. Overrides still win over both.
+  let oauthService: OAuthService | null = null;
+  let oauthHandler: OAuthHandler | null = null;
+  let mcpHandler: McpHandler | null = null;
+  const oauthClientRepo = deps.oauthClientRepo ?? null;
+  const oauthCodeRepo = deps.oauthCodeRepo ?? null;
+  if ((oauthClientRepo === null) !== (oauthCodeRepo === null)) {
+    throw new PortError(
+      "router: InitDependencies oauthClientRepo and oauthCodeRepo must be supplied together",
+    );
+  }
+  if (oauthClientRepo !== null && oauthCodeRepo !== null) {
+    oauthService = newOAuthService(
+      oauthClientRepo,
+      oauthCodeRepo,
+      deps.refreshTokenRepo ?? null,
+      userRepo,
+    );
+    oauthHandler = newOAuthHandler(oauthService, rateLimiter);
+    mcpHandler = newMcpHandler(
+      newMcpService(
+        mcptoolsConfigurator(
+          new McptoolsDeps({
+            apps: appService,
+            branches: branchService,
+            channels: channelService,
+            updateFeed: updateService,
+            updateRollouts: rolloutService,
+            bundlePatches: bsDiffService,
+            certificates: appService,
+            branchWriter: branchService,
+            channelWriter: channelService,
+            deployments: deploymentService,
+            ssoEnabled: deps.ssoEnabled ?? null,
+          }),
+        ),
+      ),
     );
   }
 
@@ -581,7 +746,7 @@ export function initDependencies(
       notSupportedGroup<BranchProtectionHandler>("Branch protection", [
         "setBranchProtectionHandler",
       ]),
-    apiKeyAccessService: failClosedApiKeyAccess,
+    apiKeyAccessService: deps.apiKeyAccessPolicy ?? failClosedApiKeyAccess,
     appHandler: newAppHandler(appService, deps.visibleApps ?? null),
     appRepo: deps.appRepo,
     expoImportHandler: newExpoImportHandler(expoImportService),
@@ -610,9 +775,9 @@ export function initDependencies(
     }),
     rollbackHandler: newRollbackHandler(deploymentService),
     rolloutHandler: newRolloutHandler(rolloutService, updateService),
-    mcpHandler: null,
-    oauthHandler: null,
-    oauthService: null,
+    mcpHandler,
+    oauthHandler,
+    oauthService,
     settingsHandler: newSettingsHandler(
       appService,
       deps.ssoEnabled ?? null,

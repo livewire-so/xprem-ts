@@ -1,23 +1,29 @@
-// Cloudflare Workers entry point skeleton (stage 4). Thin by rule:
-// platform wiring only, no domain logic. The boot/probe state machine
-// is shared with every entry point (cmd/api/boot.ts); what belongs
-// here is the Workers shape — fetch and scheduled handlers, bindings
-// arriving through env, and waitUntil for work that must outlive the
-// response.
+// Cloudflare Workers entry point. Thin by rule: platform wiring
+// only, no domain logic. The boot/probe state machine is shared
+// with every entry point (cmd/api/boot.ts) and the composition
+// root with every runtime (cmd/api/compose.ts); what belongs here
+// is the Workers shape — fetch and scheduled handlers, bindings
+// arriving through env, and waitUntil for work that must outlive
+// the response.
 //
-// Until stage 5 wires the composition root, the handler stays in the
-// Go boot state (/hc 200, /ready 503 with Retry-After: 15). Edge
-// entry points reproduce the probe semantics or record the
-// difference (PORTING.md section 14); this one reproduces them.
+// Runtime constraints (stage4-freeze.md): no signals, so no drain
+// (D-8); local cache only — CACHE_MODE=redis refuses at composition
+// init and readiness never flips, never a silent local fallback
+// (D-18); no filesystem, so local storage mode refuses; Postgres
+// only through the HYPERDRIVE binding (D-4), absent which DB mode
+// fails closed; schema migrations are the release job's step, not
+// this isolate's (D-5); jobs are enqueue-only here and the
+// scheduled handler runs one pollOnce cycle per cron trigger
+// (D-10). Config strings arrive as env bindings; the first
+// invocation's env builds the isolate's app (bindings do not change
+// within an isolate).
 
-import { createApp, pendingCompositionRoot } from "./boot.ts";
-import type { RequestContext } from "./boot.ts";
+import { systemClock } from "../../internal/types/clock.ts";
+import { createWorkersPostgresDriverFactory } from "../../platform/workers/postgres.ts";
+import { createApp } from "./boot.ts";
+import type { App, RequestContext } from "./boot.ts";
+import { composeApp } from "./compose.ts";
 
-// Binding shapes are declared locally and minimally until the
-// platform implementations land (platform/README.md). The Postgres
-// driver behind the database binding is decided (D-4,
-// stage4-freeze.md section 4: node-postgres via Hyperdrive); the
-// executor interface lands with the platform implementation.
 export interface WorkersEnv {
   [key: string]: unknown;
 }
@@ -32,14 +38,42 @@ export interface WorkersScheduledController {
   scheduledTime: number;
 }
 
-// Composition root placeholder, same contract as the Node entry:
-// stage 5 wires config from env bindings, database and object-store
-// platform implementations, services, and the router, in package
-// dependency order. There is no bucket-migration boot phase on
-// Workers; how readiness is established without one is recorded in
-// docs/porting/stage4-slice.md as a hosted gate, not assumed here.
-// TODO(port): wire composition root from bindings (gap G-22)
-const app = createApp(() => pendingCompositionRoot());
+let app: App | null = null;
+
+function ensureApp(env: WorkersEnv): App {
+  if (app !== null) return app;
+  const hyperdrive = env.HYPERDRIVE as
+    | { connectionString?: unknown }
+    | undefined;
+  const created = createApp(() =>
+    composeApp({
+      env: (key) => {
+        const value = env[key];
+        return typeof value === "string" ? value : "";
+      },
+      loadDotenv: () => true,
+      clock: systemClock,
+      // No redisConnect: D-18 refusal for CACHE_MODE=redis here.
+      postgresDriverFactory:
+        hyperdrive !== undefined &&
+        typeof hyperdrive.connectionString === "string"
+          ? createWorkersPostgresDriverFactory({
+              connectionString: hyperdrive.connectionString,
+            })
+          : null,
+      jobsHost: "enqueue-only",
+    }),
+  );
+  // Composition failure is permanent for this isolate: /hc stays
+  // 200, /ready stays 503 (never-ready), and the cause is logged
+  // once here instead of on every probe.
+  created.ready.catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`composition failed, staying not-ready: ${message}`);
+  });
+  app = created;
+  return app;
+}
 
 export default {
   fetch(
@@ -47,8 +81,7 @@ export default {
     env: WorkersEnv,
     ctx: WorkersExecutionContext,
   ): Promise<Response> {
-    void env;
-    void ctx;
+    const app = ensureApp(env);
     // Frozen context (stage4-freeze.md section 6): Workers exposes
     // no raw target, so rawTarget is null and decisions are
     // platform-normalized. cf-connecting-ip is set and overwritten
@@ -60,22 +93,28 @@ export default {
       rawTarget: null,
       peerAddress: request.headers.get("cf-connecting-ip"),
       httpVersion: cf?.httpProtocol ?? null,
+      waitUntil: (promise) => ctx.waitUntil(promise),
     };
     return app.fetch(request, context);
   },
 
-  // Cron trigger entry. Job definitions are shared with every
-  // runtime; only the executing host differs. The queue behind this
-  // hook is the poll-only TS queue on the River tables (D-10,
-  // stage4-freeze.md section 9).
-  // TODO(port): dispatch scheduled jobs (PORTING D-10)
+  // Cron trigger entry: one external-runner pollOnce cycle (D-10).
+  // Job definitions are shared with every runtime; only the
+  // executing host differs. A failed cycle is logged, not thrown
+  // into the platform, so one bad tick does not mask the next.
   scheduled(
     controller: WorkersScheduledController,
     env: WorkersEnv,
     ctx: WorkersExecutionContext,
   ): void {
     void controller;
-    void env;
-    void ctx;
+    ctx.waitUntil(
+      ensureApp(env)
+        .scheduled()
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(`scheduled poll failed: ${message}`);
+        }),
+    );
   },
 };

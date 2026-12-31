@@ -92,6 +92,9 @@ export interface RedisClient {
     args: (string | number)[],
     timeoutMs: number,
   ): Promise<bigint>;
+  // close releases the connection pool (the wire client implements
+  // it); optional for test doubles.
+  close?: () => Promise<void>;
 }
 
 export type RedisClientFactory = (
@@ -453,6 +456,10 @@ export class RedisCache implements Cache {
 
   async incr(key: string, ttl: number): Promise<bigint> {
     return this.client.eval(incrWithTtlScript, [withPrefix(key)], [normalizeTtlSeconds(ttl)], 2000);
+  }
+
+  async close(): Promise<void> {
+    await this.client.close?.();
   }
 }
 

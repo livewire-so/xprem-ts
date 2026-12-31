@@ -262,6 +262,23 @@ judge's `go-json` fixtures run against generated code. `--check`
 zero-diff in CI. Mutation: flip one tag in a fixture → generated
 output and judge both go red.
 
+*Amendment (stage-6 composition, 2027-01-01) — registration
+completeness.* The registry (`MARSHAL_TARGETS`) now covers every
+generated `*.marshal.ts` on disk (33 targets): a string entry is a
+whole-file target claiming package completeness (every struct file
+in its directory must be registered), an object entry
+(`{file, only?}`) registers one file — whole-file, or the named
+`--only` subset its header records — without claiming the package.
+No-argument `--check` enforces both directions: every registered
+target regenerates zero-diff, every struct file in a
+package-complete directory is registered, the reference closure of
+each `--only` subset stays inside registered files, and every
+`*.marshal.ts` on disk (outside `ee/` and `node_modules`) is a
+registered output. An unregistered generated file is therefore a
+CI failure, not a blind spot; the 17 previously unregistered
+outputs (bucket, handlers, objectstore, providers/expo, services)
+were registered as object entries with zero regeneration diff.
+
 ## 3. D-22 — Async-coloring inventory: the WebCrypto boundary
 
 **Decision.** The §6 async-coloring rule is frozen with this
@@ -595,6 +612,40 @@ releases at transaction end, session-lock lint (no
 `pg_advisory_lock` string in TS code), concurrent-migrator case per
 spike §5 item 2 with the measured deadlock semantics asserted.
 
+*Amendment (stage-6 composition, 2027-01-01) — who runs
+migrations.* The composition root (`cmd/api/compose.ts`) wires the
+release step per runtime. Node/Bun server runtimes run the schema
+migrations and the River schema migration at boot, before
+readiness, exactly as Go's `main` + `jobs.Start` do: a server
+deployment is its own release step, and the single-runner
+enforcement above is a deployment precondition with the xact lock
+as backstop for racing replicas. Vercel and the edge runtimes run
+neither: boot assumes the single release job applied them (D-5/D-10
+unchanged there) and logs that assumption in DB mode. Bucket
+migrations run at composition init on every runtime under their
+cache lock, as Go runs them before `InitDependencies`.
+
+*Correction (PR #27 review) — the bucket-migration lock is only
+as shared as the cache.* The lock is `tryLock("migration-lock")`
+on the configured cache. With a shared Redis (`CACHE_MODE=redis`,
+Node/Bun/Vercel) it excludes across instances, as in Go. With the
+local cache it excludes only within one process/isolate: Workers
+and Supabase Edge are local-only (D-18), so two isolates
+cold-starting against a bucket with pending migrations can both
+apply them concurrently — the lock does not prevent that, and no
+claim below should be read as if it does. A DB advisory lock was
+considered and does not close this within the frozen rules:
+bucket migrations run before the DB engine exists in Go's order,
+stateless mode has no database at all, and holding a transaction
+open across bucket I/O is exactly what D-5 forbids. The
+precondition is therefore operational, stated as a deployment
+rule: bucket migrations are applied by a single release step
+(one Node/Bun instance, or one instance against shared Redis)
+before edge traffic or scale-out; after that, composition init
+finds nothing pending and the isolate-local lock guards only the
+no-op check. First-boot racing on an unmigrated bucket from
+multiple local-cache isolates is unsupported.
+
 ## 6. D-6 — Router: ported gorilla/mux subset
 
 **Decision.** `internal/router/` contains a ported subset of
@@ -663,6 +714,28 @@ never fires.
 double slash, trailing slash, wrong method, prefix-strip edges,
 preflight vs non-preflight OPTIONS, HEAD; 404/405 byte equality;
 route-pattern inventory lint (no `{VAR:regex}`).
+
+*Amendment (stage-6 composition, 2027-01-01) — waitUntil and the
+composition root.* The context gains one optional field,
+`waitUntil?: ((promise) => void) | null`: the edge
+execution-context seam (Workers `ctx.waitUntil`) for work that must
+outlive the response, absent where the process outlives the
+request anyway (Node/Bun). The three frozen fields are unchanged.
+The composition root itself is `cmd/api/compose.ts`, shared by all
+five entry points, running Go's order: config phase (defaults
+capture, dotenv, validation, metrics — synchronous and fail-fast
+before bind on Node/Bun, at first invocation on edge), seams,
+cache, bucket migrations under their lock, database/stateless
+dependencies, services and handlers, jobs, router last; the boot
+handler swaps only when composition resolves, and composition
+failure keeps the boot probe shape (Node/Bun exit like Go's
+`log.Fatalf`; edge never-ready, cause logged once per isolate).
+Two recorded divergences ride with it: excluded-side (ee)
+telemetry/observe/license surfaces stay fail-closed stubs whose
+boot lines state not-supported instead of claiming Go's enabled
+behavior, and stateless mode injects the configured-app list as
+the app-visibility seam (the ee RBAC decision input stays null and
+fail-closed in DB mode).
 
 ## 7. D-8 — Graceful shutdown: adopted, bounded, recorded
 
@@ -890,6 +963,36 @@ worker-kill idempotency, periodic single-fire under two schedulers,
 fetch through transaction pooler. Stage 6: mixed Go/TS queue on one
 database (Go enqueues → TS works, TS enqueues → Go works).
 
+*Amendment (stage-6 composition, 2027-01-01) — execution host
+wiring.* Node/Bun run the in-process poll loop. Edge runtimes are
+enqueue-only: the client starts without a poll loop and each
+platform-cron invocation runs one `pollOnce` cycle that waits for
+the jobs it starts before resolving (the invocation is what keeps
+the isolate alive; resolving after start would strand claimed
+jobs) — Workers via its `scheduled` handler, Vercel via the
+platform-set `x-vercel-cron` HTTP header, Supabase Edge via an
+exported `scheduledHandler` the scheduler invokes; HTTP cron to
+the Supabase fetch URL is not dispatched, because no standard
+header distinguishes it from user traffic and inventing one would
+be a new surface. Worker registration happens in the router wiring
+(`internal/router/wire.ts`); starting the host is the composition
+root's step, after the router is built.
+
+*Correction (PR #27 review).* Two statements above were weaker
+than the shipped behavior must be. (1) Vercel cron authentication:
+the `x-vercel-cron` header alone authenticates nothing (any
+client can send it), so `CRON_SECRET` — the platform convention,
+read as platform surface rather than app config — is required,
+compared in constant time as a bearer token, and the cron path
+fails closed (401) when it is unset; "required when set" left an
+unauthenticated dispatch. (2) Supabase Edge periodic execution
+is unwired in practice: no hosted scheduler can invoke the
+exported `scheduledHandler` (pg_cron reaches only SQL or an HTTP
+call to the fetch URL, which is not dispatched), so on that
+runtime jobs enqueue but do not execute until an authenticated
+cron dispatch is designed. The templates say so; nothing should
+claim periodic execution there.
+
 ## 10. D-11 — bcrypt: pure-TS, format-compatible
 
 **Decision.** bcrypt is a pure-TS implementation at
@@ -1102,6 +1205,18 @@ implementations (gap G-08: rate limiting must not depend on
 `CACHE_MODE`), Lua script behavior against Redis 6 semantics,
 startup-refusal differential on Workers/Supabase Edge shapes,
 TLS-CA-replaces-roots case.
+
+*Amendment (stage-6 composition, 2027-01-01) — activation, not
+availability change.* The table above is unchanged; the
+composition root now connects it. Node/Bun wire the Redis socket
+adapter with Sentinel allowed, Vercel wires the same adapter with
+Sentinel refused, and cache construction pings Redis at boot, so a
+configured-but-unreachable Redis fails composition instead of
+degrading per request. Workers and Supabase Edge wire no adapter:
+`CACHE_MODE=redis` there is the refusal above, enforced at
+composition init before any bucket or database work. The
+Workers/Supabase socket adapters in `platform/` stay unwired
+pending a future availability amendment with its measurement.
 
 ## 14. Token cap adoption
 

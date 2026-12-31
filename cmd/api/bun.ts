@@ -1,26 +1,40 @@
-// Bun entry point skeleton (stage 4). Thin by rule: platform wiring
-// only, no domain logic. The boot/probe state machine is shared with
-// every entry point (cmd/api/boot.ts); what belongs here is the Bun
-// serve shape and PORT / BIND_TO_ADDRESS handling with the Go
-// defaults (3000 / 0.0.0.0).
-//
-// Until stage 5 wires the composition root, the handler stays in the
-// Go boot state (/hc 200, /ready 503 with Retry-After: 15) rather
-// than claiming readiness with no migrations run and no router wired.
+// Bun entry point. Thin by rule: platform wiring only, no domain
+// logic. The boot/probe state machine is shared with every entry
+// point (cmd/api/boot.ts) and the composition root with every
+// runtime (cmd/api/compose.ts); what belongs here is the Bun serve
+// shape and this runtime's platform pieces: process env, the Redis
+// socket adapter (D-18: redis and Sentinel are live here), the
+// Postgres driver factory, boot-time schema and River migrations
+// through the Node-compat filesystem surface (Go parity), and the
+// in-process jobs host.
 //
 // Graceful shutdown mirrors the Node entry (D-8,
 // docs/porting/stage4-freeze.md section 7): SIGTERM/SIGINT flips
 // /ready to 503, stops accepting, drains in-flight handlers up to
 // the fixed 25-second deadline, then force-stops and exits 0; a
-// second signal exits immediately, also with code 0 (frozen in
-// stage4-freeze.md section 7). No new env keys.
+// second signal exits immediately, also with code 0. No new env
+// keys.
 
+import { getBindAddress, getPort } from "../../config/config.ts";
+import { getDashboardPath } from "../../internal/router/routes_dashboard_assets.ts";
+import { systemClock } from "../../internal/types/clock.ts";
 import {
-  createApp,
-  DRAIN_DEADLINE_MS,
-  pendingCompositionRoot,
-} from "./boot.ts";
-import type { RequestContext } from "./boot.ts";
+  nodeDashboardAssets,
+  nodeLocalFileSystem,
+  nodeMigrationFs,
+  nodeReadFile,
+  nodeReadFileOrNull,
+} from "../../platform/bun/localFs.ts";
+import { createBunPostgresDriverFactory } from "../../platform/bun/postgres.ts";
+import { connectRedisSocket } from "../../platform/bun/redisSocket.ts";
+// Schema migrations read the SQL units through node:fs, which Bun
+// provides on its Node-compatibility surface (stage-6 conformance
+// item, like the pg driver and the local filesystem above).
+import { runNodeDbMigrations } from "../../platform/node/migrations.ts";
+import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
+import type { App, RequestContext } from "./boot.ts";
+import { composeApp, initConfigPhase } from "./compose.ts";
+import type { ComposeDeps } from "./compose.ts";
 
 // Minimal local declarations of the Bun and process globals this
 // entry uses, so the file needs no Bun/Node type package.
@@ -49,15 +63,55 @@ interface BunServer {
 
 declare const process: {
   env: Record<string, string | undefined>;
+  argv: string[];
+  execPath: string;
+  cwd(): string;
   on(signal: string, handler: () => void): void;
   exit(code: number): never;
 };
 
-// Composition root placeholder, same contract as the Node entry:
-// stage 5 wires config, bucket migrations, dependencies, and the
-// router in package dependency order.
-// TODO(port): wire migrations, dependencies, and router (gap G-22)
-const app = createApp(() => pendingCompositionRoot());
+// This entry point's platform wiring for the shared composition
+// root. .env: Bun loads .env files automatically before user code
+// runs, so the Go capture order (defaults computed from the
+// pre-dotenv environment, PORTING.md section 14) cannot be
+// reproduced here; a .env-only value is indistinguishable from a
+// real env value and loadDotenv is a no-op. Recorded divergence
+// (stage4-freeze.md section 7); the Node entry preserves the order.
+function bunComposeDeps(): ComposeDeps {
+  return {
+    env: (key) => process.env[key] ?? "",
+    loadDotenv: () => true,
+    exit: (code) => process.exit(code),
+    clock: systemClock,
+    redisConnect: connectRedisSocket,
+    redisSentinelAllowed: true,
+    postgresDriverFactory: createBunPostgresDriverFactory(),
+    runDbMigrations: async (ctx, engine) => {
+      if (engine.db === null) {
+        throw new Error("database engine has no pool for migrations");
+      }
+      await runNodeDbMigrations(ctx, engine.db);
+    },
+    jobsHost: "in-process",
+    localFs: nodeLocalFileSystem,
+    migrationFs: nodeMigrationFs,
+    readFile: nodeReadFile,
+    readFileOrNull: nodeReadFileOrNull,
+    cwd: () => process.cwd(),
+    dashboardAssets: nodeDashboardAssets(
+      getDashboardPath(process.execPath, process.cwd()),
+    ),
+  };
+}
+
+// Created on first use so importing this module outside Bun (type
+// and conformance checks) runs no config validation; under Bun the
+// serve block below creates it after the config phase.
+let app: App | null = null;
+function ensureApp(): App {
+  app ??= createApp(() => composeApp(bunComposeDeps()));
+  return app;
+}
 
 // Bun hands over an already-normalized Request: the raw target and
 // HTTP version are not exposed, so both are null in the frozen
@@ -82,7 +136,7 @@ function requestContext(
 }
 
 export const fetchHandler = (request: Request): Promise<Response> =>
-  app.fetch(request, requestContext(request, null));
+  ensureApp().fetch(request, requestContext(request, null));
 
 // Go log default flags, same shape as the Node entry.
 function logLine(message: string): void {
@@ -94,31 +148,13 @@ function logLine(message: string): void {
   console.log(`${prefix} ${message}`);
 }
 
-// BIND_TO_ADDRESS must be an IP literal, as Go validates it; Bun
-// would otherwise accept a hostname and silently change the bind
-// semantics. (No node:net import: this entry stays Bun-global-only.)
-function isIpLiteral(value: string): boolean {
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(value)) {
-    return value.split(".").every((part) => Number(part) <= 255);
-  }
-  return value.includes(":") && /^[0-9a-fA-F:]+$/.test(value);
-}
-
 if (typeof Bun !== "undefined") {
-  // .env: Bun loads .env files automatically before user code runs,
-  // so the Go capture order (defaults computed from the pre-dotenv
-  // environment, PORTING.md section 14) cannot be reproduced here;
-  // a .env-only value is indistinguishable from a real env value.
-  // Recorded divergence (stage4-freeze.md section 7); the Node
-  // entry preserves the order.
-  const port = process.env.PORT ? Number(process.env.PORT) : 3000;
-  const hostname = process.env.BIND_TO_ADDRESS
-    ? process.env.BIND_TO_ADDRESS
-    : "0.0.0.0";
-  if (!isIpLiteral(hostname)) {
-    logLine("Invalid BIND_TO_ADDRESS set; must be a valid IP");
-    process.exit(1);
-  }
+  // Go init() order: config validation (fail-fast, exit through the
+  // injected exit) before the port binds.
+  initConfigPhase(bunComposeDeps());
+  const port = Number(getPort());
+  const hostname = getBindAddress();
+  const app = ensureApp();
 
   // In-flight tracking for the D-8 drain: a request counts from
   // dispatch until its response body has fully streamed (or the

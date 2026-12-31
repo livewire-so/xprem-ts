@@ -272,6 +272,14 @@ export class LocalCache implements Cache {
     }
     return BigInt(set.size);
   }
+
+  // close drops every entry; there is no connection or timer to
+  // release (sweeping is write-driven by design).
+  async close(): Promise<void> {
+    this.items.clear();
+    this.setItems.clear();
+    this.setExpirations.clear();
+  }
 }
 
 export function newLocalCache(options: LocalCacheOptions): LocalCache {

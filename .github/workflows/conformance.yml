@@ -1,0 +1,221 @@
+name: Conformance
+
+# Stage-6 conformance gates (scripts/conformance/README.md):
+# five-runtime boot conformance, edge streaming proof (D-9/G-13),
+# real-Redis conformance, periodic single-fire on real Postgres,
+# and the seeded gates (ready suite with the frozen black-box
+# sequence + publish flow, eoas unmodified E2E, Go<->TS mixed
+# operation on one database).
+#
+# The seeded gates require the TS composition root to complete
+# initialization (/ready 200). Until that wiring lands they fail at
+# the readiness check with the server log attached -- that is the
+# gate working, not a harness defect. Boot, streaming, Redis, and
+# periodic gates do not depend on the composition root.
+#
+# The Go reference server is a prebuilt oracle binary from the
+# pinned upstream commit, built in a separate job and handed over as
+# an artifact, exactly as in judge.yml: the seeded job never checks
+# out upstream source and never builds server source. The seed tool
+# is this repo's own fixture code and is built in the seeded job.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [node, bun, workers, vercel, deno]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      # The composition root imports the pg driver factory on every
+      # runtime (platform/postgres/pg-executor.ts), so boot needs the
+      # pinned dependencies installed even though the edge entries
+      # never reach a database locally. Workers/Deno CLIs are pinned
+      # inside the adapter and fetched via npx.
+      - name: Install pinned dependencies (pg runtime)
+        run: npm ci --ignore-scripts
+      - name: Boot conformance (${{ matrix.runtime }})
+        run: node scripts/conformance/runtime.mjs --runtime ${{ matrix.runtime }} --expect boot
+
+  streaming:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install pinned dependencies
+        run: npm ci --ignore-scripts
+      - name: Bounded-memory streaming proof (Node)
+        run: node scripts/conformance/streaming.ts --mib 64
+      - name: Bounded-memory streaming proof (Bun)
+        run: bun scripts/conformance/streaming.ts --mib 64
+      - name: Bounded-memory streaming proof (Workers emulator)
+        run: node scripts/conformance/streaming-workers.mjs --mib 4
+
+  redis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      CONFORMANCE_REDIS_ADDR: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned dependencies
+        run: npm ci --ignore-scripts
+      - name: Real-Redis conformance
+        run: node scripts/conformance/redis.ts
+
+  periodic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: conformance_admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONFORMANCE_PG_ADMIN_URL: postgres://postgres:postgres@localhost:5432/conformance_admin?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned dependencies (pg runtime)
+        run: npm ci --ignore-scripts
+      - name: Periodic single-fire on real Postgres (two TS processes)
+        run: node scripts/conformance/periodic.ts
+
+  oracle-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: mercuretechnologies/xprem
+          ref: 6c8db842db761fffe1c755247623b8df1b59048c
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26
+      - name: Build the pinned upstream reference oracle
+        run: |
+          mkdir -p /tmp/conformance-oracle
+          go build -o /tmp/conformance-oracle/api ./cmd/api
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conformance-oracle-api
+          path: /tmp/conformance-oracle/api
+          if-no-files-found: error
+          retention-days: 1
+
+  seeded:
+    needs: oracle-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: conformance_admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONFORMANCE_PG_ADMIN_URL: postgres://postgres:postgres@localhost:5432/conformance_admin?sslmode=disable
+      CONFORMANCE_SEED_BIN: /tmp/conformance-bin/seed
+      CONFORMANCE_GO_BIN: /tmp/conformance-bin/api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: conformance-oracle-api
+          path: /tmp/conformance-bin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26
+      - name: Install pinned dependencies (pg runtime)
+        run: npm ci --ignore-scripts
+      - name: Build the judge seed tool (own fixture code)
+        run: |
+          chmod +x "$CONFORMANCE_GO_BIN"
+          mkdir -p /tmp/conformance-bin
+          go build -o "$CONFORMANCE_SEED_BIN" ./scripts/judge/seed
+      - name: Ready conformance (Node entry, seeded)
+        run: node scripts/conformance/runtime.mjs --runtime node --expect ready
+      - name: Ready conformance (Bun entry, seeded)
+        run: node scripts/conformance/runtime.mjs --runtime bun --expect ready
+      # eoas is built exactly as the test-eoas job builds it, then
+      # driven unmodified against the TS server.
+      - name: Build eoas (unmodified)
+        working-directory: apps/eoas
+        run: |
+          npm ci
+          npm run build
+      - name: eoas unmodified E2E against the TS server
+        run: node scripts/conformance/eoas-e2e.mjs
+      - name: Go<->TS mixed operation on one database (no-restore return)
+        run: node scripts/conformance/mixed.mjs

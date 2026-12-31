@@ -1,36 +1,45 @@
-// Node entry point skeleton (stage 4). Mirrors the startup shape of
-// cmd/api/main.go: load environment, bind the port before running
-// migrations so /hc answers from the first probe, swap in the real
-// router when initialization completes, then block serving. Unlike
-// Go, which has no signal handling, SIGTERM/SIGINT drain gracefully
-// (D-8, docs/porting/stage4-freeze.md section 7): stop accepting,
-// /ready flips to 503, in-flight handlers get the fixed 25-second
+// Node entry point. Mirrors the startup shape of cmd/api/main.go:
+// config init and validation first (Go init(), before the port
+// binds), then bind before bucket migrations so /hc answers from
+// the first probe, swap in the real router when initialization
+// completes, then block serving. Unlike Go, which has no signal
+// handling, SIGTERM/SIGINT drain gracefully (D-8,
+// docs/porting/stage4-freeze.md section 7): stop accepting, /ready
+// flips to 503, in-flight handlers get the fixed 25-second
 // deadline, a second signal exits immediately, no new env keys. The
 // divergence is recorded in MAPPING.tsv and the compatibility table.
 //
-// What is wired: env loading with the Go capture order, PORT /
-// BIND_TO_ADDRESS handling with Go defaults and failure messages, the
-// boot probe handler and atomic swap (cmd/api/boot.ts), and the
-// node:http adapter. What is not wired yet: config validation,
-// metrics init, bucket migrations, dependency construction, and the
-// router. Until stage 5 wires those through the composition root
-// below, the process stays in the Go boot state (/hc 200, /ready 503
-// with Retry-After: 15) rather than claiming readiness it has not
-// earned. See docs/porting/stage4-slice.md for the evidence level.
+// The composition root itself is shared with every entry point
+// (cmd/api/compose.ts): this file supplies the Node platform pieces
+// — process env with the Go dotenv capture order, the node:http
+// adapter, the Redis socket adapter (D-18: redis and Sentinel are
+// live here), the Postgres driver factory, boot-time schema and
+// River migrations (Go parity; this server runtime is its own
+// release step), filesystem seams, and the in-process jobs host.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
+import { getBindAddress, getPort } from "../../config/config.ts";
+import { getDashboardPath } from "../../internal/router/routes_dashboard_assets.ts";
 import { systemClock } from "../../internal/types/clock.ts";
 import type { Clock } from "../../internal/types/clock.ts";
 import {
-  createApp,
-  DRAIN_DEADLINE_MS,
-  pendingCompositionRoot,
-} from "./boot.ts";
+  nodeDashboardAssets,
+  nodeLocalFileSystem,
+  nodeMigrationFs,
+  nodeReadFile,
+  nodeReadFileOrNull,
+} from "../../platform/node/localFs.ts";
+import { runNodeDbMigrations } from "../../platform/node/migrations.ts";
+import { createNodePostgresDriverFactory } from "../../platform/node/postgres.ts";
+import { connectRedisSocket } from "../../platform/node/redisSocket.ts";
+import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
 import type { App, CompositionRoot, RequestContext } from "./boot.ts";
+import { composeApp, initConfigPhase } from "./compose.ts";
+import type { ComposeDeps } from "./compose.ts";
 
 // Go log default flags: local date/time prefix on every line.
 function logLine(message: string): void {
@@ -57,18 +66,55 @@ export interface LoadedEnv {
   // (PORTING.md section 14). The config port consumes this snapshot
   // through its explicit init; module evaluation must not read env.
   preDotenvEnv: Record<string, string | undefined>;
+  // godotenv step, deferred into the config phase so defaults
+  // capture the pre-dotenv environment first. Absent in tests that
+  // inject init directly.
+  loadDotenv?: () => boolean;
 }
 
-// loadEnv mirrors config.LoadConfig's environment step plus the
-// GetPort/GetBindAddress reads main performs. Full config validation
-// (storage mode, BASE_URL, JWT_SECRET, numeric keys) belongs to the
-// config package port and is not duplicated here.
-// TODO(port): call config init with preDotenvEnv, then LoadConfig
-// validation, in Go init order (gap G-22)
+// nodeComposeDeps is this entry point's platform wiring for the
+// shared composition root.
+function nodeComposeDeps(env: LoadedEnv, clock: Clock): ComposeDeps {
+  return {
+    env: (key) => process.env[key] ?? "",
+    preDotenvEnv: env.preDotenvEnv,
+    loadDotenv: env.loadDotenv ?? (() => true),
+    exit: (code) => process.exit(code),
+    clock,
+    redisConnect: connectRedisSocket,
+    redisSentinelAllowed: true,
+    postgresDriverFactory: createNodePostgresDriverFactory(),
+    runDbMigrations: async (ctx, engine) => {
+      if (engine.db === null) {
+        throw new Error("database engine has no pool for migrations");
+      }
+      await runNodeDbMigrations(ctx, engine.db);
+    },
+    jobsHost: "in-process",
+    localFs: nodeLocalFileSystem,
+    migrationFs: nodeMigrationFs,
+    readFile: nodeReadFile,
+    readFileOrNull: nodeReadFileOrNull,
+    cwd: () => process.cwd(),
+    dashboardAssets: nodeDashboardAssets(
+      getDashboardPath(process.execPath, process.cwd()),
+    ),
+  };
+}
+
+// loadEnv captures the pre-dotenv environment, runs Go's init()
+// config phase (defaults capture, godotenv load, validation,
+// metrics) synchronously so an invalid config never binds the
+// port, then reads PORT / BIND_TO_ADDRESS through the config
+// package (Go defaults and failure messages).
 export function loadEnv(): LoadedEnv {
   const preDotenvEnv = { ...process.env };
-  try {
-    process.loadEnvFile();
+  const loadDotenv = (): boolean => {
+    try {
+      process.loadEnvFile();
+    } catch {
+      return false;
+    }
     // godotenv never overrides real environment variables; restore
     // every pre-existing value so the same holds here regardless of
     // loader semantics.
@@ -77,37 +123,29 @@ export function loadEnv(): LoadedEnv {
         process.env[key] = value;
       }
     }
-  } catch {
-    logLine(
-      "No .env file found, continuing with runtime environment variables.",
-    );
-  }
-
-  const port = process.env.PORT ? process.env.PORT : "3000";
-  const bindAddress = process.env.BIND_TO_ADDRESS
-    ? process.env.BIND_TO_ADDRESS
-    : "0.0.0.0";
-  if (isIP(bindAddress) === 0) {
-    fatal("Invalid BIND_TO_ADDRESS set; must be a valid IP");
-  }
-  return { port, bindAddress, preDotenvEnv };
+    return true;
+  };
+  const env: LoadedEnv = {
+    port: "3000",
+    bindAddress: "0.0.0.0",
+    preDotenvEnv,
+    loadDotenv,
+  };
+  initConfigPhase(nodeComposeDeps(env, systemClock));
+  env.port = getPort();
+  env.bindAddress = getBindAddress();
+  return env;
 }
 
-// Composition root placeholder. Stage 5 replaces the body with the
-// Go sequence in package dependency order: config init and metrics,
-// bucket migrations under their lock, dependency construction
-// (database, object store, cache, key store, services), router
-// construction, and the cleanup Go defers. The injected clock is the
-// section 8 contract; mirrored code receives it from here, never
-// reads a clock source directly.
-// TODO(port): wire migrations, dependencies, and router (gap G-22)
+// The composition root: the shared Go startup sequence with this
+// entry point's platform pieces (cmd/api/compose.ts). The injected
+// clock is the section 8 contract; mirrored code receives it from
+// here, never reads a clock source directly.
 function initDependencies(
   env: LoadedEnv,
   clock: Clock,
 ): Promise<CompositionRoot> {
-  void env;
-  void clock;
-  return pendingCompositionRoot();
+  return composeApp(nodeComposeDeps(env, clock));
 }
 
 // The frozen RequestContext for one node:http request
@@ -282,9 +320,7 @@ export function startServer(options?: {
     dispatched
       .then((response) => writeResponse(res, response))
       .catch(() => {
-        // The Go logging middleware recovers handler panics; that
-        // recovery boundary ports with the middleware. Until then a
-        // handler throw must still not hang the socket.
+        // A handler throw must still not hang the socket.
         if (!res.headersSent) {
           res.statusCode = 500;
         }
