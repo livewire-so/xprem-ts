@@ -53,8 +53,11 @@ Layout: `src/<mirror path>.ts`, `idiomatic/<mirror path>.ts`,
 `test/*.test.ts` (node:test). Erasable TypeScript syntax only, no
 dependencies, no `node:*` in `src/`/`idiomatic/`.
 
-Run: `node --test scripts/porting/pilot/test/*.test.ts`
-or `bun test scripts/porting/pilot/test/`
+Run: `node --test scripts/porting/pilot/test/*.test.ts scripts/porting/pilot/integration.test.ts`
+or `bun test scripts/porting/pilot/test/ scripts/porting/pilot/integration.test.ts`
+(Integration: cross-package composition + real-Postgres repository
+tests; see `docs/porting/stage3.md`. The Postgres test skips with a
+stated reason when no local Postgres binaries exist.)
 (2026-12-31: Node 24 and Bun 1.4.4 both 115 pass, 2 skipped known
 idiomatic divergences, 0 fail.)
 

@@ -168,3 +168,38 @@ Sensitivity of the D1 boundary (score cutoff, LOC cap 130 kept):
   translation cost — no such measurements exist yet. After the pilot,
   re-fit the cutoffs against measured per-file cost and re-run; the
   script is the regression test for the criteria.
+
+## Applied (stage-3 integration, 2026-12-31)
+
+The proposal above was applied to `MAPPING.tsv` in the stage-3
+integration shard: the script's `--format tsv` output was written into
+the `difficulty` column for the 203 population rows only. Verified:
+71 rows changed, every other column byte-identical, row count and
+order unchanged. Resulting production populations: D1 60 files /
+2,711 LOC, D2 72 / 14,293, D3 71 / 13,956. Re-running the script now
+proposes no further change to those rows (the proposal is a fixed
+point under its own criteria, D3 floor included). `PORTING.md` D-19
+is marked decided/applied.
+
+### Test-support files: excluded from the extrapolation population
+
+Three of the 13 D2→D3 promotions are test-support files, graded D3 in
+`MAPPING.tsv` like everything else in the population, but **excluded
+from the per-grade cost extrapolation population** in
+`docs/porting/stage3.md`:
+
+| File | LOC | Why excluded from extrapolation |
+|---|---:|---|
+| `test/helpers.go` | 571 | Test harness, not shipped code; ported only as far as ported tests need it (PORTING.md §1), so its cost is test-translation cost, not D3 production cost. |
+| `test/expo_multipart_parser.go` | 140 | Test-only parser for asserting multipart responses; same reasoning. |
+| `internal/database/postgres/pgtest/pgtest.go` | 93 | Test database helper; its process/timer signals score D3, but it is never in a production binary. |
+
+Rationale: the extrapolation answers "what does translating the
+remaining production tree cost per grade". Including 804 LOC of
+test-support in D3 would inflate the D3 population with files whose
+translation is partial-by-design and already budgeted under
+test-translation/judge work; counting them in both places would
+double-count. They keep their D3 grade in `MAPPING.tsv` (the grade
+still describes their difficulty when someone does port them), and
+the stage-3 report states the extrapolated D3 population as
+71 files with a sensitivity line for 68 production-only files.

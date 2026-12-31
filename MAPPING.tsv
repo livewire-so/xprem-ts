@@ -397,7 +397,7 @@ apps/example-app/tsconfig.json	apps/example-app/tsconfig.json	pending	mit	D0		6c
 apps/example-app/yarn.lock	apps/example-app/yarn.lock	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 apps/updates-debugger/.gitignore	apps/updates-debugger/.gitignore	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 cmd/api/main.go	cmd/api/main.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-config/apps.go	config/apps.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+config/apps.go	config/apps.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 config/apps_test.go	config/apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 config/config.go	config/config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 config/config_test.go	config/config.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -603,10 +603,10 @@ helm/values.yaml	helm/values.yaml	pending	mit	D0		6c8db842db761fffe1c755247623b8
 internal/assets/assets.go	internal/assets/assets.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/auditlog/auditlog.go	internal/auditlog/auditlog.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/auditlog/catalog_parity_test.go	internal/auditlog/catalog_parity.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/branch/branch.go	internal/branch/branch.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/branch/branch.go	internal/branch/branch.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/branch/branch_test.go	internal/branch/branch.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/branch/empty_pattern_test.go	internal/branch/empty_pattern.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/branch/pattern.go	internal/branch/pattern.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/branch/pattern.go	internal/branch/pattern.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/branch/pattern_test.go	internal/branch/pattern.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/bsdiff/LICENSE	internal/bsdiff/LICENSE	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bsdiff/bsdiff.go	internal/bsdiff/bsdiff.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -645,39 +645,39 @@ internal/bucket/upload.go	internal/bucket/upload.ts	pending	mit	D3		6c8db842db76
 internal/bucket/upload_test.go	internal/bucket/upload.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/bucket/v2_migration.go	internal/bucket/v2_migration.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bucket/v2_migration_test.go	internal/bucket/v2_migration.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/bucketmigration/base.go	internal/bucketmigration/base.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/bucketmigration/history.go	internal/bucketmigration/history.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/bucketmigration/migration.go	internal/bucketmigration/migration.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/bucketmigration/registry.go	internal/bucketmigration/registry.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/bucketmigration/base.go	internal/bucketmigration/base.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/bucketmigration/history.go	internal/bucketmigration/history.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/bucketmigration/migration.go	internal/bucketmigration/migration.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/bucketmigration/registry.go	internal/bucketmigration/registry.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bucketmigration/runner.go	internal/bucketmigration/runner.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/bucketmigrations/20250417_persist_uuid/20250417_persist_uuid.go	internal/bucketmigrations/20250417_persist_uuid/20250417_persist_uuid.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/bucketmigrations/20250417_persist_uuid/20250417_persist_uuid.go	internal/bucketmigrations/20250417_persist_uuid/20250417_persist_uuid.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.go	internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid_test.go	internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/bucketmigrations/migrations.go	internal/bucketmigrations/migrations.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/bucketmigrations/migrations.go	internal/bucketmigrations/migrations.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cache/cache.go	internal/cache/cache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cache/cache_test.go	internal/cache/cache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/cache/json.go	internal/cache/json.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cache/json.go	internal/cache/json.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cache/localCache.go	internal/cache/localCache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cache/local_cache_incr_test.go	internal/cache/local_cache_incr.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/cache/local_cache_sweep_test.go	internal/cache/local_cache_sweep.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/cache/redisCache.go	internal/cache/redisCache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/cdn/azure_direct.go	internal/cdn/azure_direct.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cache/redisCache.go	internal/cache/redisCache.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cdn/azure_direct.go	internal/cdn/azure_direct.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/cdn.go	internal/cdn/cdn.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/cdn_test.go	internal/cdn/cdn.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/cdn/cloudfront.go	internal/cdn/cloudfront.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/cloudfront_secret_test.go	internal/cdn/cloudfront_secret.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/cdn/gcs_direct.go	internal/cdn/gcs_direct.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cdn/gcs_direct.go	internal/cdn/gcs_direct.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/generic.go	internal/cdn/generic.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/patch_redirect_test.go	internal/cdn/patch_redirect.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/cdn/s3_direct.go	internal/cdn/s3_direct.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/compression/compression.go	internal/compression/compression.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/compression/compression.go	internal/compression/compression.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/crypto/crypto.go	internal/crypto/crypto.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/crypto/crypto_test.go	internal/crypto/crypto.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/crypto/jwt.go	internal/crypto/jwt.ts	pending	mit	D3	intentional divergence (PORTING.md section 9): verification pins alg=HS256 and requires exp at every site; Go's bare ParseWithClaims accepts HS384/HS512 and exp-less tokens	6c8db842db761fffe1c755247623b8df1b59048c	
 internal/crypto/password.go	internal/crypto/password.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/crypto/password_test.go	internal/crypto/password.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/dashboard/dashboard.go	internal/dashboard/dashboard.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/database/clickhouse/clickhouse.go	internal/database/clickhouse/clickhouse.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/dashboard/dashboard.go	internal/dashboard/dashboard.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/database/clickhouse/clickhouse.go	internal/database/clickhouse/clickhouse.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/clickhouse/clickhouse_test.go	internal/database/clickhouse/clickhouse.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/database/clickhouse/migrations.go	internal/database/clickhouse/migrations.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/clickhouse/migrations/20260727160000_observe_schema.sql	internal/database/clickhouse/migrations/20260727160000_observe_schema.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged; keep as-is: migration unchanged
@@ -689,7 +689,7 @@ internal/database/database.go	internal/database/database.ts	pending	mit	D2		6c8d
 internal/database/postgres/advisory_lock.go	internal/database/postgres/advisory_lock.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/postgres/migrations.go	internal/database/postgres/migrations.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/postgres/migrations/20260521183047_init.sql	internal/database/postgres/migrations/20260521183047_init.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged; keep as-is: migration unchanged
-internal/database/postgres/migrations/20260613110419_migrate_infra_to_db.go	internal/database/postgres/migrations/20260613110419_migrate_infra_to_db.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	Go migration: port logic, migration unit unchanged
+internal/database/postgres/migrations/20260613110419_migrate_infra_to_db.go	internal/database/postgres/migrations/20260613110419_migrate_infra_to_db.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	Go migration: port logic, migration unit unchanged
 internal/database/postgres/migrations/20260614000000_app_delete_cascade.sql	internal/database/postgres/migrations/20260614000000_app_delete_cascade.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged; keep as-is: migration unchanged
 internal/database/postgres/migrations/20260717100000_users.sql	internal/database/postgres/migrations/20260717100000_users.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged; keep as-is: migration unchanged
 internal/database/postgres/migrations/20260717100100_seed_first_admin_user.go	internal/database/postgres/migrations/20260717100100_seed_first_admin_user.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	Go migration: port logic, migration unit unchanged
@@ -741,7 +741,7 @@ internal/database/postgres/migrations/20261130120000_app_gcp_secret_version_name
 internal/database/postgres/migrations/20261208120000_app_signing_keys.sql	internal/database/postgres/migrations/20261208120000_app_signing_keys.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged; keep as-is: migration unchanged
 internal/database/postgres/migrations/20261227120000_foreign_key_indexes.sql	internal/database/postgres/migrations/20261227120000_foreign_key_indexes.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged; keep as-is: migration unchanged
 internal/database/postgres/migrations/backfill_update_asset_mapping_test.go	internal/database/postgres/migrations/backfill_update_asset_mapping.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/database/postgres/migrations/engine.go	internal/database/postgres/migrations/engine.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	Go migration: port logic, migration unit unchanged
+internal/database/postgres/migrations/engine.go	internal/database/postgres/migrations/engine.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	Go migration: port logic, migration unit unchanged
 internal/database/postgres/migrations/migrate_infra_to_db_test.go	internal/database/postgres/migrations/migrate_infra_to_db.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/database/postgres/migrations/seal_legacy_keys_test.go	internal/database/postgres/migrations/seal_legacy_keys.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/database/postgres/migrations/seed_first_admin_user_test.go	internal/database/postgres/migrations/seed_first_admin_user.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -749,11 +749,11 @@ internal/database/postgres/pgdb/db.go	internal/database/postgres/pgdb/db.ts	gene
 internal/database/postgres/pgdb/models.go	internal/database/postgres/pgdb/models.ts	generated	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	sqlc-generated; regenerate from queries/*.sql, do not hand-port
 internal/database/postgres/pgdb/queries.sql.go	internal/database/postgres/pgdb/queries.sql.ts	generated	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	sqlc-generated; regenerate from queries/*.sql, do not hand-port
 internal/database/postgres/pgdb/serving_updates.sql.go	internal/database/postgres/pgdb/serving_updates.sql.ts	generated	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	sqlc-generated; regenerate from queries/*.sql, do not hand-port
-internal/database/postgres/pgtest/pgtest.go	internal/database/postgres/pgtest/pgtest.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/database/postgres/pgtest/pgtest.go	internal/database/postgres/pgtest/pgtest.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/postgres/pgtest/pgtest_test.go	internal/database/postgres/pgtest/pgtest.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/database/postgres/queries/queries.sql	internal/database/postgres/queries/queries.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged
 internal/database/postgres/queries/serving_updates.sql	internal/database/postgres/queries/serving_updates.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged
-internal/expoimport/history.go	internal/expoimport/history.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/expoimport/history.go	internal/expoimport/history.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/expoimport/history_test.go	internal/expoimport/history.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/expoimport/service.go	internal/expoimport/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -765,19 +765,19 @@ internal/handlers/dashboard/apps_handler.go	internal/handlers/dashboard/apps_han
 internal/handlers/dashboard/apps_handler_test.go	internal/handlers/dashboard/apps_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/dashboard/auth_handler.go	internal/handlers/dashboard/auth_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/branches_handler.go	internal/handlers/dashboard/branches_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/bundle_patches_handler.go	internal/handlers/dashboard/bundle_patches_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/dashboard/bundle_patches_handler.go	internal/handlers/dashboard/bundle_patches_handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/channels_branch_surfing_test.go	internal/handlers/dashboard/channels_branch_surfing.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/dashboard/channels_handler.go	internal/handlers/dashboard/channels_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/expo_import_handler.go	internal/handlers/dashboard/expo_import_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/password_change_handler_test.go	internal/handlers/dashboard/password_change_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/dashboard/password_reset_handler_test.go	internal/handlers/dashboard/password_reset_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/dashboard/publish_handler_test.go	internal/handlers/dashboard/publish_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/dashboard/responses.go	internal/handlers/dashboard/responses.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/dashboard/responses.go	internal/handlers/dashboard/responses.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/rollouts_handler.go	internal/handlers/dashboard/rollouts_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/settings_handler.go	internal/handlers/dashboard/settings_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/updates_handler.go	internal/handlers/dashboard/updates_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/dashboard/users_handler.go	internal/handlers/dashboard/users_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/errors.go	internal/handlers/errors.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/errors.go	internal/handlers/errors.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/errors_test.go	internal/handlers/errors.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/manifest_handler.go	internal/handlers/manifest_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/manifest_params_test.go	internal/handlers/manifest_params.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -785,7 +785,7 @@ internal/handlers/publish_group_params_test.go	internal/handlers/publish_group_p
 internal/handlers/republish_handler.go	internal/handlers/republish_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/rollback_handler.go	internal/handlers/rollback_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/upload_handler.go	internal/handlers/upload_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/uploaded_content.go	internal/handlers/uploaded_content.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/uploaded_content.go	internal/handlers/uploaded_content.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/helpers/auth.go	internal/helpers/auth.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/helpers/auth_test.go	internal/helpers/auth.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/helpers/client_ip.go	internal/helpers/client_ip.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -794,48 +794,48 @@ internal/helpers/string.go	internal/helpers/string.ts	pending	mit	D1		6c8db842db
 internal/helpers/time.go	internal/helpers/time.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/helpers/url.go	internal/helpers/url.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/jobs/client.go	internal/jobs/client.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/jobs/status.go	internal/jobs/status.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/jobs/status.go	internal/jobs/status.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/jobs/tracker.go	internal/jobs/tracker.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/keyStore/keyStore.go	internal/keyStore/keyStore.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/keyStore/keyStore_test.go	internal/keyStore/keyStore.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/keyStore/signing_keys.go	internal/keyStore/signing_keys.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcp/handler.go	internal/mcp/handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcp/service.go	internal/mcp/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_apps.go	internal/mcptools/get_apps.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcp/handler.go	internal/mcp/handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcp/service.go	internal/mcp/service.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_apps.go	internal/mcptools/get_apps.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/get_apps_test.go	internal/mcptools/get_apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/mcptools/get_branches.go	internal/mcptools/get_branches.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_certificate.go	internal/mcptools/get_certificate.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_channels.go	internal/mcptools/get_channels.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_branches.go	internal/mcptools/get_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_certificate.go	internal/mcptools/get_certificate.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_channels.go	internal/mcptools/get_channels.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/get_server_config.go	internal/mcptools/get_server_config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_update_patches.go	internal/mcptools/get_update_patches.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_update_patches.go	internal/mcptools/get_update_patches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/get_update_rollout.go	internal/mcptools/get_update_rollout.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/get_updates.go	internal/mcptools/get_updates.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/manage_branches.go	internal/mcptools/manage_branches.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/manage_channels.go	internal/mcptools/manage_channels.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/manage_branches.go	internal/mcptools/manage_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/manage_channels.go	internal/mcptools/manage_channels.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/principal.go	internal/mcptools/principal.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/publish_updates.go	internal/mcptools/publish_updates.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/register.go	internal/mcptools/register.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/tools_test.go	internal/mcptools/tools.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/mcptools/whoami.go	internal/mcptools/whoami.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/whoami.go	internal/mcptools/whoami.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/whoami_test.go	internal/mcptools/whoami.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/mcptools/write_tools_test.go	internal/mcptools/write_tools.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/metrics/metrics.go	internal/metrics/metrics.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/metrics/metrics.go	internal/metrics/metrics.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/metrics/metrics_test.go	internal/metrics/metrics.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/middleware/app_middleware.go	internal/middleware/app_middleware.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/middleware/app_middleware.go	internal/middleware/app_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/auth_middleware.go	internal/middleware/auth_middleware.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/auth_middleware_test.go	internal/middleware/auth_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/middleware/body_limit_middleware.go	internal/middleware/body_limit_middleware.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/middleware/cors_middleware.go	internal/middleware/cors_middleware.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/middleware/body_limit_middleware.go	internal/middleware/body_limit_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/middleware/cors_middleware.go	internal/middleware/cors_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/cors_middleware_test.go	internal/middleware/cors_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/middleware/dashboard_only_middleware_test.go	internal/middleware/dashboard_only_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/middleware/log_output.go	internal/middleware/log_output.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/middleware/log_output.go	internal/middleware/log_output.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/logging_middleware.go	internal/middleware/logging_middleware.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/logging_middleware_test.go	internal/middleware/logging_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/middleware/oauth_middleware.go	internal/middleware/oauth_middleware.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/oauth_middleware_test.go	internal/middleware/oauth_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/middleware/read_deadline_middleware.go	internal/middleware/read_deadline_middleware.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/middleware/read_deadline_middleware.go	internal/middleware/read_deadline_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/read_deadline_middleware_test.go	internal/middleware/read_deadline_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/middleware/request_meta_middleware.go	internal/middleware/request_meta_middleware.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/middleware/request_meta_middleware.go	internal/middleware/request_meta_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/request_meta_middleware_test.go	internal/middleware/request_meta_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/oauth/authorize.go	internal/oauth/authorize.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/oauth/authorize_test.go	internal/oauth/authorize.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -844,10 +844,10 @@ internal/oauth/handler_test.go	internal/oauth/handler.test.ts	pending	mit	D1		6c
 internal/oauth/service.go	internal/oauth/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/oauth/token.go	internal/oauth/token.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/oauth/token_test.go	internal/oauth/token.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/objectstore/azure.go	internal/objectstore/azure.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/objectstore/azure.go	internal/objectstore/azure.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/objectstore/gcs.go	internal/objectstore/gcs.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/objectstore/local.go	internal/objectstore/local.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/objectstore/prefixed.go	internal/objectstore/prefixed.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/objectstore/prefixed.go	internal/objectstore/prefixed.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/objectstore/s3.go	internal/objectstore/s3.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/objectstore/s3_test.go	internal/objectstore/s3.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/objectstore/store.go	internal/objectstore/store.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -869,7 +869,7 @@ internal/providers/gcp/gcp.go	internal/providers/gcp/gcp.ts	pending	mit	D2		6c8d
 internal/providers/gcp/secretmanager.go	internal/providers/gcp/secretmanager.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/providers/gcp/secretmanager_test.go	internal/providers/gcp/secretmanager.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/providers/gcp/signing_keys_test.go	internal/providers/gcp/signing_keys.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/ratelimit/ratelimit.go	internal/ratelimit/ratelimit.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/ratelimit/ratelimit.go	internal/ratelimit/ratelimit.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/ratelimit/ratelimit_test.go	internal/ratelimit/ratelimit.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/app_bucket.go	internal/repository/app_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/app_postgres.go	internal/repository/app_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -877,7 +877,7 @@ internal/repository/asset_mapping_postgres_test.go	internal/repository/asset_map
 internal/repository/auth_bucket.go	internal/repository/auth_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/auth_postgres.go	internal/repository/auth_postgres.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/blob_bucket.go	internal/repository/blob_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/repository/blob_postgres.go	internal/repository/blob_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/repository/blob_postgres.go	internal/repository/blob_postgres.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/branch_bucket.go	internal/repository/branch_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/branch_postgres.go	internal/repository/branch_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/branch_postgres_test.go	internal/repository/branch_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -886,11 +886,11 @@ internal/repository/bundle_patch_postgres_test.go	internal/repository/bundle_pat
 internal/repository/channel_branch_surfing_postgres_test.go	internal/repository/channel_branch_surfing_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/channel_bucket.go	internal/repository/channel_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/channel_postgres.go	internal/repository/channel_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/repository/errors.go	internal/repository/errors.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/repository/errors.go	internal/repository/errors.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/main_test.go	internal/repository/main.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/oauth_client_postgres.go	internal/repository/oauth_client_postgres.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/oauth_code_postgres.go	internal/repository/oauth_code_postgres.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/repository/pgtypes.go	internal/repository/pgtypes.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/repository/pgtypes.go	internal/repository/pgtypes.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/publish_group_postgres_test.go	internal/repository/publish_group_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/refresh_token_postgres.go	internal/repository/refresh_token_postgres.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/refresh_token_postgres_test.go	internal/repository/refresh_token_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -899,43 +899,43 @@ internal/repository/rollout_postgres.go	internal/repository/rollout_postgres.ts	
 internal/repository/rollout_postgres_test.go	internal/repository/rollout_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/server_instance_bucket.go	internal/repository/server_instance_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/server_instance_bucket_test.go	internal/repository/server_instance_bucket.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/repository/server_instance_postgres.go	internal/repository/server_instance_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/repository/server_instance_postgres.go	internal/repository/server_instance_postgres.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/signing_keys_postgres_test.go	internal/repository/signing_keys_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/sourcemap_hash_postgres_test.go	internal/repository/sourcemap_hash_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/repository/update_bucket.go	internal/repository/update_bucket.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/update_bucket_test.go	internal/repository/update_bucket.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/repository/update_postgres.go	internal/repository/update_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/repository/update_postgres.go	internal/repository/update_postgres.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/user_postgres.go	internal/repository/user_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/user_postgres_test.go	internal/repository/user_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/rollout/bucketing.go	internal/rollout/bucketing.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/rollout/bucketing_test.go	internal/rollout/bucketing.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/router/access_app.go	internal/router/access_app.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/access_app_test.go	internal/router/access_app.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/router/access_cli.go	internal/router/access_cli.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/access_cli.go	internal/router/access_cli.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/access_publish.go	internal/router/access_publish.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/router/public_path.go	internal/router/public_path.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/public_path.go	internal/router/public_path.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/public_path_test.go	internal/router/public_path.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/router/router.go	internal/router/router.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/router/routes_account.go	internal/router/routes_account.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/router.go	internal/router/router.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/routes_account.go	internal/router/routes_account.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_app.go	internal/router/routes_app.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_auth.go	internal/router/routes_auth.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/router/routes_client.go	internal/router/routes_client.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/routes_client.go	internal/router/routes_client.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_dashboard_assets.go	internal/router/routes_dashboard_assets.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/router/routes_infra.go	internal/router/routes_infra.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/router/routes_ingest.go	internal/router/routes_ingest.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/router/routes_mcp.go	internal/router/routes_mcp.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/routes_infra.go	internal/router/routes_infra.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/routes_ingest.go	internal/router/routes_ingest.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/routes_mcp.go	internal/router/routes_mcp.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_mcp_test.go	internal/router/routes_mcp.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/router/routes_oauth.go	internal/router/routes_oauth.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_publish.go	internal/router/routes_publish.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_publish_test.go	internal/router/routes_publish.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/router/wire.go	internal/router/wire.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/router/wire.go	internal/router/wire.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/secretcache/secretcache.go	internal/secretcache/secretcache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/secretcache/secretcache_test.go	internal/secretcache/secretcache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/app_service.go	internal/services/app_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/app_service.go	internal/services/app_service.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/app_service_test.go	internal/services/app_service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/asset_branch_guard_test.go	internal/services/asset_branch_guard.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/audit_events.go	internal/services/audit_events.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/services/blob_service.go	internal/services/blob_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/audit_events.go	internal/services/audit_events.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/blob_service.go	internal/services/blob_service.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/branch_rules.go	internal/services/branch_rules.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/branch_service.go	internal/services/branch_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/branch_surf_block.go	internal/services/branch_surf_block.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -957,35 +957,35 @@ internal/services/dashboard_auth_service_test.go	internal/services/dashboard_aut
 internal/services/delivery_audit_test.go	internal/services/delivery_audit.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/deployment_dedup_test.go	internal/services/deployment_dedup.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/deployment_identical_test.go	internal/services/deployment_identical.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/deployment_service.go	internal/services/deployment_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/deployment_service.go	internal/services/deployment_service.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/expo_protocol_service.go	internal/services/expo_protocol_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/export_test.go	internal/services/export.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/header_dictionary.go	internal/services/header_dictionary.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/header_dictionary.go	internal/services/header_dictionary.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/header_dictionary_test.go	internal/services/header_dictionary.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/main_test.go	internal/services/main.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/management_audit_test.go	internal/services/management_audit.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/patch_cache.go	internal/services/patch_cache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/patch_cache_test.go	internal/services/patch_cache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/prewarm.go	internal/services/prewarm.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/prewarm.go	internal/services/prewarm.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/protocol_cache.go	internal/services/protocol_cache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/protocol_cache_test.go	internal/services/protocol_cache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/publish_group_test.go	internal/services/publish_group.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/refresh_token_repo_fake_test.go	internal/services/refresh_token_repo_fake.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/request_context.go	internal/services/request_context.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/request_context.go	internal/services/request_context.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/rollout_resolution_test.go	internal/services/rollout_resolution.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/rollout_service.go	internal/services/rollout_service.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/session_revocation_test.go	internal/services/session_revocation.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/signing_keys.go	internal/services/signing_keys.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/signingkeytest/signingkeytest.go	internal/services/signingkeytest/signingkeytest.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/sourcemap_upload_test.go	internal/services/sourcemap_upload.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/services/storage.go	internal/services/storage.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/services/storage.go	internal/services/storage.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/update_service.go	internal/services/update_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/user_password_reset_test.go	internal/services/user_password_reset.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/user_service.go	internal/services/user_service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/user_service_audit_test.go	internal/services/user_service_audit.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/user_service_test.go	internal/services/user_service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/types/asset_mapping_test.go	internal/types/asset_mapping.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/types/types.go	internal/types/types.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/types/types.go	internal/types/types.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/types/update_feed_cursor.go	internal/types/update_feed_cursor.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/types/update_feed_cursor_test.go	internal/types/update_feed_cursor.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/update/asset_content_type.go	internal/update/asset_content_type.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -995,7 +995,7 @@ internal/update/failed_ids_test.go	internal/update/failed_ids.test.ts	pending	mi
 internal/update/identical_test.go	internal/update/identical.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/update/updates.go	internal/update/updates.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/update/verify_test.go	internal/update/verify.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/validation/validation.go	internal/validation/validation.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/validation/validation.go	internal/validation/validation.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/validation/validation_test.go	internal/validation/validation.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/version/version.go	internal/version/version.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 keys/.keep	keys/.keep	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -1018,8 +1018,8 @@ test/cli_token_reach_test.go	test/cli_token_reach.test.ts	pending	mit	D2		6c8db8
 test/dashboard_path_traversal_test.go	test/dashboard_path_traversal.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 test/dashboard_test.go	test/dashboard.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 test/expo_auth_test.go	test/expo_auth.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-test/expo_multipart_parser.go	test/expo_multipart_parser.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-test/helpers.go	test/helpers.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+test/expo_multipart_parser.go	test/expo_multipart_parser.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+test/helpers.go	test/helpers.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 test/keys/.keep	test/keys/.keep	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 test/keys/private-key-cloudfront-test.pem	test/keys/private-key-cloudfront-test.pem	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 test/keys/private-key-test.pem	test/keys/private-key-test.pem	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
