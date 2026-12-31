@@ -1,0 +1,2560 @@
+{
+ "columns": [
+  {
+   "table_name": "api_key_branch_rules",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('api_key_branch_rules_id_seq'::regclass)"
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "column_name": "api_key_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "column_name": "pattern",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "column_name": "actions",
+   "type": "text[]",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('api_keys_id_seq'::regclass)"
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "name",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "hint",
+   "type": "character varying(32)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "hashed_key",
+   "type": "character(64)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "last_used_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "revoked_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "api_keys",
+   "column_name": "allowed_ips",
+   "type": "cidr[]",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "name",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "keys_mode",
+   "type": "character varying(100)",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "sealed_public_key",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "sealed_private_key",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "path_public_key",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "path_private_key",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "aws_secret_id_public",
+   "type": "character varying(255)",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "aws_secret_id_private",
+   "type": "character varying(255)",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "apps",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "apps",
+   "column_name": "git_url",
+   "type": "character varying(2048)",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "gcp_secret_version_name_public",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "gcp_secret_version_name_private",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "apps",
+   "column_name": "additional_signing_keys",
+   "type": "jsonb",
+   "not_null": true,
+   "default_expr": "'{}'::jsonb"
+  },
+  {
+   "table_name": "audit_export_state",
+   "column_name": "id",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "true"
+  },
+  {
+   "table_name": "audit_export_state",
+   "column_name": "last_exported_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "0"
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('audit_log_events_id_seq'::regclass)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "occurred_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "actor_type",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "actor_id",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "actor_display",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "action",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "target_type",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "target_id",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "target_display",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "''::text"
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "app_id",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "outcome",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "ip",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "''::text"
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "user_agent",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "''::text"
+  },
+  {
+   "table_name": "audit_log_events",
+   "column_name": "metadata",
+   "type": "jsonb",
+   "not_null": true,
+   "default_expr": "'{}'::jsonb"
+  },
+  {
+   "table_name": "blobs",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "blobs",
+   "column_name": "hash",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "blobs",
+   "column_name": "size",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "blobs",
+   "column_name": "content_type",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "blobs",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "branches",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('branches_id_seq'::regclass)"
+  },
+  {
+   "table_name": "branches",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "branches",
+   "column_name": "name",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "branches",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "branches",
+   "column_name": "protected",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "false"
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "branch_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "target_update_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "source_update_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "status",
+   "type": "character varying(20)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "reason",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "patch_size",
+   "type": "bigint",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "full_download_size",
+   "type": "bigint",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "attempts",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": "0"
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "bundle_patches",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "channel_rollouts",
+   "column_name": "channel_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "channel_rollouts",
+   "column_name": "rollout_branch_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "channel_rollouts",
+   "column_name": "percentage",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "channel_rollouts",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "channels",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('channels_id_seq'::regclass)"
+  },
+  {
+   "table_name": "channels",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "channels",
+   "column_name": "branch_id",
+   "type": "bigint",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "channels",
+   "column_name": "name",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "channels",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "channels",
+   "column_name": "branch_surfing_enabled",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "false"
+  },
+  {
+   "table_name": "channels",
+   "column_name": "branch_surfing_pattern",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": "''::character varying"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('device_health_outbox_id_seq'::regclass)"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "event_type",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "eas_client_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "update_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "previous_update_id",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "failure_type",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "fatal_error",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "''::text"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "column_name": "occurred_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "eas_client_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "metadata",
+   "type": "jsonb",
+   "not_null": true,
+   "default_expr": "'{}'::jsonb"
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "country_code",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "city",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "lat",
+   "type": "double precision",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "lng",
+   "type": "double precision",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "first_seen_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "last_seen_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "current_update_id",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "device_model",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "os_name",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "os_version",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "branch_name",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "runtime_version",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "platform",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "publish_group",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "app_version",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "current_update_observed_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "current_update_arrived_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_identity",
+   "column_name": "channel_name",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "eas_client_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "update_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "failure_type",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "fatal_error",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "''::text"
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "first_seen_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "last_seen_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "device_update_failures",
+   "column_name": "resolved_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "column_name": "eas_client_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "column_name": "update_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "column_name": "last_started_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "column_name": "last_crashed_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "singleton",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "true"
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "license_key",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "sealed_activation_secret",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "org_name",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "plan_code",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "subscription_start_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "subscription_end_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "subscription_renewal_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "activated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "last_validated_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "validation_failed_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "validation_error_code",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "enterprise_license",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "goose_db_version",
+   "column_name": "id",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "goose_db_version",
+   "column_name": "version_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "goose_db_version",
+   "column_name": "is_applied",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "goose_db_version",
+   "column_name": "tstamp",
+   "type": "timestamp without time zone",
+   "not_null": true,
+   "default_expr": "now()"
+  },
+  {
+   "table_name": "identity_schema",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "identity_schema",
+   "column_name": "key",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "identity_schema",
+   "column_name": "value_type",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "identity_schema",
+   "column_name": "max_length",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": "256"
+  },
+  {
+   "table_name": "identity_schema",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "identity_value_stats",
+   "column_name": "key",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "identity_value_stats",
+   "column_name": "value",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "identity_value_stats",
+   "column_name": "device_count",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "0"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "column_name": "last_seen_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "client_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "user_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "redirect_uri",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "code_challenge",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "scope",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "expires_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "column_name": "used_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_clients",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_clients",
+   "column_name": "name",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_clients",
+   "column_name": "redirect_uris",
+   "type": "text[]",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "oauth_clients",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "user_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "family_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "expires_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "used_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "refresh_tokens",
+   "column_name": "replaced_by",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "roles",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "roles",
+   "column_name": "name",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "roles",
+   "column_name": "permissions",
+   "type": "text[]",
+   "not_null": true,
+   "default_expr": "'{}'::text[]"
+  },
+  {
+   "table_name": "roles",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "roles",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "runtime_versions",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": "nextval('runtime_versions_id_seq'::regclass)"
+  },
+  {
+   "table_name": "runtime_versions",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "runtime_versions",
+   "column_name": "version",
+   "type": "character varying(100)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "runtime_versions",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "runtime_versions",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "server_instance",
+   "column_name": "singleton",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "true"
+  },
+  {
+   "table_name": "server_instance",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "server_instance",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "branch_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "update_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "hash",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "status",
+   "type": "character varying(20)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "reason",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "segments",
+   "type": "integer",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "index_size",
+   "type": "bigint",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "attempts",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": "0"
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "singleton",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "true"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "issuer",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "client_id",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "sealed_client_secret",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "provider_name",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "'SSO'::text"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "scopes",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "'openid profile email'::text"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "enabled",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "true"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "allowed_email_domains",
+   "type": "text[]",
+   "not_null": true,
+   "default_expr": "'{}'::text[]"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "allowed_groups",
+   "type": "text[]",
+   "not_null": true,
+   "default_expr": "'{}'::text[]"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "groups_claim",
+   "type": "text",
+   "not_null": true,
+   "default_expr": "'groups'::text"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "trust_unverified_email",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "false"
+  },
+  {
+   "table_name": "sso_config",
+   "column_name": "manual_user_validation",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "false"
+  },
+  {
+   "table_name": "sso_identities",
+   "column_name": "issuer",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_identities",
+   "column_name": "subject",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_identities",
+   "column_name": "user_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_identities",
+   "column_name": "email",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "sso_identities",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "sso_identities",
+   "column_name": "last_login_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "update_uuid",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "branch_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "runtime_version_id",
+   "type": "bigint",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "update_type",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "commit_hash",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "message",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "platform",
+   "type": "character varying(100)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "updates",
+   "column_name": "checked_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "rollout_percentage",
+   "type": "integer",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "control_update_id",
+   "type": "bigint",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "publish_group",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "asset_mapping",
+   "type": "jsonb",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "updates",
+   "column_name": "sourcemap_hash",
+   "type": "text",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "user_app_grants",
+   "column_name": "user_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "user_app_grants",
+   "column_name": "app_id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "user_app_grants",
+   "column_name": "role_id",
+   "type": "uuid",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "user_app_grants",
+   "column_name": "extra_permissions",
+   "type": "text[]",
+   "not_null": true,
+   "default_expr": "'{}'::text[]"
+  },
+  {
+   "table_name": "user_app_grants",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "user_app_grants",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": true,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "users",
+   "column_name": "id",
+   "type": "uuid",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "users",
+   "column_name": "email",
+   "type": "character varying(255)",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "users",
+   "column_name": "password_hash",
+   "type": "text",
+   "not_null": true,
+   "default_expr": null
+  },
+  {
+   "table_name": "users",
+   "column_name": "is_admin",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "false"
+  },
+  {
+   "table_name": "users",
+   "column_name": "created_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "users",
+   "column_name": "updated_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": "CURRENT_TIMESTAMP"
+  },
+  {
+   "table_name": "users",
+   "column_name": "last_connected_at",
+   "type": "timestamp with time zone",
+   "not_null": false,
+   "default_expr": null
+  },
+  {
+   "table_name": "users",
+   "column_name": "enabled",
+   "type": "boolean",
+   "not_null": true,
+   "default_expr": "true"
+  },
+  {
+   "table_name": "users",
+   "column_name": "session_version",
+   "type": "integer",
+   "not_null": true,
+   "default_expr": "0"
+  }
+ ],
+ "constraints": [
+  {
+   "table_name": "api_key_branch_rules",
+   "name": "api_key_branch_rules_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "name": "fk_api_key_branch_rules_api_key",
+   "type": "f",
+   "definition": "FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "name": "uq_api_key_branch_rule",
+   "type": "u",
+   "definition": "UNIQUE (api_key_id, pattern)"
+  },
+  {
+   "table_name": "api_keys",
+   "name": "api_keys_hashed_key_key",
+   "type": "u",
+   "definition": "UNIQUE (hashed_key)"
+  },
+  {
+   "table_name": "api_keys",
+   "name": "api_keys_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "api_keys",
+   "name": "fk_api_keys_app",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "apps",
+   "name": "apps_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "audit_export_state",
+   "name": "audit_export_state_id_check",
+   "type": "c",
+   "definition": "CHECK (id)"
+  },
+  {
+   "table_name": "audit_export_state",
+   "name": "audit_export_state_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "name": "audit_log_events_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "blobs",
+   "name": "blobs_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "blobs",
+   "name": "blobs_hash_check",
+   "type": "c",
+   "definition": "CHECK ((char_length(hash) = 43))"
+  },
+  {
+   "table_name": "blobs",
+   "name": "blobs_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (app_id, hash)"
+  },
+  {
+   "table_name": "blobs",
+   "name": "blobs_size_check",
+   "type": "c",
+   "definition": "CHECK ((size >= 0))"
+  },
+  {
+   "table_name": "branches",
+   "name": "branches_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "branches",
+   "name": "fk_branches_app",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "branches",
+   "name": "uq_branch_per_app",
+   "type": "u",
+   "definition": "UNIQUE (app_id, name)"
+  },
+  {
+   "table_name": "bundle_patches",
+   "name": "fk_bundle_patches_source",
+   "type": "f",
+   "definition": "FOREIGN KEY (branch_id, source_update_id) REFERENCES updates(branch_id, id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "bundle_patches",
+   "name": "fk_bundle_patches_target",
+   "type": "f",
+   "definition": "FOREIGN KEY (branch_id, target_update_id) REFERENCES updates(branch_id, id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "bundle_patches",
+   "name": "pk_bundle_patches",
+   "type": "p",
+   "definition": "PRIMARY KEY (branch_id, target_update_id, source_update_id)"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "channel_rollouts_channel_id_key",
+   "type": "u",
+   "definition": "UNIQUE (channel_id)"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "channel_rollouts_percentage_check",
+   "type": "c",
+   "definition": "CHECK (((percentage >= 1) AND (percentage <= 99)))"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "channel_rollouts_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "fk_channel_rollouts_branch",
+   "type": "f",
+   "definition": "FOREIGN KEY (rollout_branch_id) REFERENCES branches(id) DEFERRABLE INITIALLY DEFERRED"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "fk_channel_rollouts_channel",
+   "type": "f",
+   "definition": "FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "channels",
+   "name": "channels_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "channels",
+   "name": "fk_channels_app",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "channels",
+   "name": "fk_channels_branch",
+   "type": "f",
+   "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id)"
+  },
+  {
+   "table_name": "channels",
+   "name": "uq_channel_per_app",
+   "type": "u",
+   "definition": "UNIQUE (app_id, name)"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "name": "device_health_outbox_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "name": "device_health_outbox_event_type_check",
+   "type": "c",
+   "definition": "CHECK ((event_type = ANY (ARRAY['first_seen'::text, 'switched'::text, 'failure'::text, 'recovered'::text])))"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "name": "device_health_outbox_failure_type_check",
+   "type": "c",
+   "definition": "CHECK (((failure_type IS NULL) OR (failure_type = ANY (ARRAY['update_issue'::text, 'runtime_issue'::text]))))"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "name": "device_health_outbox_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "device_identity_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "device_identity_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (app_id, eas_client_id)"
+  },
+  {
+   "table_name": "device_update_failures",
+   "name": "device_update_failures_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "device_update_failures",
+   "name": "device_update_failures_failure_type_check",
+   "type": "c",
+   "definition": "CHECK ((failure_type = ANY (ARRAY['update_issue'::text, 'runtime_issue'::text])))"
+  },
+  {
+   "table_name": "device_update_failures",
+   "name": "device_update_failures_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (app_id, eas_client_id, update_id, failure_type)"
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "name": "device_update_runtime_state_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "name": "device_update_runtime_state_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (app_id, eas_client_id, update_id)"
+  },
+  {
+   "table_name": "enterprise_license",
+   "name": "enterprise_license_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (singleton)"
+  },
+  {
+   "table_name": "enterprise_license",
+   "name": "enterprise_license_singleton_check",
+   "type": "c",
+   "definition": "CHECK (singleton)"
+  },
+  {
+   "table_name": "goose_db_version",
+   "name": "goose_db_version_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "identity_schema",
+   "name": "identity_schema_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "identity_schema",
+   "name": "identity_schema_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (app_id, key)"
+  },
+  {
+   "table_name": "identity_schema",
+   "name": "identity_schema_value_type_check",
+   "type": "c",
+   "definition": "CHECK ((value_type = ANY (ARRAY['string'::text, 'number'::text, 'boolean'::text])))"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "name": "identity_value_stats_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "name": "identity_value_stats_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (app_id, key, value)"
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "name": "oauth_authorization_codes_client_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (client_id) REFERENCES oauth_clients(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "name": "oauth_authorization_codes_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "name": "oauth_authorization_codes_user_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "oauth_clients",
+   "name": "oauth_clients_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "name": "refresh_tokens_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "name": "refresh_tokens_user_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "roles",
+   "name": "roles_name_key",
+   "type": "u",
+   "definition": "UNIQUE (name)"
+  },
+  {
+   "table_name": "roles",
+   "name": "roles_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "runtime_versions",
+   "name": "fk_runtime_versions_app",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "runtime_versions",
+   "name": "runtime_versions_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table_name": "runtime_versions",
+   "name": "uq_version_per_app",
+   "type": "u",
+   "definition": "UNIQUE (app_id, version)"
+  },
+  {
+   "table_name": "server_instance",
+   "name": "server_instance_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (singleton)"
+  },
+  {
+   "table_name": "server_instance",
+   "name": "server_instance_singleton_check",
+   "type": "c",
+   "definition": "CHECK (singleton)"
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "name": "fk_sourcemap_indexes_update",
+   "type": "f",
+   "definition": "FOREIGN KEY (branch_id, update_id) REFERENCES updates(branch_id, id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "name": "pk_sourcemap_indexes",
+   "type": "p",
+   "definition": "PRIMARY KEY (branch_id, update_id)"
+  },
+  {
+   "table_name": "sso_config",
+   "name": "sso_config_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (singleton)"
+  },
+  {
+   "table_name": "sso_config",
+   "name": "sso_config_singleton_check",
+   "type": "c",
+   "definition": "CHECK (singleton)"
+  },
+  {
+   "table_name": "sso_identities",
+   "name": "sso_identities_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (issuer, subject)"
+  },
+  {
+   "table_name": "sso_identities",
+   "name": "sso_identities_user_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "updates",
+   "name": "fk_updates_branch",
+   "type": "f",
+   "definition": "FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "updates",
+   "name": "fk_updates_control",
+   "type": "f",
+   "definition": "FOREIGN KEY (branch_id, control_update_id) REFERENCES updates(branch_id, id)"
+  },
+  {
+   "table_name": "updates",
+   "name": "fk_updates_runtime_version",
+   "type": "f",
+   "definition": "FOREIGN KEY (runtime_version_id) REFERENCES runtime_versions(id)"
+  },
+  {
+   "table_name": "updates",
+   "name": "pk_updates",
+   "type": "p",
+   "definition": "PRIMARY KEY (branch_id, id)"
+  },
+  {
+   "table_name": "updates",
+   "name": "updates_rollout_percentage_check",
+   "type": "c",
+   "definition": "CHECK (((rollout_percentage IS NULL) OR ((rollout_percentage >= 1) AND (rollout_percentage <= 99))))"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "user_app_grants_app_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (app_id) REFERENCES apps(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "user_app_grants_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (user_id, app_id)"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "user_app_grants_role_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "user_app_grants_user_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+  },
+  {
+   "table_name": "users",
+   "name": "users_email_key",
+   "type": "u",
+   "definition": "UNIQUE (email)"
+  },
+  {
+   "table_name": "users",
+   "name": "users_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  }
+ ],
+ "indexes": [
+  {
+   "table_name": "api_key_branch_rules",
+   "name": "api_key_branch_rules_pkey",
+   "definition": "CREATE UNIQUE INDEX api_key_branch_rules_pkey ON api_key_branch_rules USING btree (id)"
+  },
+  {
+   "table_name": "api_key_branch_rules",
+   "name": "uq_api_key_branch_rule",
+   "definition": "CREATE UNIQUE INDEX uq_api_key_branch_rule ON api_key_branch_rules USING btree (api_key_id, pattern)"
+  },
+  {
+   "table_name": "api_keys",
+   "name": "api_keys_hashed_key_key",
+   "definition": "CREATE UNIQUE INDEX api_keys_hashed_key_key ON api_keys USING btree (hashed_key)"
+  },
+  {
+   "table_name": "api_keys",
+   "name": "api_keys_pkey",
+   "definition": "CREATE UNIQUE INDEX api_keys_pkey ON api_keys USING btree (id)"
+  },
+  {
+   "table_name": "api_keys",
+   "name": "idx_api_keys_lookup",
+   "definition": "CREATE INDEX idx_api_keys_lookup ON api_keys USING btree (app_id, hashed_key) WHERE (revoked_at IS NULL)"
+  },
+  {
+   "table_name": "apps",
+   "name": "apps_pkey",
+   "definition": "CREATE UNIQUE INDEX apps_pkey ON apps USING btree (id)"
+  },
+  {
+   "table_name": "audit_export_state",
+   "name": "audit_export_state_pkey",
+   "definition": "CREATE UNIQUE INDEX audit_export_state_pkey ON audit_export_state USING btree (id)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "name": "audit_log_events_pkey",
+   "definition": "CREATE UNIQUE INDEX audit_log_events_pkey ON audit_log_events USING btree (id)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "name": "idx_audit_log_events_action",
+   "definition": "CREATE INDEX idx_audit_log_events_action ON audit_log_events USING btree (action, id DESC)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "name": "idx_audit_log_events_actor",
+   "definition": "CREATE INDEX idx_audit_log_events_actor ON audit_log_events USING btree (actor_id, id DESC)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "name": "idx_audit_log_events_app",
+   "definition": "CREATE INDEX idx_audit_log_events_app ON audit_log_events USING btree (app_id, id DESC)"
+  },
+  {
+   "table_name": "audit_log_events",
+   "name": "idx_audit_log_events_occurred",
+   "definition": "CREATE INDEX idx_audit_log_events_occurred ON audit_log_events USING btree (occurred_at)"
+  },
+  {
+   "table_name": "blobs",
+   "name": "blobs_pkey",
+   "definition": "CREATE UNIQUE INDEX blobs_pkey ON blobs USING btree (app_id, hash)"
+  },
+  {
+   "table_name": "branches",
+   "name": "branches_pkey",
+   "definition": "CREATE UNIQUE INDEX branches_pkey ON branches USING btree (id)"
+  },
+  {
+   "table_name": "branches",
+   "name": "idx_branches_name_app_id",
+   "definition": "CREATE INDEX idx_branches_name_app_id ON branches USING btree (name, app_id)"
+  },
+  {
+   "table_name": "branches",
+   "name": "uq_branch_per_app",
+   "definition": "CREATE UNIQUE INDEX uq_branch_per_app ON branches USING btree (app_id, name)"
+  },
+  {
+   "table_name": "bundle_patches",
+   "name": "idx_bundle_patches_source",
+   "definition": "CREATE INDEX idx_bundle_patches_source ON bundle_patches USING btree (branch_id, source_update_id)"
+  },
+  {
+   "table_name": "bundle_patches",
+   "name": "pk_bundle_patches",
+   "definition": "CREATE UNIQUE INDEX pk_bundle_patches ON bundle_patches USING btree (branch_id, target_update_id, source_update_id)"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "channel_rollouts_channel_id_key",
+   "definition": "CREATE UNIQUE INDEX channel_rollouts_channel_id_key ON channel_rollouts USING btree (channel_id)"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "channel_rollouts_pkey",
+   "definition": "CREATE UNIQUE INDEX channel_rollouts_pkey ON channel_rollouts USING btree (id)"
+  },
+  {
+   "table_name": "channel_rollouts",
+   "name": "idx_channel_rollouts_branch",
+   "definition": "CREATE INDEX idx_channel_rollouts_branch ON channel_rollouts USING btree (rollout_branch_id)"
+  },
+  {
+   "table_name": "channels",
+   "name": "channels_pkey",
+   "definition": "CREATE UNIQUE INDEX channels_pkey ON channels USING btree (id)"
+  },
+  {
+   "table_name": "channels",
+   "name": "idx_channels_branch_id",
+   "definition": "CREATE INDEX idx_channels_branch_id ON channels USING btree (branch_id)"
+  },
+  {
+   "table_name": "channels",
+   "name": "uq_channel_per_app",
+   "definition": "CREATE UNIQUE INDEX uq_channel_per_app ON channels USING btree (app_id, name)"
+  },
+  {
+   "table_name": "device_health_outbox",
+   "name": "device_health_outbox_pkey",
+   "definition": "CREATE UNIQUE INDEX device_health_outbox_pkey ON device_health_outbox USING btree (id)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "device_identity_pkey",
+   "definition": "CREATE UNIQUE INDEX device_identity_pkey ON device_identity USING btree (app_id, eas_client_id)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_branch",
+   "definition": "CREATE INDEX idx_device_identity_branch ON device_identity USING btree (app_id, branch_name)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_country",
+   "definition": "CREATE INDEX idx_device_identity_country ON device_identity USING btree (app_id, country_code)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_current_update",
+   "definition": "CREATE INDEX idx_device_identity_current_update ON device_identity USING btree (app_id, current_update_id)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_device_model",
+   "definition": "CREATE INDEX idx_device_identity_device_model ON device_identity USING btree (app_id, device_model)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_last_seen",
+   "definition": "CREATE INDEX idx_device_identity_last_seen ON device_identity USING btree (app_id, last_seen_at)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_metadata",
+   "definition": "CREATE INDEX idx_device_identity_metadata ON device_identity USING gin (metadata jsonb_path_ops)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_os_version",
+   "definition": "CREATE INDEX idx_device_identity_os_version ON device_identity USING btree (app_id, os_version)"
+  },
+  {
+   "table_name": "device_identity",
+   "name": "idx_device_identity_publish_group",
+   "definition": "CREATE INDEX idx_device_identity_publish_group ON device_identity USING btree (app_id, publish_group)"
+  },
+  {
+   "table_name": "device_update_failures",
+   "name": "device_update_failures_pkey",
+   "definition": "CREATE UNIQUE INDEX device_update_failures_pkey ON device_update_failures USING btree (app_id, eas_client_id, update_id, failure_type)"
+  },
+  {
+   "table_name": "device_update_failures",
+   "name": "idx_device_update_failures_update",
+   "definition": "CREATE INDEX idx_device_update_failures_update ON device_update_failures USING btree (app_id, update_id)"
+  },
+  {
+   "table_name": "device_update_runtime_state",
+   "name": "device_update_runtime_state_pkey",
+   "definition": "CREATE UNIQUE INDEX device_update_runtime_state_pkey ON device_update_runtime_state USING btree (app_id, eas_client_id, update_id)"
+  },
+  {
+   "table_name": "enterprise_license",
+   "name": "enterprise_license_pkey",
+   "definition": "CREATE UNIQUE INDEX enterprise_license_pkey ON enterprise_license USING btree (singleton)"
+  },
+  {
+   "table_name": "goose_db_version",
+   "name": "goose_db_version_pkey",
+   "definition": "CREATE UNIQUE INDEX goose_db_version_pkey ON goose_db_version USING btree (id)"
+  },
+  {
+   "table_name": "identity_schema",
+   "name": "identity_schema_pkey",
+   "definition": "CREATE UNIQUE INDEX identity_schema_pkey ON identity_schema USING btree (app_id, key)"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "name": "identity_value_stats_pkey",
+   "definition": "CREATE UNIQUE INDEX identity_value_stats_pkey ON identity_value_stats USING btree (app_id, key, value)"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "name": "idx_identity_value_stats_top",
+   "definition": "CREATE INDEX idx_identity_value_stats_top ON identity_value_stats USING btree (app_id, key, device_count DESC, value)"
+  },
+  {
+   "table_name": "identity_value_stats",
+   "name": "idx_identity_value_stats_trgm",
+   "definition": "CREATE INDEX idx_identity_value_stats_trgm ON identity_value_stats USING gin (value gin_trgm_ops)"
+  },
+  {
+   "table_name": "oauth_authorization_codes",
+   "name": "oauth_authorization_codes_pkey",
+   "definition": "CREATE UNIQUE INDEX oauth_authorization_codes_pkey ON oauth_authorization_codes USING btree (id)"
+  },
+  {
+   "table_name": "oauth_clients",
+   "name": "oauth_clients_pkey",
+   "definition": "CREATE UNIQUE INDEX oauth_clients_pkey ON oauth_clients USING btree (id)"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "name": "idx_refresh_tokens_family",
+   "definition": "CREATE INDEX idx_refresh_tokens_family ON refresh_tokens USING btree (family_id)"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "name": "idx_refresh_tokens_user",
+   "definition": "CREATE INDEX idx_refresh_tokens_user ON refresh_tokens USING btree (user_id)"
+  },
+  {
+   "table_name": "refresh_tokens",
+   "name": "refresh_tokens_pkey",
+   "definition": "CREATE UNIQUE INDEX refresh_tokens_pkey ON refresh_tokens USING btree (id)"
+  },
+  {
+   "table_name": "roles",
+   "name": "roles_name_key",
+   "definition": "CREATE UNIQUE INDEX roles_name_key ON roles USING btree (name)"
+  },
+  {
+   "table_name": "roles",
+   "name": "roles_pkey",
+   "definition": "CREATE UNIQUE INDEX roles_pkey ON roles USING btree (id)"
+  },
+  {
+   "table_name": "runtime_versions",
+   "name": "runtime_versions_pkey",
+   "definition": "CREATE UNIQUE INDEX runtime_versions_pkey ON runtime_versions USING btree (id)"
+  },
+  {
+   "table_name": "runtime_versions",
+   "name": "uq_version_per_app",
+   "definition": "CREATE UNIQUE INDEX uq_version_per_app ON runtime_versions USING btree (app_id, version)"
+  },
+  {
+   "table_name": "server_instance",
+   "name": "server_instance_pkey",
+   "definition": "CREATE UNIQUE INDEX server_instance_pkey ON server_instance USING btree (singleton)"
+  },
+  {
+   "table_name": "sourcemap_indexes",
+   "name": "pk_sourcemap_indexes",
+   "definition": "CREATE UNIQUE INDEX pk_sourcemap_indexes ON sourcemap_indexes USING btree (branch_id, update_id)"
+  },
+  {
+   "table_name": "sso_config",
+   "name": "sso_config_pkey",
+   "definition": "CREATE UNIQUE INDEX sso_config_pkey ON sso_config USING btree (singleton)"
+  },
+  {
+   "table_name": "sso_identities",
+   "name": "idx_sso_identities_user",
+   "definition": "CREATE INDEX idx_sso_identities_user ON sso_identities USING btree (user_id)"
+  },
+  {
+   "table_name": "sso_identities",
+   "name": "sso_identities_pkey",
+   "definition": "CREATE UNIQUE INDEX sso_identities_pkey ON sso_identities USING btree (issuer, subject)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_branch_runtime_created",
+   "definition": "CREATE INDEX idx_updates_branch_runtime_created ON updates USING btree (branch_id, runtime_version_id, created_at DESC, id DESC) INCLUDE (commit_hash, rollout_percentage) WHERE (checked_at IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_control",
+   "definition": "CREATE INDEX idx_updates_control ON updates USING btree (branch_id, control_update_id) WHERE (control_update_id IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_latest_lookup",
+   "definition": "CREATE INDEX idx_updates_latest_lookup ON updates USING btree (branch_id, platform, id DESC) WHERE (checked_at IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_pagination",
+   "definition": "CREATE INDEX idx_updates_pagination ON updates USING btree (branch_id, runtime_version_id, id DESC) INCLUDE (publish_group) WHERE (checked_at IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_publish_group",
+   "definition": "CREATE INDEX idx_updates_publish_group ON updates USING btree (publish_group) WHERE ((publish_group IS NOT NULL) AND (checked_at IS NOT NULL))"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_runtime_version_id",
+   "definition": "CREATE INDEX idx_updates_runtime_version_id ON updates USING btree (runtime_version_id)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_rv_branch_checked",
+   "definition": "CREATE INDEX idx_updates_rv_branch_checked ON updates USING btree (runtime_version_id, branch_id) WHERE (checked_at IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_rv_platform_branch",
+   "definition": "CREATE INDEX idx_updates_rv_platform_branch ON updates USING btree (runtime_version_id, platform, branch_id, created_at DESC) WHERE (checked_at IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_serving_heads",
+   "definition": "CREATE INDEX idx_updates_serving_heads ON updates USING btree (branch_id, runtime_version_id, platform, id DESC) WHERE (checked_at IS NOT NULL)"
+  },
+  {
+   "table_name": "updates",
+   "name": "idx_updates_update_uuid",
+   "definition": "CREATE INDEX idx_updates_update_uuid ON updates USING btree (update_uuid)"
+  },
+  {
+   "table_name": "updates",
+   "name": "pk_updates",
+   "definition": "CREATE UNIQUE INDEX pk_updates ON updates USING btree (branch_id, id)"
+  },
+  {
+   "table_name": "updates",
+   "name": "uq_updates_active_rollout",
+   "definition": "CREATE UNIQUE INDEX uq_updates_active_rollout ON updates USING btree (branch_id, runtime_version_id, platform) WHERE ((rollout_percentage IS NOT NULL) AND (checked_at IS NOT NULL))"
+  },
+  {
+   "table_name": "updates",
+   "name": "uq_updates_uuid_conditional",
+   "definition": "CREATE UNIQUE INDEX uq_updates_uuid_conditional ON updates USING btree (update_uuid) WHERE (update_uuid IS NOT NULL)"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "idx_user_app_grants_app",
+   "definition": "CREATE INDEX idx_user_app_grants_app ON user_app_grants USING btree (app_id)"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "idx_user_app_grants_role",
+   "definition": "CREATE INDEX idx_user_app_grants_role ON user_app_grants USING btree (role_id)"
+  },
+  {
+   "table_name": "user_app_grants",
+   "name": "user_app_grants_pkey",
+   "definition": "CREATE UNIQUE INDEX user_app_grants_pkey ON user_app_grants USING btree (user_id, app_id)"
+  },
+  {
+   "table_name": "users",
+   "name": "idx_users_admins",
+   "definition": "CREATE INDEX idx_users_admins ON users USING btree (id) WHERE is_admin"
+  },
+  {
+   "table_name": "users",
+   "name": "users_email_key",
+   "definition": "CREATE UNIQUE INDEX users_email_key ON users USING btree (email)"
+  },
+  {
+   "table_name": "users",
+   "name": "users_pkey",
+   "definition": "CREATE UNIQUE INDEX users_pkey ON users USING btree (id)"
+  }
+ ],
+ "sequences": [
+  "api_key_branch_rules_id_seq",
+  "api_keys_id_seq",
+  "audit_log_events_id_seq",
+  "branches_id_seq",
+  "channels_id_seq",
+  "device_health_outbox_id_seq",
+  "goose_db_version_id_seq",
+  "runtime_versions_id_seq"
+ ]
+}

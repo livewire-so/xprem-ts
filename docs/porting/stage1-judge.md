@@ -72,13 +72,24 @@ covered by new mutations/self-tests. Review cost: 205,976 tokens.
    failure rollback, transient publish-verification failure retaining
    uploads and staying invisible then retrying, unauthorized publish with
    zero side effects. Compare DB rows and object contents per step.
-3. Postgres-backed verification in CI: migration apply + replay, catalog
-   comparison, seeded upgrade, transaction rollback, lock contention,
-   driver type round-trips, one transaction-pooler smoke test.
-4. Edge streaming proof: real HTTP-to-storage path with slow consumers,
-   cancellation, peak-memory measurement, and a bounded-memory hashing
-   strategy for legacy manifest composition and publish promote
-   verification. Edge feasibility stays explicitly unresolved until then.
+3. ~~Postgres-backed verification in CI~~ **Done 2026-12-31**
+   (`scripts/porting/postgres-contract/`, CI
+   `.github/workflows/postgres-contract.yml`): apply + replay, catalog
+   snapshot, seeded upgrade, rollback, lock contention, driver type
+   round-trips, transaction-pooler smoke — 30/30 locally on PG 16.16 +
+   PgBouncer 1.22. Measured upstream defect: concurrent migrators
+   deadlock (blocking advisory lock vs CREATE INDEX CONCURRENTLY),
+   resolved only by the 5-minute lock timeout; see
+   `docs/porting/spikes/db-connection.md` §7. Supavisor/Hyperdrive
+   deployed smokes remain runtime-stage verification.
+4. Edge streaming proof: bounded-memory hashing strategy **designed and
+   locally measured 2026-12-31** (`docs/porting/spikes/streaming-bounded-memory.md`,
+   `scripts/porting/spike-bounded-hash.mjs`: pure-TS incremental
+   SHA-256+MD5, 64 MiB streamed at ≤2.4 MiB peak-RSS delta vs 66 MiB
+   buffered). Real HTTP-to-storage path with slow consumers,
+   cancellation, and peak-memory measurement per deployed edge runtime
+   is still unproven. Edge feasibility stays explicitly unresolved
+   until then.
 
 ## Effort measurements (pilot-gate input)
 

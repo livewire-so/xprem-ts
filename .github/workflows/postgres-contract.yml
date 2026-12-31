@@ -1,0 +1,56 @@
+name: Postgres contract
+
+# Stage-1 gate 3: Postgres-backed verification of the unchanged
+# upstream schema/migrations (apply, replay, catalog snapshot, seeded
+# upgrade, rollback, lock contention, driver type round-trips) plus a
+# transaction-mode PgBouncer smoke test. See
+# scripts/porting/postgres-contract/run.mjs.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-contract:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: contract
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONTRACT_ADMIN_URL: postgres://postgres:contract@127.0.0.1:5432/postgres?sslmode=disable
+      POOLER_URL: postgres://postgres@127.0.0.1:6432/contract_a?sslmode=disable
+      POOLER_PREPARED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install harness driver (node-postgres)
+        working-directory: scripts/porting/postgres-contract
+        run: npm ci --no-audit --no-fund
+      - name: Start transaction-mode PgBouncer
+        env:
+          PG_PORT: '5432'
+          PGBOUNCER_PORT: '6432'
+          PGPASSWORD: contract
+        run: bash scripts/porting/postgres-contract/start-pgbouncer.sh
+      - name: Postgres contract checks
+        run: node scripts/porting/postgres-contract/run.mjs
