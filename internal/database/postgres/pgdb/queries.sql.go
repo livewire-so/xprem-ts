@@ -178,37 +178,21 @@ WHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 A
   AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)
   AND rollout_percentage IS NOT NULL
   AND checked_at IS NOT NULL
-  AND ($4::BIGINT IS NULL OR EXISTS (
-      SELECT 1 FROM updates expected
-      WHERE expected.id = $4
-        AND expected.branch_id = updates.branch_id
-        AND expected.runtime_version_id = updates.runtime_version_id
-        AND expected.rollout_percentage IS NOT NULL
-        AND expected.checked_at IS NOT NULL
-  ))
 `
 
 type ClearUpdateRolloutParams struct {
-	AppID            pgtype.UUID `json:"app_id"`
-	Name             string      `json:"name"`
-	Version          string      `json:"version"`
-	ExpectedUpdateID *int64      `json:"expected_update_id"`
+	AppID   pgtype.UUID `json:"app_id"`
+	Name    string      `json:"name"`
+	Version string      `json:"version"`
 }
 
 // Ends the per-update rollout for (branch, rtv) by clearing the percentage on every
 // active row. Used by both "finish" (progress to 100) and "revert". control_update_id
 // is deliberately retained: it is the historical marker the dashboard uses to render
 // the finished-rollout state, and serving only ever reads it together with a non-NULL
-// rollout_percentage. The expected_update_id guard binds the claim to the rollout
-// the caller saw, as in SetUpdateRolloutPercentage: when stated, that update must
-// still be an active rollout row for (branch, rtv) or zero rows match.
+// rollout_percentage.
 func (q *Queries) ClearUpdateRollout(ctx context.Context, arg ClearUpdateRolloutParams) (int64, error) {
-	result, err := q.db.Exec(ctx, clearUpdateRollout,
-		arg.AppID,
-		arg.Name,
-		arg.Version,
-		arg.ExpectedUpdateID,
-	)
+	result, err := q.db.Exec(ctx, clearUpdateRollout, arg.AppID, arg.Name, arg.Version)
 	if err != nil {
 		return 0, err
 	}
@@ -6240,14 +6224,6 @@ WHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 A
   AND rollout_percentage IS NOT NULL
   AND rollout_percentage < $4
   AND checked_at IS NOT NULL
-  AND ($5::BIGINT IS NULL OR EXISTS (
-      SELECT 1 FROM updates expected
-      WHERE expected.id = $5
-        AND expected.branch_id = updates.branch_id
-        AND expected.runtime_version_id = updates.runtime_version_id
-        AND expected.rollout_percentage IS NOT NULL
-        AND expected.checked_at IS NOT NULL
-  ))
 `
 
 type SetUpdateRolloutPercentageParams struct {
@@ -6255,27 +6231,19 @@ type SetUpdateRolloutPercentageParams struct {
 	Name              string      `json:"name"`
 	Version           string      `json:"version"`
 	RolloutPercentage *int32      `json:"rollout_percentage"`
-	ExpectedUpdateID  *int64      `json:"expected_update_id"`
 }
 
 // Dashboard progression: sets the new percentage on every active rollout row for
-// (branch, rtv). The rollout_percentage guard enforces monotonic increase inside
+// (branch, rtv). The rollout_percentage < $4 guard enforces monotonic increase inside
 // the UPDATE itself so concurrent progressions cannot lower the percentage; the service
-// pre-reads only to produce a friendly 400. The expected_update_id guard binds the
-// claim to the rollout the caller saw: when stated, that update must still be an
-// active rollout row for (branch, rtv), so a rollout that ended and was replaced
-// between the service's read and this write matches zero rows instead of being
-// progressed by a stale tab. It is an EXISTS over the active rows, not id =
-// expected, because one rollout spans one row per platform and every row moves.
-// 0 rows means the rollout ended, was replaced, or was progressed past the new
-// percentage in a concurrent edit.
+// pre-reads only to produce a friendly 400. 0 rows means the rollout ended or was
+// progressed past $4 in a concurrent edit.
 func (q *Queries) SetUpdateRolloutPercentage(ctx context.Context, arg SetUpdateRolloutPercentageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setUpdateRolloutPercentage,
 		arg.AppID,
 		arg.Name,
 		arg.Version,
 		arg.RolloutPercentage,
-		arg.ExpectedUpdateID,
 	)
 	if err != nil {
 		return 0, err

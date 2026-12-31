@@ -2,13 +2,14 @@
 // implements the database-shard contract (see blob_postgres.ts):
 // queries is a recording proxy over per-test handlers, withTx runs
 // the callback against the same fake queries (a throw propagates,
-// as a rollback would surface it).
-// TODO(port): internal/database/database.ts is the database shard,
-// not yet merged into this base; verified in an overlay including
-// it.
+// as a rollback would surface it). Raw executor SQL issued through
+// queries.db.query (the rollout FOR UPDATE lock) is recorded as a
+// "rawQuery" call and answered by the rawQuery handler, which
+// returns a QueryResult-shaped { rows, rowCount }.
 
 import { Engine } from "../database/database.ts";
 import type { Queries } from "../database/postgres/pgdb/db.ts";
+import type { Executor } from "../database/postgres/pgdb/runtime.ts";
 import { PortError } from "../types/errors.ts";
 import { uuidParam } from "./pgtypes.ts";
 
@@ -26,10 +27,28 @@ export function makeFakeEngine(
   handlers: Record<string, QueryHandler>,
 ): FakeEngine {
   const calls: Array<{ method: string; arg: unknown }> = [];
+  const db: Executor = {
+    query: async (text, params, signal) => {
+      const arg = { text, params };
+      calls.push({ method: "rawQuery", arg });
+      const handler = handlers["rawQuery"];
+      if (handler === undefined) {
+        throw new PortError("fake queries: no handler for rawQuery");
+      }
+      return handler(signal ?? new AbortController().signal, arg) as Promise<{
+        rows: unknown[][];
+        rowCount: number;
+      }>;
+    },
+    transaction: async (fn) => fn(db),
+  };
   const queries = new Proxy(
     {},
     {
       get(_target, prop) {
+        if (prop === "db") {
+          return db;
+        }
         if (typeof prop !== "string") {
           return undefined;
         }

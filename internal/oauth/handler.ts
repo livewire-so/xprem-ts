@@ -1,12 +1,8 @@
 // Port of internal/oauth/handler.go. Go's (ResponseWriter, *Request)
 // handlers become (Request, ServiceContext) => Promise<Response>;
-// the router adapts its RequestScope at the route table.
-//
-// TODO(port): the Render* helpers at the bottom mirror
-// internal/handlers/errors.go, whose shard has not landed; they are
-// declared here with Go's exact wire behavior and move to
-// internal/handlers/errors.ts when it does. This file stays pending
-// until then.
+// the router adapts its RequestScope at the route table. The
+// Render* helpers delegate to internal/handlers/errors.ts, their
+// home package.
 
 import { baseUrl, getEnv } from "../../config/config.ts";
 import {
@@ -16,6 +12,12 @@ import {
 } from "../gostd/encoding_json.ts";
 import { parseQuery } from "../gostd/net_url.ts";
 import { utf8Bytes } from "../gostd/strings.ts";
+import {
+  renderError as handlersRenderError,
+  renderJson as handlersRenderJson,
+  renderThrottled as handlersRenderThrottled,
+} from "../handlers/errors.ts";
+import { newRequestScope as newHandlersRequestScope } from "../handlers/http_seam.ts";
 import { clientIp } from "../helpers/client_ip.ts";
 import {
   limiterCheckOAuthToken,
@@ -587,57 +589,34 @@ function renderTokenError(error: string, description: string): Response {
   return renderJson(400, { error, error_description: description });
 }
 
-// --- TODO(port): internal/handlers/errors.go -------------------------
+// --- handlers.Render* delegation -----------------------------------
+//
+// Go's oauth handler renders through handlers.RenderJSON /
+// RenderError / RenderThrottled with the ResponseWriter carrying
+// preset headers. These handlers receive a ServiceContext, not a
+// scope, and preset no headers of their own (CORS is merged by
+// withCors, scope headers by the router), so the delegated
+// renderers get an empty-preset scope. They copy the preset and
+// never mutate the scope, so one shared instance is safe. When the
+// RequestScope shapes unify (handlers http_seam), the router's
+// real scope threads through and this adapter goes.
+const renderScope = newHandlersRequestScope();
 
-const statusTexts: Record<number, string> = {
-  400: "Bad Request",
-  401: "Unauthorized",
-  403: "Forbidden",
-  404: "Not Found",
-  405: "Method Not Allowed",
-  409: "Conflict",
-  429: "Too Many Requests",
-  500: "Internal Server Error",
-};
-
-export function statusText(status: number): string {
-  return statusTexts[status] ?? "";
+// renderJson is handlers.RenderJSON: the payload marshals inside
+// the thunk (map keys sorted by Go's map marshal), so a marshal
+// failure renders the generic 500 problem, as in Go.
+function renderJson(status: number, body: unknown): Response {
+  return handlersRenderJson(renderScope, status, () => jsonEncodeAny(body));
 }
 
-// renderJson is handlers.RenderJSON: map keys sorted by Go's map
-// marshal, no trailing newline, application/json.
-export function renderJson(status: number, body: unknown): Response {
-  let text: string;
-  try {
-    text = jsonEncodeAny(body);
-  } catch {
-    return renderError(500, "An internal error occurred.");
-  }
-  return new Response(text, {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-// renderError is handlers.RenderError: RFC 9457 problem+json with the
-// json.Encoder trailing newline.
-export function renderError(status: number, detail: string): Response {
-  const body =
-    jsonEncodeAny({ title: statusText(status), status, detail }) + "\n";
-  return new Response(body, {
-    status,
-    headers: { "Content-Type": "application/problem+json; charset=utf-8" },
-  });
+// renderError is handlers.RenderError: RFC 9457 problem+json.
+function renderError(status: number, detail: string): Response {
+  return handlersRenderError(renderScope, status, detail);
 }
 
 // renderThrottled is handlers.RenderThrottled.
-export function renderThrottled(retryAfterNs: bigint): Response {
-  let seconds = Number(retryAfterNs / 1_000_000_000n);
-  if (seconds < 1) seconds = 1;
-  const response = renderError(429, "Too many attempts. Try again later.");
-  const headers = new Headers(response.headers);
-  headers.set("Retry-After", String(seconds));
-  return new Response(response.body, { status: 429, headers });
+function renderThrottled(retryAfterNs: bigint): Response {
+  return handlersRenderThrottled(renderScope, retryAfterNs);
 }
 
 export { resourceMetadataUrl };

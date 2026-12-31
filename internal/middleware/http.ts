@@ -1,10 +1,7 @@
-// TS-only HTTP seam for the router/middleware shard.
-//
-// TODO(port): internal/handlers/errors.go has not landed in this base,
-// so the error renderers that package owns (renderError,
-// renderCliAuthError below) are declared here with the exact Go wire
-// behavior. They move to internal/handlers/errors.ts when it lands;
-// nothing else in this file may grow new behavior of its own.
+// TS-only HTTP seam for the router/middleware shard. The error
+// renderers handlers owns (renderError, renderCliAuthError below)
+// delegate to internal/handlers/errors.ts; nothing else in this
+// file may grow new behavior of its own.
 //
 // The handler shape is the frozen entry-point shape (cmd/api/boot.ts
 // FetchHandler) plus the explicit request scope PORTING.md section 7 requires:
@@ -17,16 +14,16 @@ import type { ConfigLogger } from "../../config/config.ts";
 import type { AppConfig } from "../../config/apps.ts";
 import type { RequestMeta } from "../auditlog/auditlog.ts";
 import {
-  errCliAccessDenied,
-  errCliAuthUnavailable,
-} from "../services/cli_auth_service.ts";
+  renderCliAuthError as handlersRenderCliAuthError,
+  renderError as handlersRenderError,
+} from "../handlers/errors.ts";
+import { newRequestScope as newHandlersRequestScope } from "../handlers/http_seam.ts";
 import type { DashboardPrincipal } from "../services/dashboard_auth_service.ts";
 import type {
   CliCredential,
   ServiceContext,
 } from "../services/request_context.ts";
 import type { Clock } from "../types/clock.ts";
-import { errorsIs } from "../types/errors.ts";
 
 // TokenInfo mirrors the MCP SDK auth.TokenInfo fields the OAuth middleware
 // plants (userId, scopes, expiration, extra). expiration is bigint Unix
@@ -168,32 +165,27 @@ export function httpNotFound(): Response {
   return httpError("404 page not found", 404);
 }
 
-// TODO(port): handlers.RenderError: RFC 7807 problem JSON. Go's json.Encoder appends a
-// newline and escapes <, >, & as \u003c etc. (section 4); the detail strings
-// this shard renders contain none of those, but the escape is applied so the
-// bytes stay Go's for any detail a caller passes.
+// renderScope is the handlers RequestScope the delegated renderers
+// read preset headers from. It stays empty on purpose: middleware
+// scope headers reach the final response through the router's
+// mergeScopeHeaders fold, so presetting them here as well would
+// duplicate accumulating headers (Vary). The renderers copy the
+// preset and never mutate the scope, so one shared instance is
+// safe. When the two RequestScope shapes unify (handlers
+// http_seam), callers pass their real scope and this adapter goes.
+const renderScope = newHandlersRequestScope();
+
+// renderError is handlers.RenderError (RFC 7807 problem JSON),
+// delegated to its home package.
 export function renderError(status: number, detail: string): Response {
-  const body =
-    JSON.stringify({ title: statusText(status), status, detail })
-      .replaceAll("<", "\\u003c")
-      .replaceAll(">", "\\u003e")
-      .replaceAll("&", "\\u0026") + "\n";
-  return new Response(body, {
-    status,
-    headers: { "Content-Type": "application/problem+json; charset=utf-8" },
-  });
+  return handlersRenderError(renderScope, status, detail);
 }
 
-// TODO(port): handlers.RenderCliAuthError: denied -> 403 with the reason, unavailable ->
-// 500 generic, anything else -> 401 generic.
+// renderCliAuthError is handlers.RenderCliAuthError: denied -> 403
+// with the reason, unavailable -> 500 generic, anything else ->
+// 401 generic.
 export function renderCliAuthError(err: unknown): Response {
-  if (errorsIs(err, errCliAccessDenied)) {
-    return httpError(err instanceof Error ? err.message : "access denied", 403);
-  }
-  if (errorsIs(err, errCliAuthUnavailable)) {
-    return httpError("Could not verify this credential", 500);
-  }
-  return httpError("Error validating auth", 401);
+  return handlersRenderCliAuthError(renderScope, err);
 }
 
 // mergeScopeHeaders folds middleware-set headers into the final response.

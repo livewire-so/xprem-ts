@@ -1,8 +1,9 @@
 // Port of internal/handlers/errors.go.
-//
-// TODO(port): the CLI auth sentinels come from services_seam.ts until
-// internal/services is integrated; see that file's header.
 
+import {
+  errCliAccessDenied,
+  errCliAuthUnavailable,
+} from "../services/cli_auth_service.ts";
 import { errorsIs } from "../types/errors.ts";
 import { marshalAPIError } from "./errors.marshal.ts";
 import {
@@ -13,7 +14,6 @@ import {
   sanitizeHttpStatus,
   statusText,
 } from "./http_seam.ts";
-import { errCliAccessDenied, errCliAuthUnavailable } from "./services_seam.ts";
 
 export class APIError {
   title = "";
