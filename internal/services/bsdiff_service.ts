@@ -122,7 +122,10 @@ export function isAlreadyRunning(err: unknown): boolean {
 export class BsDiffService {
   blobStoreInternal: BlobStore;
   patchStoreInternal: PatchStore;
-  jobsInternal: BsDiffJobsClient;
+  // Null in stateless mode (Go passes a nil *jobs.Client):
+  // available() is false there, and enqueuePatch refuses rather
+  // than dereferencing it.
+  jobsInternal: BsDiffJobsClient | null;
   updateServiceInternal: UpdateService;
   updateRepoInternal: UpdateRepository;
   patchesInternal: BundlePatchRepository | null;
@@ -131,7 +134,7 @@ export class BsDiffService {
   constructor(
     blobStore: BlobStore,
     patchStore: PatchStore,
-    jobsClient: BsDiffJobsClient,
+    jobsClient: BsDiffJobsClient | null,
     updateService: UpdateService,
     updateRepo: UpdateRepository,
     patches: BundlePatchRepository | null,
@@ -306,6 +309,10 @@ export class BsDiffService {
   // the worker can start the moment the job exists, and must find
   // the row.
   async enqueuePatch(ctx: ServiceContext, args: BsDiffComputeArgs): Promise<void> {
+    if (this.jobsInternal === null) {
+      throw errBundleDiffingUnavailable;
+    }
+    const jobs = this.jobsInternal;
     await this.record(ctx, args, async (recordCtx) => {
       await (this.patchesInternal as BundlePatchRepository).markPending(
         recordCtx.signal,
@@ -316,7 +323,7 @@ export class BsDiffService {
       );
     });
     try {
-      await this.jobsInternal.enqueue(ctx.signal, args);
+      await jobs.enqueue(ctx.signal, args);
     } catch (err) {
       if (!isAlreadyRunning(err)) {
         const detail = err instanceof Error ? err.message : String(err);
@@ -636,7 +643,7 @@ export class BsDiffService {
 export function newBsDiffService(
   blobStore: BlobStore,
   patchStore: PatchStore,
-  jobsClient: BsDiffJobsClient,
+  jobsClient: BsDiffJobsClient | null,
   updateService: UpdateService,
   updateRepo: UpdateRepository,
   patches: BundlePatchRepository | null,

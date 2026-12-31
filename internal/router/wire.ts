@@ -1,36 +1,159 @@
 // Port of internal/router/wire.go (AppContainer + InitDependencies).
 //
-// TODO(port): the composition root's construction graph — database/stateless
-// repository selection, bucket/cache/CDN resolution, and the handler
-// constructors (the handlers shard has not landed) — is not built
-// here. InitDependencies therefore assembles the container from
-// injected parts and refuses to boot with a missing MIT part, rather
-// than inventing constructors. The
-// ee-backed parts (licensing, SSO, RBAC, audit, identity, observe,
-// symbolication, API-key restrictions, branch protection, GeoIP) get
-// fail-closed clean-room stubs by default (PORTING.md section 12): their
-// routes stay registered and answer an explicit not-supported refusal,
-// never an allow. Integration replaces the injection with the mirrored
-// constructors as those shards land.
+// The composition root constructs the MIT service/handler graph in
+// Go's order from injected infrastructure: repositories, bucket
+// stores, cache and the jobs client. Repository/store/cache
+// resolution itself (database vs stateless selection, bucket/CDN
+// resolution, migrations, worker registration) belongs to the
+// platform shards and cmd/api; this file is the graph those parts
+// plug into, and it refuses to boot when a required part is missing
+// rather than inventing one.
+//
+// The ee-backed parts (licensing, SSO, RBAC, audit, identity,
+// observe, symbolication, API-key restrictions, branch protection,
+// GeoIP) get fail-closed clean-room stubs by default (PORTING.md
+// section 12): their routes stay registered and answer an explicit
+// not-supported refusal, never an allow. A deployment with a real
+// implementation injects it through overrides. MCP/OAuth construction
+// likewise arrives through overrides until its batch lands; without
+// them the routes stay unregistered, as in Go stateless mode.
 
 import { legacyFallbackAppId } from "../../config/apps.ts";
-import { configLogger, getEnv } from "../../config/config.ts";
+import {
+  bundleDiffingPatchCacheSize,
+  configLogger,
+  getEnv,
+} from "../../config/config.ts";
+import type { Cache } from "../cache/cache.ts";
+import { newService as newExpoImportService } from "../expoimport/service.ts";
+import { bindHandleAssets } from "../handlers/assets_handler.ts";
+import { newBranchListHandler } from "../handlers/branch_list_handler.ts";
+import {
+  newApiKeyHandler,
+  type ApiKeyHandler,
+} from "../handlers/dashboard/api_keys_handler.ts";
+import {
+  newAppHandler,
+  type AppHandler,
+  type AppVisibilityFilter,
+} from "../handlers/dashboard/apps_handler.ts";
+import {
+  newAuthHandler,
+  type AuthHandler,
+} from "../handlers/dashboard/auth_handler.ts";
+import {
+  newBranchHandler,
+  type BranchHandler,
+} from "../handlers/dashboard/branches_handler.ts";
+import {
+  newBundlePatchHandler,
+  type BundlePatchHandler,
+} from "../handlers/dashboard/bundle_patches_handler.ts";
+import {
+  newChannelHandler,
+  type ChannelHandler,
+} from "../handlers/dashboard/channels_handler.ts";
+import {
+  newExpoImportHandler,
+  type ExpoImportHandler,
+} from "../handlers/dashboard/expo_import_handler.ts";
+import {
+  newRolloutHandler,
+  type RolloutHandler,
+} from "../handlers/dashboard/rollouts_handler.ts";
+import {
+  newSettingsHandler,
+  type SettingsHandler,
+} from "../handlers/dashboard/settings_handler.ts";
+import {
+  newUpdateHandler,
+  type UpdateHandler,
+} from "../handlers/dashboard/updates_handler.ts";
+import {
+  newUsersHandler,
+  type UsersHandler,
+} from "../handlers/dashboard/users_handler.ts";
+import { renderError } from "../handlers/errors.ts";
+import {
+  newExpoProtocolHandler,
+  type ExpoProtocolHandler,
+} from "../handlers/manifest_handler.ts";
+import {
+  newRepublishHandler,
+  type RepublishHandler,
+} from "../handlers/republish_handler.ts";
+import {
+  newRollbackHandler,
+  type RollbackHandler,
+} from "../handlers/rollback_handler.ts";
+import {
+  newUploadHandler,
+  type UploadHandler,
+} from "../handlers/upload_handler.ts";
+import type { Client as JobsClient } from "../jobs/client.ts";
 import type { McpHandler } from "../mcp/handler.ts";
 import {
   httpError,
-  renderError,
+  newRequestScope,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
 } from "../middleware/http.ts";
 import type { OAuthHandler } from "../oauth/handler.ts";
 import type { OAuthService } from "../oauth/service.ts";
-import type { AppRepository } from "../services/app_service.ts";
+import { newLimiter, type Limiter } from "../ratelimit/ratelimit.ts";
+import {
+  newAppService,
+  type AppRepository,
+} from "../services/app_service.ts";
+import {
+  newBlobService,
+  type BlobRepository,
+  type BlobService,
+} from "../services/blob_service.ts";
+import { defaultBranchRules } from "../services/branch_rules.ts";
+import {
+  newBranchService,
+  type BranchRepository,
+} from "../services/branch_service.ts";
+import {
+  newBsDiffService,
+  type BundlePatchRepository,
+} from "../services/bsdiff_service.ts";
+import {
+  newChannelService,
+  type ChannelRepository,
+} from "../services/channel_service.ts";
 import {
   errCliAccessDenied,
+  newCliAuthService,
+  type CliAuthRepository,
   type CliAuthService,
 } from "../services/cli_auth_service.ts";
-import type { DashboardAuthService } from "../services/dashboard_auth_service.ts";
+import {
+  newDashboardAuthService,
+  type DashboardAuthService,
+  type RefreshTokenRepository,
+} from "../services/dashboard_auth_service.ts";
+import { newDeploymentService } from "../services/deployment_service.ts";
+import { newExpoProtocolService } from "../services/expo_protocol_service.ts";
+import { newPatchCache } from "../services/patch_cache.ts";
+import type { ServiceContext } from "../services/request_context.ts";
+import {
+  newRolloutService,
+  type RolloutRepository,
+} from "../services/rollout_service.ts";
+import type { BlobStore } from "../bucket/blobs.ts";
+import type { PatchStore } from "../bucket/patches.ts";
+import type { UpdateStore } from "../bucket/updates.ts";
+import {
+  newUpdateService,
+  type UpdateRepository,
+} from "../services/update_service.ts";
+import {
+  newUserService,
+  type UserRepository,
+} from "../services/user_service.ts";
 import { PortError } from "../types/errors.ts";
 import {
   FailClosedRbacService,
@@ -38,28 +161,13 @@ import {
   type CliAccessPolicy,
   type RbacService,
 } from "./access_app.ts";
+import type { BranchListHandler } from "../handlers/branch_list_handler.ts";
 import type { DashboardAssetsDeps } from "./routes_dashboard_assets.ts";
 import type { ObserveMiddlewareSeams } from "./routes_ingest.ts";
 
-// Handler groups: one interface per Go handler struct, fields are the
-// HandlerFuncs the route table registers. TODO(port): replace with the
-// mirrored handler classes when the handlers/services shards land.
-export interface AuthHandler {
-  loginHandler: Handler;
-  refreshTokenHandler: Handler;
-}
-export interface SettingsHandler {
-  getSettingsHandler: Handler;
-}
-export interface UsersHandler {
-  getMeHandler: Handler;
-  changeMyPasswordHandler: Handler;
-  getUsersHandler: Handler;
-  createUserHandler: Handler;
-  resetUserPasswordHandler: Handler;
-  updateUserHandler: Handler;
-  deleteUserHandler: Handler;
-}
+// Handler groups for the ee-backed surfaces: one interface per Go
+// handler struct, fields are the HandlerFuncs the route table
+// registers. The MIT handler groups are the real handler classes.
 export interface LicenseHandler {
   getLicenseHandler: Handler;
   checkLicenseHandler: Handler;
@@ -87,92 +195,16 @@ export interface RbacHandler {
 export interface AuditHandler {
   listAuditLogsHandler: Handler;
 }
-export interface AppHandler {
-  getAppsHandler: Handler;
-  createAppHandler: Handler;
-  getAppHandler: Handler;
-  deleteAppHandler: Handler;
-  updateAppNameHandler: Handler;
-  updateAppGitUrlHandler: Handler;
-  downloadAppCertificateHandler: Handler;
-  listSigningKeysHandler: Handler;
-  addSigningKeyHandler: Handler;
-  retireSigningKeyHandler: Handler;
-}
-export interface ExpoImportHandler {
-  listExpoAppsHandler: Handler;
-  previewExpoImportHandler: Handler;
-  importExpoAppHandler: Handler;
-  getExpoImportJobHandler: Handler;
-  cancelExpoImportJobHandler: Handler;
-  getExpoImportAppJobHandler: Handler;
-}
-export interface BranchHandler {
-  getBranchesHandler: Handler;
-  createBranchHandler: Handler;
-  deleteBranchHandler: Handler;
-  updateChannelBranchMappingHandler: Handler;
-  getRuntimeVersionsHandler: Handler;
-}
-export interface BranchListHandler {
-  handleBranchList: Handler;
-}
-export interface ChannelHandler {
-  getChannelsHandler: Handler;
-  createChannelHandler: Handler;
-  deleteChannelHandler: Handler;
-  setBranchSurfingHandler: Handler;
-}
-export interface ExpoProtocolHandler {
-  handleManifest: Handler;
-  handleAssets: Handler;
-}
-export interface RolloutHandler {
-  startChannelRolloutHandler: Handler;
-  updateChannelRolloutHandler: Handler;
-  endChannelRolloutHandler: Handler;
-  getUpdateRolloutHandler: Handler;
-  setUpdateRolloutPercentageHandler: Handler;
-  revertUpdateRolloutHandler: Handler;
-}
-export interface UpdateHandler {
-  getUpdatesHandler: Handler;
-  getPublishGroupsHandler: Handler;
-  getUpdateFeedHandler: Handler;
-  getUpdateDetailsHandler: Handler;
-  createRollbackHandler: Handler;
-  republishUpdateHandler: Handler;
-}
-export interface BundlePatchHandler {
-  getUpdatePatchesHandler: Handler;
-  recomputeUpdatePatchesHandler: Handler;
-}
-export interface SourcemapHandler {
-  getUpdateSourcemapHandler: Handler;
-  reindexUpdateSourcemapHandler: Handler;
-}
-export interface UploadHandler {
-  requestUploadUrlHandler: Handler;
-  markUpdateAsUploadedHandler: Handler;
-  requestUploadLocalFileHandler: Handler;
-}
-export interface RollbackHandler {
-  handleRollback: Handler;
-}
-export interface RepublishHandler {
-  handleRepublish: Handler;
-}
-export interface ApiKeyHandler {
-  getApiKeysHandler: Handler;
-  createApiKeyHandler: Handler;
-  revokeApiKeyHandler: Handler;
-}
 export interface ApiKeyAccessHandler {
   getApiKeyAccessHandler: Handler;
   setApiKeyAccessHandler: Handler;
 }
 export interface BranchProtectionHandler {
   setBranchProtectionHandler: Handler;
+}
+export interface SourcemapHandler {
+  getUpdateSourcemapHandler: Handler;
+  reindexUpdateSourcemapHandler: Handler;
 }
 export interface ObserveIngestHandler {
   handleLogs: Handler;
@@ -211,6 +243,7 @@ export interface IdentityHandler {
 
 export interface AppContainer {
   authHandler: AuthHandler;
+  blobService: BlobService;
   dashboardAuthService: DashboardAuthService;
   cliAuthService: CliAuthService;
   apiKeyHandler: ApiKeyHandler;
@@ -223,7 +256,10 @@ export interface AppContainer {
   branchHandler: BranchHandler;
   branchListHandler: BranchListHandler;
   channelHandler: ChannelHandler;
-  expoProtocolHandler: ExpoProtocolHandler;
+  // Go declares HandleAssets on ExpoProtocolHandler in
+  // assets_handler.go; the port's split-method free function is
+  // bound onto the handler here, where the router expects it.
+  expoProtocolHandler: ExpoProtocolHandler & { handleAssets: Handler };
   licenseHandler: LicenseHandler;
   rbacHandler: RbacHandler;
   rbacService: RbacService;
@@ -241,6 +277,8 @@ export interface AppContainer {
   republishHandler: RepublishHandler;
   usersHandler: UsersHandler;
   auditHandler: AuditHandler;
+  // Null in stateless mode: accounts only exist on the control plane.
+  userRepo: UserRepository | null;
   observeIngestHandler: ObserveIngestHandler;
   observeHealthHistoryHandler: ObserveHealthHistoryHandler;
   observeExplorerHandler: ObserveExplorerHandler;
@@ -259,9 +297,18 @@ export interface AppContainer {
 // notSupportedHandler is the explicit refusal an ee-backed surface answers
 // when no clean-room implementation is injected (section 12: deny, or an
 // explicit not-supported response — never fail open).
+// The refusal renderer copies preset headers and never mutates the
+// scope, so one shared empty scope is safe; these handlers preset
+// nothing of their own (scope headers merge at the router).
+const refusalScope = newRequestScope();
+
 export function notSupportedHandler(surface: string): Handler {
   return async (): Promise<Response> =>
-    renderError(501, surface + " is not supported in this deployment");
+    renderError(
+      refusalScope,
+      501,
+      surface + " is not supported in this deployment",
+    );
 }
 
 function notSupportedGroup<T extends object>(
@@ -349,148 +396,261 @@ export function logLegacyAppIdFallback(): void {
   }
 }
 
-const requiredMitParts = [
-  "authHandler",
-  "dashboardAuthService",
-  "cliAuthService",
-  "apiKeyHandler",
-  "appHandler",
-  "appRepo",
-  "expoImportHandler",
-  "branchHandler",
-  "branchListHandler",
-  "channelHandler",
-  "expoProtocolHandler",
-  "rollbackHandler",
-  "rolloutHandler",
-  "settingsHandler",
-  "updateHandler",
-  "bundlePatchHandler",
-  "uploadHandler",
-  "republishHandler",
-  "usersHandler",
-] as const;
-
-export interface InitDependenciesDeps extends Partial<AppContainer> {
-  cleanup?: () => Promise<void>;
+// InitDependenciesDeps is the infrastructure the composition root
+// builds the graph from, plus the explicit choice points. Required
+// parts have no default: a missing one refuses to boot. The nullable
+// repositories are Go's stateless-mode nils (accounts, refresh
+// tokens, rollouts and bundle patches need the control plane).
+export interface InitDependenciesDeps {
+  authRepo: CliAuthRepository;
+  appRepo: AppRepository;
+  branchRepo: BranchRepository;
+  channelRepo: ChannelRepository;
+  updateRepo: UpdateRepository;
+  blobRepo: BlobRepository;
+  userRepo?: UserRepository | null;
+  refreshTokenRepo?: RefreshTokenRepository | null;
+  rolloutRepo?: RolloutRepository | null;
+  bundlePatchRepo?: BundlePatchRepository | null;
+  blobStore: BlobStore;
+  updateStore: UpdateStore;
+  patchStore: PatchStore;
+  // Resolved by the caller (cache.GetCache is async in the port);
+  // the rate limiter is built from it here, as in Go.
+  cache: Cache;
+  // Null in stateless mode: background jobs need the control plane.
+  jobsClient?: JobsClient | null;
+  dashboardAssets?: DashboardAssetsDeps;
   // Composition choice point for the fail-closed RBAC stub's
   // app-visibility decision: a stateless/single-tenant deployment
   // injects a seam vouching for its configured app(s); a deployment
-  // with per-app membership injects a real rbacService instead and
-  // this is ignored. The default is fail-closed -- without either,
-  // AnyViewer routes refuse dashboard principals (FailClosedRbacService).
-  // The composition root must make this choice explicitly; there is
-  // no permissive default to fall into.
+  // with per-app membership injects a real rbacService through
+  // overrides instead and this is ignored. The default is
+  // fail-closed -- without either, AnyViewer routes refuse dashboard
+  // principals (FailClosedRbacService). The composition root must
+  // make this choice explicitly; there is no permissive default.
   appVisibility?: AppVisibilitySeam;
+  // The dashboard app-list visibility filter (Go's
+  // rbacService.VisibleAppsForPrincipal). Null (the default) fails
+  // closed: the app listing and settings 500 rather than serving
+  // the unfiltered list. Go treats a nil filter as unrestricted;
+  // deliberate hardening divergence, kept from the handlers shard.
+  visibleApps?: AppVisibilityFilter | null;
+  // SSO enablement probe for the settings surface (Go's
+  // ssoService.Enabled). Null reports SSO disabled.
+  ssoEnabled?: ((ctx: ServiceContext) => boolean) | null;
+  // Device check-in recorder (Go's observe.CheckInRecorder.Record),
+  // wired onto the protocol handler when the registry is enabled.
+  onDeviceCheckIn?: ExpoProtocolHandler["onDeviceCheckIn"];
+  cleanup?: () => Promise<void>;
+  // Whole-part replacements: the ee-backed surfaces, MCP/OAuth, and
+  // test doubles. An override wins over the constructed part.
+  overrides?: Partial<AppContainer>;
 }
 
-// InitDependencies assembles the container. See the file header for what
-// is injected vs stubbed and why a missing MIT part refuses to boot.
+const requiredInfraParts = [
+  "authRepo",
+  "appRepo",
+  "branchRepo",
+  "channelRepo",
+  "updateRepo",
+  "blobRepo",
+  "blobStore",
+  "updateStore",
+  "patchStore",
+  "cache",
+] as const;
+
+// initDependencies builds the container in Go's construction order.
+// See the file header for what is injected vs stubbed and why a
+// missing required part refuses to boot.
 export function initDependencies(
   deps: InitDependenciesDeps,
 ): [AppContainer, () => Promise<void>] {
-  const missing = requiredMitParts.filter(
+  const missing = requiredInfraParts.filter(
     (part) => deps[part] === undefined || deps[part] === null,
   );
   if (missing.length > 0) {
     throw new PortError(
-      "router: InitDependencies missing injected parts (handlers shard " +
-        "shards not yet landed): " + missing.join(", "),
+      "router: InitDependencies missing required parts: " +
+        missing.join(", "),
     );
   }
   logLegacyAppIdFallback();
+  const overrides = deps.overrides ?? {};
+  const userRepo = deps.userRepo ?? null;
+  const jobsClient = deps.jobsClient ?? null;
+
+  const dashboardAuthService = newDashboardAuthService(
+    userRepo,
+    deps.refreshTokenRepo ?? null,
+  );
+  const cliAuthService = newCliAuthService(deps.authRepo);
+  const userService = newUserService(userRepo);
+  const appService = newAppService(deps.appRepo);
+  const branchService = newBranchService(
+    deps.branchRepo,
+    deps.channelRepo,
+    deps.updateRepo,
+    deps.rolloutRepo ?? null,
+    deps.updateStore,
+    deps.patchStore,
+  );
+  const channelService = newChannelService(deps.branchRepo, deps.channelRepo);
+  const updateService = newUpdateService(deps.updateRepo);
+  const bsDiffService = newBsDiffService(
+    deps.blobStore,
+    deps.patchStore,
+    jobsClient,
+    updateService,
+    deps.updateRepo,
+    deps.bundlePatchRepo ?? null,
+  );
+  const expoImportService = newExpoImportService(
+    appService,
+    branchService,
+    channelService,
+    deps.updateRepo,
+    jobsClient,
+    deps.blobStore,
+    deps.updateStore,
+  );
+  const patchCache = newPatchCache(
+    deps.patchStore,
+    bundleDiffingPatchCacheSize(),
+  );
+  const expoProtocolService = newExpoProtocolService(
+    deps.appRepo,
+    deps.channelRepo,
+    deps.updateRepo,
+    updateService,
+    defaultBranchRules(),
+    deps.blobStore,
+    deps.patchStore,
+    patchCache,
+  );
+  const deploymentService = newDeploymentService(
+    branchService,
+    updateService,
+    deps.updateRepo,
+    deps.blobStore,
+    deps.updateStore,
+    bsDiffService,
+  );
+  const rolloutService = newRolloutService(
+    deps.rolloutRepo ?? null,
+    deps.channelRepo,
+    deps.updateRepo,
+    deploymentService,
+  );
+
+  // Shared across handlers; with Redis configured, also across
+  // replicas. Without JWT_SECRET the limiter cannot hash subjects,
+  // so credential routes fail closed (500) instead of running
+  // unthrottled; Go builds the limiter with an empty secret.
+  let rateLimiter: Limiter | null = null;
+  try {
+    rateLimiter = newLimiter(deps.cache);
+  } catch {
+    configLogger().printf(
+      "ratelimit: JWT_SECRET is not set; credential routes refuse until it is configured",
+    );
+  }
+
+  const expoProtocolHandler = Object.assign(
+    newExpoProtocolHandler(expoProtocolService),
+    {} as { handleAssets: Handler },
+  );
+  expoProtocolHandler.handleAssets = bindHandleAssets(expoProtocolHandler);
+  if (deps.onDeviceCheckIn) {
+    expoProtocolHandler.setOnDeviceCheckIn(deps.onDeviceCheckIn);
+  }
+
   const container: AppContainer = {
-    authHandler: deps.authHandler as AuthHandler,
-    dashboardAuthService: deps.dashboardAuthService as DashboardAuthService,
-    cliAuthService: deps.cliAuthService as CliAuthService,
-    apiKeyHandler: deps.apiKeyHandler as ApiKeyHandler,
+    authHandler: newAuthHandler(dashboardAuthService, rateLimiter),
+    blobService: newBlobService(deps.blobRepo),
+    dashboardAuthService,
+    cliAuthService,
+    apiKeyHandler: newApiKeyHandler(cliAuthService),
     apiKeyAccessHandler:
-      deps.apiKeyAccessHandler ??
       notSupportedGroup<ApiKeyAccessHandler>("API key access rules", [
         "getApiKeyAccessHandler",
         "setApiKeyAccessHandler",
       ]),
     branchProtectionHandler:
-      deps.branchProtectionHandler ??
       notSupportedGroup<BranchProtectionHandler>("Branch protection", [
         "setBranchProtectionHandler",
       ]),
-    apiKeyAccessService: deps.apiKeyAccessService ?? failClosedApiKeyAccess,
-    appHandler: deps.appHandler as AppHandler,
-    appRepo: deps.appRepo as AppRepository,
-    expoImportHandler: deps.expoImportHandler as ExpoImportHandler,
-    branchHandler: deps.branchHandler as BranchHandler,
-    branchListHandler: deps.branchListHandler as BranchListHandler,
-    channelHandler: deps.channelHandler as ChannelHandler,
-    expoProtocolHandler: deps.expoProtocolHandler as ExpoProtocolHandler,
-    licenseHandler:
-      deps.licenseHandler ??
-      notSupportedGroup<LicenseHandler>("Licensing", [
-        "getLicenseHandler",
-        "checkLicenseHandler",
-        "activateLicenseHandler",
-        "removeLicenseHandler",
-      ]),
-    rbacHandler:
-      deps.rbacHandler ??
-      notSupportedGroup<RbacHandler>("Roles", [
-        "listRolesHandler",
-        "createRoleHandler",
-        "updateRoleHandler",
-        "deleteRoleHandler",
-        "getUserGrantsHandler",
-        "setUserGrantsHandler",
-        "getGrantSummaryHandler",
-        "getMyPermissionsHandler",
-      ]),
-    rbacService:
-      deps.rbacService ??
-      new FailClosedRbacService({ appVisibility: deps.appVisibility }),
-    rollbackHandler: deps.rollbackHandler as RollbackHandler,
-    rolloutHandler: deps.rolloutHandler as RolloutHandler,
-    mcpHandler: deps.mcpHandler ?? null,
-    oauthHandler: deps.oauthHandler ?? null,
-    oauthService: deps.oauthService ?? null,
-    settingsHandler: deps.settingsHandler as SettingsHandler,
-    ssoHandler:
-      deps.ssoHandler ??
-      notSupportedGroup<SsoHandler>("SSO", [
-        "getConfigHandler",
-        "saveConfigHandler",
-        "deleteConfigHandler",
-        "getPublicConfigHandler",
-        "loginRedirectHandler",
-        "callbackHandler",
-      ]),
-    updateHandler: deps.updateHandler as UpdateHandler,
-    bundlePatchHandler: deps.bundlePatchHandler as BundlePatchHandler,
-    sourcemapHandler:
-      deps.sourcemapHandler ??
-      notSupportedGroup<SourcemapHandler>("Symbolication", [
-        "getUpdateSourcemapHandler",
-        "reindexUpdateSourcemapHandler",
-      ]),
-    uploadHandler: deps.uploadHandler as UploadHandler,
-    republishHandler: deps.republishHandler as RepublishHandler,
-    usersHandler: deps.usersHandler as UsersHandler,
-    auditHandler:
-      deps.auditHandler ??
-      notSupportedGroup<AuditHandler>("Audit log", ["listAuditLogsHandler"]),
-    observeIngestHandler:
-      deps.observeIngestHandler ??
-      notSupportedGroup<ObserveIngestHandler>("Observe ingestion", [
-        "handleLogs",
-        "handleMetrics",
-      ]),
+    apiKeyAccessService: failClosedApiKeyAccess,
+    appHandler: newAppHandler(appService, deps.visibleApps ?? null),
+    appRepo: deps.appRepo,
+    expoImportHandler: newExpoImportHandler(expoImportService),
+    branchHandler: newBranchHandler(branchService),
+    branchListHandler: newBranchListHandler(channelService),
+    channelHandler: newChannelHandler(channelService),
+    expoProtocolHandler,
+    licenseHandler: notSupportedGroup<LicenseHandler>("Licensing", [
+      "getLicenseHandler",
+      "checkLicenseHandler",
+      "activateLicenseHandler",
+      "removeLicenseHandler",
+    ]),
+    rbacHandler: notSupportedGroup<RbacHandler>("Roles", [
+      "listRolesHandler",
+      "createRoleHandler",
+      "updateRoleHandler",
+      "deleteRoleHandler",
+      "getUserGrantsHandler",
+      "setUserGrantsHandler",
+      "getGrantSummaryHandler",
+      "getMyPermissionsHandler",
+    ]),
+    rbacService: new FailClosedRbacService({
+      appVisibility: deps.appVisibility,
+    }),
+    rollbackHandler: newRollbackHandler(deploymentService),
+    rolloutHandler: newRolloutHandler(rolloutService, updateService),
+    mcpHandler: null,
+    oauthHandler: null,
+    oauthService: null,
+    settingsHandler: newSettingsHandler(
+      appService,
+      deps.ssoEnabled ?? null,
+      deps.visibleApps ?? null,
+    ),
+    ssoHandler: notSupportedGroup<SsoHandler>("SSO", [
+      "getConfigHandler",
+      "saveConfigHandler",
+      "deleteConfigHandler",
+      "getPublicConfigHandler",
+      "loginRedirectHandler",
+      "callbackHandler",
+    ]),
+    updateHandler: newUpdateHandler(updateService, deploymentService),
+    bundlePatchHandler: newBundlePatchHandler(bsDiffService),
+    sourcemapHandler: notSupportedGroup<SourcemapHandler>("Symbolication", [
+      "getUpdateSourcemapHandler",
+      "reindexUpdateSourcemapHandler",
+    ]),
+    uploadHandler: newUploadHandler(deploymentService),
+    republishHandler: newRepublishHandler(deploymentService),
+    usersHandler: newUsersHandler(userService, dashboardAuthService, rateLimiter),
+    auditHandler: notSupportedGroup<AuditHandler>("Audit log", [
+      "listAuditLogsHandler",
+    ]),
+    userRepo,
+    observeIngestHandler: notSupportedGroup<ObserveIngestHandler>(
+      "Observe ingestion",
+      ["handleLogs", "handleMetrics"],
+    ),
     observeHealthHistoryHandler:
-      deps.observeHealthHistoryHandler ??
-      notSupportedGroup<ObserveHealthHistoryHandler>("Observe health history", [
-        "getUpdateHealthHistoryHandler",
-        "getUpdateHealthSegmentsHandler",
-      ]),
-    observeExplorerHandler:
-      deps.observeExplorerHandler ??
-      notSupportedGroup<ObserveExplorerHandler>("Observe explorer", [
+      notSupportedGroup<ObserveHealthHistoryHandler>(
+        "Observe health history",
+        ["getUpdateHealthHistoryHandler", "getUpdateHealthSegmentsHandler"],
+      ),
+    observeExplorerHandler: notSupportedGroup<ObserveExplorerHandler>(
+      "Observe explorer",
+      [
         "getOverviewHandler",
         "getFleetHandler",
         "getReleasesHandler",
@@ -502,44 +662,50 @@ export function initDependencies(
         "getUpdateErrorsHandler",
         "getErrorDetailsHandler",
         "getConditionsHandler",
-      ]),
-    observeErrorsHandler:
-      deps.observeErrorsHandler ??
-      notSupportedGroup<ObserveErrorsHandler>("Observe errors", [
-        "getErrorGroupHandler",
-      ]),
-    identityHandler:
-      deps.identityHandler ??
-      notSupportedGroup<IdentityHandler>("Device identity", [
-        "listDevicesHandler",
-        "getDeviceHandler",
-        "searchValuesHandler",
-        "onlineDevicesHandler",
-        "getSchemaHandler",
-        "upsertSchemaKeyHandler",
-        "deleteSchemaKeyHandler",
-        "updateHealthHandler",
-      ]),
-    // An explicitly null geoMiddleware is not an opt-out: the
-    // fail-closed middleware is installed anyway and decides per
+      ],
+    ),
+    observeErrorsHandler: notSupportedGroup<ObserveErrorsHandler>(
+      "Observe errors",
+      ["getErrorGroupHandler"],
+    ),
+    identityHandler: notSupportedGroup<IdentityHandler>("Device identity", [
+      "listDevicesHandler",
+      "getDeviceHandler",
+      "searchValuesHandler",
+      "onlineDevicesHandler",
+      "getSchemaHandler",
+      "upsertSchemaKeyHandler",
+      "deleteSchemaKeyHandler",
+      "updateHealthHandler",
+    ]),
+    // An explicitly null geoMiddleware override is not an opt-out:
+    // the fail-closed middleware is installed anyway and decides per
     // request from the environment, because "no middleware" plus a
     // configured restriction is exactly the fail-open shape. When
     // nothing is configured it passes every request, which is the
     // Go nil-middleware behavior.
     geoMiddleware:
-      deps.geoMiddleware === undefined || deps.geoMiddleware === null
+      overrides.geoMiddleware === undefined ||
+      overrides.geoMiddleware === null
         ? failClosedGeoMiddleware()
-        : deps.geoMiddleware,
-    observeMiddleware: deps.observeMiddleware ?? {
-      cachedAppResolverMiddleware: () => notSupportedMiddleware("Observe ingestion"),
-      ingestLimitMiddleware: () => notSupportedMiddleware("Observe ingestion"),
+        : overrides.geoMiddleware,
+    observeMiddleware: {
+      cachedAppResolverMiddleware: () =>
+        notSupportedMiddleware("Observe ingestion"),
+      ingestLimitMiddleware: () =>
+        notSupportedMiddleware("Observe ingestion"),
     },
     dashboardAssets: deps.dashboardAssets ?? {
       enabled: false,
       dashboardPath: "",
       readFile: async () => null,
     },
+    ...overrides,
   };
+  // The geo opt-out guard above must survive the overrides spread.
+  if (container.geoMiddleware === null) {
+    container.geoMiddleware = failClosedGeoMiddleware();
+  }
   const cleanup = deps.cleanup ?? (async (): Promise<void> => undefined);
   return [container, cleanup];
 }

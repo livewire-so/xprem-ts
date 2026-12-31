@@ -1,16 +1,8 @@
 // Port of internal/handlers/dashboard/rollouts_handler.go.
 //
-// TODO(port): the rollout/update services and their errors come from
-// ../services_seam.ts until internal/services is integrated. The
-// forgetLastUpdate/preWarmManifestCache free functions are injected
-// deps with an explicit unwired policy: forgetLastUpdate is required
-// for per-update rollout mutations (the lastUpdate envelope embeds
-// the percentage and control update, so mutating without forgetting
-// would keep serving the old rollout until TTL) and those handlers
-// refuse with 500 before mutating when it is missing;
-// preWarmManifestCache is optional warming only, so its absence just
-// leaves the next poll to fill the cache. Channel rollouts do not
-// use either dep (their mapping cache expires on TTL, as in Go).
+// Channel rollouts do not invalidate caches here (their mapping cache
+// expires on TTL, as in Go); per-update rollouts forget the
+// lastUpdate envelopes and pre-warm both platform manifests.
 
 import {
   computeGetBranchesCacheKey,
@@ -44,13 +36,11 @@ import {
   noContentResponse,
   serviceContext,
   supervised,
-} from "../http_seam.ts";
-import {
-  type RolloutService,
-  RolloutRequestError,
-  type UpdateService,
-  errRolloutsRequireControlPlane,
-} from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { type RolloutService, RolloutRequestError, errRolloutsRequireControlPlane } from "../../services/rollout_service.ts";
+import { preWarmManifestCache } from "../../services/prewarm.ts";
+import { forgetLastUpdate } from "../../services/protocol_cache.ts";
+import { type UpdateService } from "../../services/update_service.ts";
 import { updateRolloutResponse } from "./responses.ts";
 import { marshalupdateRolloutResponse } from "./responses.marshal.ts";
 
@@ -73,7 +63,7 @@ export interface RolloutHandlerDeps {
 export class RolloutHandler {
   rolloutService: RolloutService;
   updateService: UpdateService;
-  deps: RolloutHandlerDeps;
+  deps: Required<RolloutHandlerDeps>;
 
   constructor(
     rolloutService: RolloutService,
@@ -82,7 +72,13 @@ export class RolloutHandler {
   ) {
     this.rolloutService = rolloutService;
     this.updateService = updateService;
-    this.deps = deps;
+    // forgetLastUpdate/preWarmManifestCache are services free
+    // functions in Go; deps exist so tests can substitute them.
+    // forgetLastUpdate is not optional in effect: the lastUpdate
+    // envelope embeds the rollout percentage and control update, so
+    // a per-update mutation that skipped forgetting would keep
+    // serving the old rollout until TTL.
+    this.deps = { forgetLastUpdate, preWarmManifestCache, ...deps };
   }
 
   // invalidateUpdateRolloutCaches drops everything a per-update
@@ -97,29 +93,27 @@ export class RolloutHandler {
     runtimeVersion: string,
     affectedRollouts: RolloutUpdate[] | null,
   ): Promise<void> {
-    if (this.deps.forgetLastUpdate !== undefined) {
-      // A forget failure must not fail a mutation that already
-      // succeeded, nor skip the remaining invalidation: absorb and
-      // log each platform, as the envelope still expires on TTL.
-      for (const platform of [platformIos, platformAndroid]) {
-        try {
-          await this.deps.forgetLastUpdate(
-            appId,
-            branchName,
-            runtimeVersion,
-            platform,
-          );
-        } catch (err) {
-          logPrintf(
-            scope,
-            "forgetLastUpdate failed for %s/%s/%s/%s: %v",
-            appId,
-            branchName,
-            runtimeVersion,
-            platform,
-            err,
-          );
-        }
+    // A forget failure must not fail a mutation that already
+    // succeeded, nor skip the remaining invalidation: absorb and
+    // log each platform, as the envelope still expires on TTL.
+    for (const platform of [platformIos, platformAndroid]) {
+      try {
+        await this.deps.forgetLastUpdate(
+          appId,
+          branchName,
+          runtimeVersion,
+          platform,
+        );
+      } catch (err) {
+        logPrintf(
+          scope,
+          "forgetLastUpdate failed for %s/%s/%s/%s: %v",
+          appId,
+          branchName,
+          runtimeVersion,
+          platform,
+          err,
+        );
       }
     }
     const cacheKeys = [
@@ -150,15 +144,13 @@ export class RolloutHandler {
     for (const cacheKey of cacheKeys) {
       await cacheDelete(scope, cacheKey);
     }
-    if (this.deps.preWarmManifestCache !== undefined) {
-      const preWarm = this.deps.preWarmManifestCache;
-      supervised(scope, () =>
-        preWarm(this.updateService, appId, branchName, runtimeVersion, platformIos),
-      );
-      supervised(scope, () =>
-        preWarm(this.updateService, appId, branchName, runtimeVersion, platformAndroid),
-      );
-    }
+    const preWarm = this.deps.preWarmManifestCache;
+    supervised(scope, () =>
+      preWarm(this.updateService, appId, branchName, runtimeVersion, platformIos),
+    );
+    supervised(scope, () =>
+      preWarm(this.updateService, appId, branchName, runtimeVersion, platformAndroid),
+    );
   }
 
   startChannelRolloutHandler: Handler = async (request, scope) => {
@@ -318,13 +310,6 @@ export class RolloutHandler {
   setUpdateRolloutPercentageHandler: Handler = async (request, scope) => {
     const denied = requireDashboardPrincipal(scope);
     if (denied !== null) return denied;
-    if (this.deps.forgetLastUpdate === undefined) {
-      return renderError(
-        scope,
-        500,
-        "Rollout cache invalidation is not wired.",
-      );
-    }
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -382,13 +367,6 @@ export class RolloutHandler {
   revertUpdateRolloutHandler: Handler = async (request, scope) => {
     const denied = requireDashboardPrincipal(scope);
     if (denied !== null) return denied;
-    if (this.deps.forgetLastUpdate === undefined) {
-      return renderError(
-        scope,
-        500,
-        "Rollout cache invalidation is not wired.",
-      );
-    }
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";

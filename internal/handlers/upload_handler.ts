@@ -1,25 +1,13 @@
 // Port of internal/handlers/upload_handler.go.
-//
-// TODO(port): the deployment service and its params come from
-// services_seam.ts until internal/services is integrated, and the
-// request/response structs have no generated marshalers yet (the
-// generator cannot load the services package), so their JSON is
-// decoded/encoded through gostd primitives in Go field order. The
-// bucket FileUploadRequest marshaler is generated
-// (internal/bucket/bucket.marshal.ts).
 
 import { isDbMode } from "../../config/config.ts";
-import { marshalFileUploadRequest } from "../bucket/bucket.marshal.ts";
+import type { FileUploadRequest } from "../bucket/bucket.ts";
 import { validateUploadFile } from "../bucket/keys.ts";
 import {
   localUploadTokenHeader,
   validateUploadToken,
 } from "../bucket/upload.ts";
-import {
-  type JsonField,
-  jsonEncodeInt64,
-  jsonQuote,
-} from "../gostd/encoding_json.ts";
+import { jsonQuote } from "../gostd/encoding_json.ts";
 import { errorf, sprintf } from "../gostd/fmt.ts";
 import { ErrResourceNotFound } from "../repository/errors.ts";
 import { parsePlatform } from "../types/types.ts";
@@ -31,6 +19,11 @@ import {
 } from "../validation/validation.ts";
 import { activeRolloutConflictMessage, renderCliAuthError } from "./errors.ts";
 import {
+  marshalmarkUpdateAsUploadedResponse,
+  marshalrequestUploadUrlsResponse,
+  requestUploadUrlsRequestJsonFields,
+} from "./upload_handler.marshal.ts";
+import {
   type Handler,
   type RequestScope,
   decodeJsonBody,
@@ -39,33 +32,12 @@ import {
   httpError,
   jsonResponse,
   logPrintf,
-  marshalSlice,
   newUuidString,
   queryValue,
   serviceContext,
-} from "./http_seam.ts";
-import {
-  type DeploymentService,
-  FileUploadItem,
-  ProcessUpdateParams,
-  RequestLocalFileUploadParams,
-  RequestUploadUrlParams,
-  SourcemapUploadItem,
-  errActiveRolloutBlocksPublish,
-  errInvalidStorageMode,
-  errInvalidToken,
-  errInvalidUpdate,
-  errLaunchAssetRequired,
-  errNoChangesDetected,
-  errRolloutSuperseded,
-  errTokenAppMismatch,
-  errUnauthorized,
-  errUploadFailed,
-  errUploadHashMismatch,
-  fileRoleAsset,
-  fileRoleConfig,
-  fileRoleLaunch,
-} from "./services_seam.ts";
+} from "../middleware/http.ts";
+import { errUnauthorized } from "../services/cli_auth_service.ts";
+import { type DeploymentService, FileUploadItem, ProcessUpdateParams, RequestLocalFileUploadParams, RequestUploadURLParams, SourcemapUploadItem, errActiveRolloutBlocksPublish, errInvalidStorageMode, errInvalidToken, errInvalidUpdate, errLaunchAssetRequired, errNoChangesDetected, errRolloutSuperseded, errTokenAppMismatch, errUploadFailed, errUploadHashMismatch, fileRoleAsset, fileRoleConfig, fileRoleLaunch } from "../services/deployment_service.ts";
 
 // maxCliPublishBodyBytes is the router's publish body limit
 // (maxPublishBody, 16 MiB) for the JSON publish routes. It does not
@@ -167,9 +139,9 @@ export class UploadHandler {
       return httpError("Internal server error", 500, preset);
     }
     const body =
-      updateUUID === ""
-        ? "{}\n"
-        : `{"updateUUID":${jsonQuote(updateUUID)}}\n`;
+      marshalmarkUpdateAsUploadedResponse(
+        new markUpdateAsUploadedResponse({ updateUUID }),
+      ) + "\n";
     return jsonResponse(200, body, preset);
   };
 
@@ -335,11 +307,11 @@ export class UploadHandler {
       );
     }
 
-    let bodyReq: RequestUploadUrlsRequest;
+    let bodyReq: RequestUploadURLsRequest;
     try {
       bodyReq = await decodeJsonBody(request, maxCliPublishBodyBytes, (d) =>
         d.readStruct(
-          new RequestUploadUrlsRequest(),
+          new RequestUploadURLsRequest(),
           "RequestUploadURLsRequest",
           "handlers.RequestUploadURLsRequest",
           requestUploadUrlsRequestJsonFields,
@@ -377,7 +349,7 @@ export class UploadHandler {
       }
     }
 
-    const params = new RequestUploadUrlParams({
+    const params = new RequestUploadURLParams({
       requestId,
       appId,
       branchName,
@@ -439,16 +411,16 @@ export class UploadHandler {
     // their absence as a server too old to know the parameter (or
     // stateless mode for the group) and warns instead of publishing
     // to every device or pretending the rows are grouped.
-    let body =
-      `{"updateId":${jsonEncodeInt64(result.updateId, "int64")},` +
-      `"uploadRequests":${marshalSlice(result.uploadRequests, marshalFileUploadRequest)}`;
-    if (rolloutPercentage !== null) {
-      body += `,"rolloutPercentage":${jsonEncodeInt64(BigInt(rolloutPercentage), "int")}`;
-    }
-    if (publishGroup !== null) {
-      body += `,"publishGroup":${jsonQuote(publishGroup)}`;
-    }
-    body += "}\n";
+    const body =
+      marshalrequestUploadUrlsResponse(
+        new requestUploadUrlsResponse({
+          updateId: result.updateId,
+          uploadRequests: result.uploadRequests,
+          rolloutPercentage:
+            rolloutPercentage === null ? null : BigInt(rolloutPercentage),
+          publishGroup,
+        }),
+      ) + "\n";
     return jsonResponse(200, body, preset, {
       "expo-update-id": result.updateId.toString(),
     });
@@ -461,48 +433,17 @@ export function newUploadHandler(
   return new UploadHandler(deploymentService);
 }
 
-export class RequestUploadUrlsRequest {
+export class RequestUploadURLsRequest {
   files: FileUploadItem[] | null = null;
   // sourcemap is the launch asset's source map; absent when the export
   // has none or the CLI predates source map uploads.
   sourcemap: SourcemapUploadItem | null = null;
   message = "";
 
-  constructor(init?: Partial<RequestUploadUrlsRequest>) {
+  constructor(init?: Partial<RequestUploadURLsRequest>) {
     Object.assign(this, init);
   }
 }
-
-const fileUploadItemJsonFields: readonly JsonField<FileUploadItem>[] = [
-  { name: "path", decode: (d, t) => { t.path = d.readString(t.path); } },
-  { name: "hash", decode: (d, t) => { t.hash = d.readString(t.hash); } },
-  { name: "key", decode: (d, t) => { t.key = d.readString(t.key); } },
-  { name: "ext", decode: (d, t) => { t.ext = d.readString(t.ext); } },
-  { name: "role", decode: (d, t) => { t.role = d.readString(t.role, "services.FileRole"); } },
-];
-
-const sourcemapUploadItemJsonFields: readonly JsonField<SourcemapUploadItem>[] = [
-  { name: "path", decode: (d, t) => { t.path = d.readString(t.path); } },
-  { name: "hash", decode: (d, t) => { t.hash = d.readString(t.hash); } },
-];
-
-const requestUploadUrlsRequestJsonFields: readonly JsonField<RequestUploadUrlsRequest>[] = [
-  {
-    name: "files",
-    decode: (d, t) => {
-      t.files = d.readSlice(t.files, "[]services.FileUploadItem", () => new FileUploadItem(), (d, cur) =>
-        d.readStruct(cur, "FileUploadItem", "services.FileUploadItem", fileUploadItemJsonFields));
-    },
-  },
-  {
-    name: "sourcemap",
-    decode: (d, t) => {
-      t.sourcemap = d.readPointer(t.sourcemap, () => new SourcemapUploadItem(), (d, cur) =>
-        d.readStruct(cur, "SourcemapUploadItem", "services.SourcemapUploadItem", sourcemapUploadItemJsonFields));
-    },
-  },
-  { name: "message", decode: (d, t) => { t.message = d.readString(t.message); } },
-];
 
 // manifestKeyPattern is the md5 hex expo-updates uses as its
 // on-device cache key. Only its shape can be checked here: the bytes
@@ -586,6 +527,21 @@ export class markUpdateAsUploadedResponse {
   updateUUID = "";
 
   constructor(init?: Partial<markUpdateAsUploadedResponse>) {
+    Object.assign(this, init);
+  }
+}
+
+// requestUploadUrlsResponse echoes rolloutPercentage and
+// publishGroup only when the server honoured them (pointer fields,
+// omitted when nil): the CLI reads their absence as a server too old
+// to know the parameter and warns instead of assuming.
+export class requestUploadUrlsResponse {
+  updateId = 0n;
+  uploadRequests: FileUploadRequest[] | null = null;
+  rolloutPercentage: bigint | null = null;
+  publishGroup: string | null = null;
+
+  constructor(init?: Partial<requestUploadUrlsResponse>) {
     Object.assign(this, init);
   }
 }

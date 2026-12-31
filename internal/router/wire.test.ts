@@ -52,13 +52,36 @@ test("explicit null geoMiddleware still denies when configured", async () => {
   assert.equal(unconfigured.status, 200);
 });
 
-test("initDependencies refuses null required parts", () => {
+test("initDependencies refuses missing required parts", () => {
   setupConfig();
   assert.throws(
     () =>
       initDependencies({
-        authHandler: null as never,
-      }),
-    /missing injected parts/,
+        authRepo: null as never,
+      } as never),
+    /missing required parts: authRepo/,
   );
+});
+
+test("initDependencies constructs the real handler graph", () => {
+  setupConfig({ JWT_SECRET: "test-secret" });
+  const fake = {} as never;
+  const [container] = initDependencies({
+    authRepo: fake,
+    appRepo: fake,
+    branchRepo: fake,
+    channelRepo: fake,
+    updateRepo: fake,
+    blobRepo: fake,
+    blobStore: fake,
+    updateStore: fake,
+    patchStore: fake,
+    cache: fake,
+  });
+  assert.equal(typeof container.authHandler.loginHandler, "function");
+  assert.equal(typeof container.expoProtocolHandler.handleManifest, "function");
+  assert.equal(typeof container.expoProtocolHandler.handleAssets, "function");
+  assert.equal(typeof container.uploadHandler.requestUploadUrlHandler, "function");
+  assert.equal(container.userRepo, null);
+  assert.equal(container.mcpHandler, null);
 });

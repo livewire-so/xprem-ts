@@ -1,11 +1,9 @@
 // Port of internal/handlers/assets_handler.go.
 //
-// TODO(port): the protocol service comes from services_seam.ts until
-// internal/services is integrated. Go declares HandleAssets on
-// ExpoProtocolHandler in this file; the port keeps it a free function
-// over the handler (the services shard's split-method pattern), so
-// integration binds it with bindHandleAssets where the router expects
-// expoProtocolHandler.handleAssets.
+// Go declares HandleAssets on ExpoProtocolHandler in this file; the
+// port keeps it a free function over the handler (the split-method
+// pattern), so the composition root binds it with bindHandleAssets
+// where the router expects expoProtocolHandler.handleAssets.
 
 import { isPreventCdnRedirectionHeaderEnabled } from "../../config/config.ts";
 import { serveCompressedAsset } from "../compression/compression.ts";
@@ -22,7 +20,7 @@ import {
   queryValue,
   redirectResponse,
   serviceContext,
-} from "./http_seam.ts";
+} from "../middleware/http.ts";
 import { typedErrorStatusMessage } from "./errors.ts";
 import {
   type ExpoProtocolHandler,
@@ -30,11 +28,7 @@ import {
   resolveAppId,
 } from "./manifest_handler.ts";
 import { byteLength } from "../gostd/strings.ts";
-import {
-  AssetResolutionParams,
-  ExpoAssetError,
-  ExpoProtocolError,
-} from "./services_seam.ts";
+import { AssetResolutionParams, ExpoAssetError, ExpoProtocolError } from "../services/expo_protocol_service.ts";
 import { setUploadedContentHeaders } from "./uploaded_content.ts";
 
 export function bindHandleAssets(handler: ExpoProtocolHandler): Handler {
