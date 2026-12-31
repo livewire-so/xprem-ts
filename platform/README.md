@@ -84,6 +84,45 @@ point serves the boot state (`/hc` 200, `/ready` 503 with
 `Retry-After: 15`) until its composition root completes, or records
 the difference.
 
+## Version stamp: `XPREM_VERSION`
+
+Every entry point resolves the build version from the
+`XPREM_VERSION` environment variable through `versionFromEnv`
+(`cmd/api/compose.ts`) and stamps it via `initVersion`
+(`internal/version/version.ts`) before constructing version
+consumers. It is deployment surface, not app config: `config/`
+never reads it. Set it to the server release tag being deployed
+(`vX.Y.Z`, matching the Docker image tag / Helm appVersion of that
+release; see `docs/porting/version-compatibility.md`) and update it
+on every deploy:
+
+| Runtime | Where to set it |
+|---|---|
+| Docker (Node) | Already stamped: `release.yml` passes the git tag as the `VERSION` build arg and the image exports it as `XPREM_VERSION`. Nothing to set. |
+| Node / Bun (bare) | Process env or `.env`: `XPREM_VERSION=vX.Y.Z` (`platform/node/README-deploy.md`). |
+| Workers | `[vars]` in `wrangler.toml` (plain var, not a secret; template: `workers/wrangler.toml.example`). Read from bindings. |
+| Vercel | Project environment variables (template comment: `vercel/vercel.json.example`). Read from `process.env`. |
+| Supabase Edge | `supabase secrets set XPREM_VERSION=vX.Y.Z` (template comment: `supabase-edge/config.toml.example`). Read via `Deno.env.get`. |
+
+Absent or blank keeps the `"development"` default. That is a
+development-only state, not a neutral one:
+
+- Cache keys embed the version (dashboard, Expo provider, protocol
+  and update caches), so an unstamped deployment shares the
+  `development` key namespace forever and its keys never rotate on
+  upgrade; a stamped deploy starts on a fresh key namespace by
+  design (cold caches, no stale cross-version entries).
+- The local cache's `clear()` only works when the version is
+  `development`; stamped builds refuse it.
+- The MCP server info reports the version string, so an unstamped
+  deployment reports `development` to clients.
+
+All replicas of one deployment must carry the same stamp: replicas
+with different stamps use disjoint cache keys (correct but cold,
+and shared-cache invalidation no longer reaches every replica's
+namespace). During a rolling upgrade that disjointness is the
+intended isolation; it ends when every replica is on the new stamp.
+
 ## What does not belong here
 
 - Domain logic. Bucketing, signing, rollout, publishing, and every

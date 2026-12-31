@@ -39,6 +39,13 @@ id = "<hyperdrive-config-id>"
 crons = ["* * * * *"]
 
 [vars]
+# Build version stamp, read from bindings by cmd/api/workers.ts.
+# Set to the server release tag being deployed and update it on
+# every deploy; it is a plain var, not a secret. Absent or blank
+# keeps the "development" default: cache keys embed the version, so
+# an unstamped deployment never rotates its cache namespace and
+# reports "development" (platform/README.md, version stamp).
+XPREM_VERSION = "v0.0.0-replace-with-release-tag"
 BASE_URL = "https://updates.example.com"
 STORAGE_MODE = "s3"
 # PROMETHEUS_ENABLED stays unset on edge unless /metrics is

@@ -2,9 +2,9 @@
 
 Procedure and gate criteria: `docs/porting/stage6-hosting.md`.
 Entry points: `cmd/api/main.ts` (Node), `cmd/api/bun.ts` (Bun).
-The repo-root `Dockerfile` still builds the Go binary; the TS image
-is a separate artifact gated on the composition root and eoas E2E
-(`docs/porting/stage6.md`, deployment artifacts).
+The repo-root `Dockerfile` builds the TypeScript server image;
+release CI stamps it with the git tag (`VERSION` build arg ->
+`XPREM_VERSION` env, verified by `.github/workflows/docker.yml`).
 
 Shape:
 
@@ -19,6 +19,14 @@ Shape:
   (`docs/porting/stage6-security-review.md` F-4). Unsupported
   Redis on a runtime refuses startup (D-18) rather than degrading
   silently.
+- Version stamp: the Docker image carries `XPREM_VERSION` from the
+  release tag; a bare Node/Bun process must set it in the
+  environment or `.env` (`XPREM_VERSION=vX.Y.Z`, updated on every
+  deploy, identical on every replica). Absent or blank keeps the
+  `development` default: cache keys embed the version, so an
+  unstamped deployment never rotates its cache namespace, local
+  cache `clear()` stays enabled, and MCP server info reports
+  `development` (`platform/README.md`, version stamp).
 - Secrets via environment or secret manager: `JWT_SECRET`
   (required, boot refuses without it), storage credentials,
   `DB_KEYS_MASTER_KEY_B64` or the AWS secret id when DB-sealed key

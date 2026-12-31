@@ -1,5 +1,12 @@
 name: Release Workflow
 
+# Server release line only: v* tags publish the Docker image, Helm
+# chart, cosign signatures, and the GitHub release. The npm packages
+# release independently on their own tag namespaces
+# (release-eoas.yml: eoas-v*, release-control-center.yml:
+# control-center-v*) with their own semver; a server tag must never
+# publish or re-version them (docs/porting/version-compatibility.md).
+
 on:
   push:
     tags:
@@ -168,145 +175,9 @@ jobs:
               --certificate-identity="https://github.com/$WORKFLOW_REF"
           done
 
-  npm:
-    needs: porting-boundary
-    runs-on: ubuntu-latest
-    # npm publish --provenance signs through Sigstore and needs an OIDC token.
-    permissions:
-      contents: read
-      id-token: write
-    strategy:
-      # One package must not stop the other from being published, and a partial
-      # release is easier to finish than to unpick.
-      fail-fast: false
-      matrix:
-        include:
-          - package: apps/eoas
-            build: true
-          - package: apps/control-center
-            build: false
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24.x"
-          registry-url: "https://registry.npmjs.org"
-
-      # eoas and control-center keep their own semver lineage
-      # (docs/porting/version-compatibility.md): the server tag must
-      # never overwrite a package version with a lower one. A first
-      # server tag of v0.1.0-alpha.1 would otherwise publish
-      # eoas@0.1.0-alpha.1 over the current 2.3.0 (and likewise
-      # downgrade control-center below 0.1.0). Fail closed here,
-      # before any install/build/publish step, so the remedy is a
-      # deliberate decision -- decouple the package from this
-      # tag-driven matrix and publish it on its own cadence, or tag
-      # above the package version -- never a silent downgrade.
-      - name: Guard package version against tag downgrade
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          PACKAGE_DIR: ${{ matrix.package }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const tag = process.env.REF_NAME.replace(/^v/, "");
-            const pkg = JSON.parse(
-              fs.readFileSync(process.env.PACKAGE_DIR + "/package.json", "utf8"),
-            );
-            const parse = (v) => {
-              const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
-              if (!m) return null;
-              return {
-                core: [Number(m[1]), Number(m[2]), Number(m[3])],
-                pre: m[4] ? m[4].split(".") : null,
-              };
-            };
-            const compare = (a, b) => {
-              for (let i = 0; i < 3; i++) {
-                if (a.core[i] !== b.core[i]) return a.core[i] - b.core[i];
-              }
-              if (a.pre === null && b.pre === null) return 0;
-              if (a.pre === null) return 1;
-              if (b.pre === null) return -1;
-              const len = Math.max(a.pre.length, b.pre.length);
-              for (let i = 0; i < len; i++) {
-                if (i >= a.pre.length) return -1;
-                if (i >= b.pre.length) return 1;
-                const x = a.pre[i], y = b.pre[i];
-                if (x === y) continue;
-                const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
-                if (xn && yn) return Number(x) - Number(y);
-                if (xn) return -1;
-                if (yn) return 1;
-                return x < y ? -1 : 1;
-              }
-              return 0;
-            };
-            const tagVersion = parse(tag);
-            const currentVersion = parse(pkg.version);
-            if (tagVersion === null || currentVersion === null) {
-              console.error(
-                "::error::Cannot semver-compare tag " + process.env.REF_NAME +
-                " against " + pkg.name + "@" + pkg.version + "; refusing to publish.",
-              );
-              process.exit(1);
-            }
-            if (compare(tagVersion, currentVersion) < 0) {
-              console.error(
-                "::error::Tag version " + tag + " is below current " +
-                pkg.name + "@" + pkg.version + ". Publishing would downgrade " +
-                "the package; decouple it from the server tag or tag above " +
-                pkg.version + " (docs/porting/version-compatibility.md).",
-              );
-              process.exit(1);
-            }
-            console.log(
-              "Version guard ok: " + pkg.name + " " + pkg.version + " -> " + tag,
-            );
-          '
-
-      # REF_NAME goes through env rather than a ${{ }} interpolation inside the
-      # script: git allows quotes and semicolons in tag names, so interpolating
-      # one straight into the shell would let whoever pushes the tag run
-      # arbitrary commands in this job, which holds the npm publishing identity.
-      - name: Publish NPM package
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          PACKAGE_DIR: ${{ matrix.package }}
-          NEEDS_BUILD: ${{ matrix.build }}
-        run: |
-          cd "$PACKAGE_DIR"
-          VERSION="${REF_NAME#v}"
-          # ci only where a lockfile makes it reproducible; the picker package
-          # has none, and ci refuses to run without one.
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          if [ "$NEEDS_BUILD" = "true" ]; then
-            npm run build
-          fi
-          # Ships TypeScript sources, so the compiler is the only thing standing
-          # between a broken package and everyone who installs it.
-          npm run typecheck --if-present
-          # Fails here rather than on the registry if the files list is wrong,
-          # and prints exactly what a consumer would receive.
-          npm pack --dry-run
-          npm version "$VERSION" --no-git-tag-version
-
-          if echo "$VERSION" | grep -qE '\-(alpha|beta|rc)'; then
-            NPM_TAG=$(echo "$VERSION" | grep -oE '(alpha|beta|rc)')
-            echo "Pre-release detected, publishing with --tag $NPM_TAG"
-            npm publish --access public --provenance --tag "$NPM_TAG"
-          else
-            npm publish --access public --provenance
-          fi
-
   github-release:
     runs-on: ubuntu-latest
-    needs: [sign, npm]
+    needs: [sign]
     permissions:
       contents: write
     steps:
