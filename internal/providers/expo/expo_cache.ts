@@ -3,45 +3,27 @@
 // The expo-provider cache namespace: Expo API lookups only this package
 // reads. Tokens and session secrets are hashed into the keys, never stored.
 //
-// Seam: Go reads internal/cache.GetCache() and internal/version.Version as
-// package state. Neither is importable yet in this base (cache.GetCache is
-// async and needs composition-root init; version.ts is another shard), so
-// the composition root injects both through initExpoProvider below, which
-// also carries the fetch/clock/logger seams the rest of the package uses
-// (expo.ts, history.ts, import.ts). Until init runs, the defaults are the
-// Go zero-build version and no cache (every lookup goes to the network,
-// which is Go's behavior on a cache miss); fetch defaults to the global
-// fetch and the clock to systemClock.
-// TODO(port): replace the injected version/cache with the ported
-// internal/version and internal/cache.GetCache() once those shards land
-// (stage-5 integration). Until then the composition root MUST call
-// initExpoProvider with the real version and cache: without it the
-// defaults below are the Go zero-build version ("development") and no
-// cache, so lookups still work but nothing is memoized and
-// invalidations have nothing to drop. That is a composition bug, not a
-// supported mode; expoProviderInitialized lets the root assert it.
+// Composition: version defaults to internal/version and cache to
+// internal/cache getCache() (resolved lazily per operation, wrapped in
+// SerializingCache), as Go reads both as package state. initExpoProvider
+// overrides either (tests, composition root); an explicit null cache
+// disables caching. Until the composition root initializes the cache,
+// operations read as misses and writes drop — Go's cache-miss behavior,
+// never a fabricated hit.
 
-import type { Cache } from "../../cache/cache.ts";
+import { getCache, type Cache } from "../../cache/cache.ts";
+import { version as buildVersion } from "../../version/version.ts";
+import type { Auth } from "../../types/types.ts";
+
+export type { Auth };
 import { sha256HexOfString } from "../../gostd/crypto_sha256.ts";
 import { systemClock, type Clock } from "../../types/clock.ts";
 
-// Auth mirrors internal/types.Auth (types.ts is another shard; the field
-// shape is the contract other shards code against). A null field is Go's
-// nil *string, distinct from a pointer to "".
-export interface Auth {
-  token: string | null;
-  sessionSecret: string | null;
-}
-
 // FetchLike is the outbound-HTTP seam (PORTING.md section 11): the global
-// fetch by default, a fixture in tests. Redirects follow fetch defaults
-// (follow, up to 20); Go's http.Client follows up to 10 with method
-// rewriting — recorded divergence, see expo.ts makeGraphQLRequest.
-// TODO(port): redirect header handling — fetch strips Authorization on
-// a cross-origin redirect but custom headers (expo-session) may ride
-// along, where Go's client drops sensitive headers outside the
-// original domain tree; record/verify against the runtime fetch
-// before relying on redirects from api.expo.dev
+// fetch by default, a fixture in tests. Callers pass redirect:"manual"
+// and follow redirects themselves with Go http.Client semantics (see
+// followRedirects in expo.ts), so sensitive headers never ride a
+// cross-host redirect the way fetch defaults would let expo-session.
 export type FetchLike = (
   input: string,
   init?: {
@@ -49,6 +31,7 @@ export type FetchLike = (
     headers?: Record<string, string>;
     body?: string;
     signal?: AbortSignal;
+    redirect?: "manual" | "follow" | "error";
   },
 ) => Promise<Response>;
 
@@ -83,7 +66,9 @@ export function expoProviderInitialized(): boolean {
 }
 
 let deps: ResolvedExpoProviderDeps = {
-  version: "development",
+  version: buildVersion,
+  // Constructed lazily on first expoProviderDeps() call: the cache
+  // classes are declared below.
   cache: null,
   fetch: (input, init) => fetch(input, init),
   clock: systemClock,
@@ -96,13 +81,15 @@ let deps: ResolvedExpoProviderDeps = {
 export function initExpoProvider(next: ExpoProviderDeps): void {
   initialized = true;
   deps = {
-    version: next.version ?? "development",
+    version: next.version ?? buildVersion,
     // Wrap the cache so this provider's reads/writes/deletes for one
-    // key run in issue order (see SerializingCache).
+    // key run in issue order (see SerializingCache). Absent an
+    // override, the home cache resolves lazily; explicit null
+    // disables caching.
     cache:
-      next.cache === null || next.cache === undefined
+      next.cache === null
         ? null
-        : new SerializingCache(next.cache),
+        : new SerializingCache(next.cache ?? new LazyHomeCache()),
     fetch: next.fetch ?? ((input, init) => fetch(input, init)),
     clock: next.clock ?? systemClock,
     logPrintf: next.logPrintf ?? ((message) => console.error(message)),
@@ -111,6 +98,9 @@ export function initExpoProvider(next: ExpoProviderDeps): void {
 }
 
 export function expoProviderDeps(): ResolvedExpoProviderDeps {
+  if (!initialized && deps.cache === null) {
+    deps = { ...deps, cache: new SerializingCache(new LazyHomeCache()) };
+  }
   return deps;
 }
 
@@ -123,8 +113,48 @@ export function expoProviderDeps(): ResolvedExpoProviderDeps {
 // one restores the Go ordering without requiring callers to await.
 // Other Cache methods pass through unserialized (this provider does
 // not use them).
-// TODO(port): drop this wrapper if internal/cache grows ordered
-// per-key operations (stage-5 integration)
+// Permanent async-ordering adapter: internal/cache has no ordered
+// per-key operations, and this provider's fire-and-forget
+// invalidations depend on issue order.
+// LazyHomeCache delegates to internal/cache getCache() per operation
+// (Go reads the package-level cache each call, so a cache initialized
+// after provider init is picked up). An uninitialized or null home
+// cache reads as a miss and drops writes: lookups still work, nothing
+// is memoized, and no hit is ever fabricated.
+class LazyHomeCache implements Cache {
+  async #home(): Promise<Cache | null> {
+    try {
+      return await getCache();
+    } catch {
+      return null;
+    }
+  }
+  async get(key: string): Promise<string> {
+    return (await this.#home())?.get(key) ?? "";
+  }
+  async set(key: string, value: string, ttl: number | null): Promise<void> {
+    await (await this.#home())?.set(key, value, ttl);
+  }
+  async delete(key: string): Promise<void> {
+    await (await this.#home())?.delete(key);
+  }
+  async clear(): Promise<void> {
+    await (await this.#home())?.clear();
+  }
+  async tryLock(key: string, ttl: number): Promise<boolean> {
+    return (await this.#home())?.tryLock(key, ttl) ?? false;
+  }
+  async sadd(key: string, members: string[], ttl: number | null): Promise<void> {
+    await (await this.#home())?.sadd(key, members, ttl);
+  }
+  async scard(key: string): Promise<bigint> {
+    return (await this.#home())?.scard(key) ?? 0n;
+  }
+  async incr(key: string, ttl: number): Promise<bigint> {
+    return (await this.#home())?.incr(key, ttl) ?? 0n;
+  }
+}
+
 class SerializingCache implements Cache {
   #inner: Cache;
   #chains = new Map<string, Promise<unknown>>();

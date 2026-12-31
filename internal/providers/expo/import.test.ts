@@ -86,7 +86,7 @@ test("fetchAccountApps rejects an unrecognized token", async () => {
     }),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 400 &&
+      err.statusHint === 400n &&
       err.message === "the Expo API did not recognize this access token",
   );
 });

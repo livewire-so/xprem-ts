@@ -68,7 +68,7 @@ test("fetchServedManifest parses multipart manifest + extensions", async () => {
   );
   assert.equal(served.manifest.launchAsset.key, "bundle");
   assert.equal(
-    served.assetRequestHeaders?.["bundle"]?.["x-token"],
+    served.assetRequestHeaders?.get("bundle")?.get("x-token"),
     "secret",
   );
   assert.deepEqual(served.manifest.expoClientConfig(), { name: "app" });
@@ -119,7 +119,7 @@ test("expoClientConfig nil cases", () => {
   assert.equal(historyManifestExpoClientConfig(null), null);
   assert.equal(new HistoryManifest().expoClientConfig(), null);
   assert.equal(
-    new HistoryManifest({ extra: { expoClient: "nope" } }).expoClientConfig(),
+    new HistoryManifest({ extra: new Map([["expoClient", "nope"]]) }).expoClientConfig(),
     null,
   );
 });
@@ -207,7 +207,7 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
     ),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 400 &&
+      err.statusHint === 400n &&
       err.message === "the Expo API answered: denied",
   );
 
@@ -225,7 +225,7 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
       "app-1",
       10,
     ),
-    (err: unknown) => err instanceof APIError && err.statusHint === 404,
+    (err: unknown) => err instanceof APIError && err.statusHint === 404n,
   );
 
   setup(async () => {
@@ -240,7 +240,7 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
     ),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 502 &&
+      err.statusHint === 502n &&
       err.message.startsWith("could not reach the Expo API:"),
   );
 });
@@ -296,9 +296,10 @@ test("fetchServedManifest wraps empty boundary and body read failures", async ()
 
 test("assetRequestHeaders values must be strings", async () => {
   assert.equal(decodeAssetRequestHeaders(null), null);
-  assert.deepEqual(decodeAssetRequestHeaders({ a: { h: "v" } }), {
-    a: { h: "v" },
-  });
+  assert.deepEqual(
+    decodeAssetRequestHeaders({ a: { h: "v" } }),
+    new Map([["a", new Map([["h", "v"]])]]),
+  );
   assert.throws(
     () => decodeAssetRequestHeaders({ a: { h: 42 } }),
     /not a string/,
@@ -350,7 +351,7 @@ test("fetchUpdateGroups rejects a non-integer limit and bad error message", asyn
       "app-1",
       2.5,
     ),
-    (err: unknown) => err instanceof APIError && err.statusHint === 400,
+    (err: unknown) => err instanceof APIError && err.statusHint === 400n,
   );
   await assert.rejects(
     fetchUpdateGroups(
@@ -359,7 +360,7 @@ test("fetchUpdateGroups rejects a non-integer limit and bad error message", asyn
       "app-1",
       Number.NaN,
     ),
-    (err: unknown) => err instanceof APIError && err.statusHint === 400,
+    (err: unknown) => err instanceof APIError && err.statusHint === 400n,
   );
 
   setup(
@@ -377,7 +378,7 @@ test("fetchUpdateGroups rejects a non-integer limit and bad error message", asyn
     ),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 502 &&
+      err.statusHint === 502n &&
       err.message.startsWith("could not reach the Expo API:"),
   );
 });

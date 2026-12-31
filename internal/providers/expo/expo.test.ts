@@ -517,3 +517,42 @@ test("invalidation is ordered before later reads and writes", async () => {
   );
   assert.equal(calls, 2, "fresh value must still be cached after the delete lands");
 });
+
+test("strict envelope decode: wrong-typed field is a decode error", async () => {
+  const { asString, asArray, asRecord, followRedirects, goJsonMarshal } =
+    await import("./expo.ts");
+  assert.throws(() => asString(42), /cannot unmarshal number into string/);
+  assert.throws(() => asArray({}), /cannot unmarshal object into slice/);
+  assert.throws(() => asRecord([1]), /cannot unmarshal array into struct/);
+  assert.equal(asString(null), "");
+  assert.deepEqual(asArray(undefined), []);
+  // Go float formatting via gostd encoder.
+  assert.equal(goJsonMarshal({ n: 1e21 }), '{"n":1e+21}');
+  assert.equal(goJsonMarshal({ n: 0.0000001 }), '{"n":1e-7}');
+  assert.equal(goJsonMarshal({ n: 100 }), '{"n":100}');
+  // Redirect: cross-host strips sensitive headers, 302 POST -> GET.
+  const seen: { url: string; method: string; headers: Record<string, string> }[] = [];
+  const resp = await followRedirects(
+    async (input, init) => {
+      seen.push({ url: input, method: init.method, headers: init.headers });
+      if (seen.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://other.example/x" },
+        });
+      }
+      return new Response("ok", { status: 200 });
+    },
+    "https://api.expo.dev/graphql",
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer t", "Expo-Session": "s" },
+      body: "{}",
+      signal: new AbortController().signal,
+    },
+  );
+  assert.equal(resp.status, 200);
+  assert.equal(seen[1].method, "GET");
+  assert.equal(seen[1].headers["Authorization"], undefined);
+  assert.equal(seen[1].headers["Expo-Session"], undefined);
+});
