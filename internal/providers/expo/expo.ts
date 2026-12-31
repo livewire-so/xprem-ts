@@ -39,6 +39,10 @@ import { jsonQuote, jsonUnmarshal } from "../../gostd/encoding_json.ts";
 import { sprintf } from "../../gostd/fmt.ts";
 import { stringFromUtf8, trimSpace, utf8Bytes } from "../../gostd/strings.ts";
 import { PortError } from "../../types/errors.ts";
+import { decodeChannelResolution, marshalChannelResolution } from "../../types/types.marshal.ts";
+import { ChannelResolution } from "../../types/types.ts";
+
+export { ChannelResolution };
 import {
   appNameCacheKey,
   appNameCacheTTLSeconds,
@@ -95,18 +99,6 @@ export class RawBranchMapping {
   data: { branchId: string; branchMappingLogic: string }[] | null = null;
 
   constructor(init?: Partial<RawBranchMapping>) {
-    Object.assign(this, init);
-  }
-}
-
-// ChannelResolution mirrors internal/types.ChannelResolution (types.ts is
-// another shard; rollout is never set by this provider).
-export class ChannelResolution {
-  id = "";
-  branchName = "";
-  rollout: unknown = null;
-
-  constructor(init?: Partial<ChannelResolution>) {
     Object.assign(this, init);
   }
 }
@@ -492,7 +484,8 @@ export async function fetchUserAccountInformations(
     const [account, ok] = await getJson(
       deps.cache,
       cacheKey,
-      decodeUserAccount,
+      // Generated pair awaits anonymous-struct support in the generator.
+      (bytes) => decodeUserAccount(jsonUnmarshal(bytes)),
     );
     if (ok && account !== null) {
       return account;
@@ -732,24 +725,6 @@ export function plainMappingBranchId(mapping: RawBranchMapping): string {
     }
   }
   return "";
-}
-
-function decodeChannelResolution(value: unknown): ChannelResolution {
-  const record = asRecord(value);
-  return new ChannelResolution({
-    id: asString(record["id"]),
-    branchName: asString(record["branchName"]),
-    rollout: record["rollout"] ?? null,
-  });
-}
-
-function marshalChannelResolution(resolution: ChannelResolution): string {
-  // Go marshals the struct with omitempty on rollout; this provider never
-  // sets it, so the cached payload is id+branchName only.
-  return JSON.stringify({
-    id: resolution.id,
-    branchName: resolution.branchName,
-  });
 }
 
 export async function fetchChannelMapping(

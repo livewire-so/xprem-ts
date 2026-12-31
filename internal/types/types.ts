@@ -552,11 +552,35 @@ export class RuntimeVersionWithStats {
 // as null and a non-nil reader is an unsupported-type error, where
 // Go would encode the dynamic value. CreatedAt encodes normally.
 export class BucketFile {
-  reader: ReadableStream<Uint8Array> | null = null;
-  createdAt: bigint = zeroTime;
+  reader: ReadableStream<Uint8Array> | null;
+  createdAt: bigint;
+  readonly #closeOnce: (() => Promise<void>) | undefined;
+  #closing?: Promise<void>;
 
-  constructor(init?: Partial<BucketFile>) {
-    Object.assign(this, init);
+  constructor(init?: Partial<BucketFile>, closeOnce?: () => Promise<void>) {
+    this.reader = init?.reader ?? null;
+    this.createdAt = init?.createdAt ?? zeroTime;
+    this.#closeOnce = closeOnce;
+  }
+
+  // Share the first outcome, including failures. A descriptor close
+  // runs even while locked. Only the lock holder can cancel a locked
+  // stream, so skip that cancel and never retry it after unlock.
+  close(): Promise<void> {
+    if (this.#closing === undefined) {
+      if (this.#closeOnce !== undefined) {
+        this.#closing = Promise.resolve().then(this.#closeOnce);
+      } else {
+        const reader = this.reader;
+        this.#closing = reader === null || reader.locked
+          ? Promise.resolve()
+          : reader.cancel();
+      }
+      // A floated close() must not become an unhandled rejection;
+      // awaiters still observe the failure through the returned promise.
+      this.#closing.catch(() => {});
+    }
+    return this.#closing;
   }
 }
 

@@ -29,13 +29,10 @@ import { initCache, resetCacheForTest } from "../cache/cache.ts";
 import { FakeClock } from "../types/clock.ts";
 import { zeroTime } from "../gostd/time.ts";
 import { errorsIs } from "../types/errors.ts";
-import {
-  UploadRequest,
-  type BucketFile as StoreBucketFile,
-  type Store,
-} from "../objectstore/store.ts";
+import { UploadRequest, type Store } from "../objectstore/store.ts";
 import {
   Asset,
+  BucketFile,
   ConfigFile,
   ShapedAsset,
   Update,
@@ -87,17 +84,13 @@ class FakeStore implements Store {
   async get(
     _ctx: AbortSignal,
     key: string,
-  ): Promise<StoreBucketFile | null> {
+  ): Promise<BucketFile | null> {
     const found = this.objects.get(key);
     if (found === undefined) return null;
-    const reader = bytesReader(found.bytes);
-    return {
-      reader,
+    return new BucketFile({
+      reader: bytesReader(found.bytes),
       createdAt: found.createdAt,
-      close: async () => {
-        await reader.cancel().catch(() => {});
-      },
-    };
+    });
   }
   async put(_ctx: AbortSignal, key: string, body: ReadableStream<Uint8Array>) {
     const bytes = await readAllBytes(body);

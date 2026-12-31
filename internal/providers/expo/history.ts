@@ -599,7 +599,7 @@ export async function fetchUpdateGroups(
     // Go's limit is an int; a fractional or non-finite value is a
     // caller bug, never silently truncated into the GraphQL variable.
     throw new APIError({
-      statusHint: 400,
+      statusHint: 400n,
       messageText: "limit must be an integer",
     });
   }
@@ -624,7 +624,7 @@ export async function fetchUpdateGroups(
     );
   } catch (err) {
     throw new APIError({
-      statusHint: 502,
+      statusHint: 502n,
       messageText: sprintf(
         "could not reach the Expo API: %v",
         errorMessage(err),
@@ -638,7 +638,7 @@ export async function fetchUpdateGroups(
   const byId = asRecord(dataAppById(resp));
   if (asString(byId["id"]) === "") {
     throw new APIError({
-      statusHint: 404,
+      statusHint: 404n,
       messageText:
         "this Expo project does not exist or is not accessible with this access token",
     });

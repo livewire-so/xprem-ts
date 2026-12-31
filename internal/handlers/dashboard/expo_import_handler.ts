@@ -269,7 +269,7 @@ export function renderExpoImportError(
   const expoErr = errorsAs(err, APIError);
   if (expoErr !== null) {
     const { status, message } = typedErrorStatusMessage(
-      expoErr.statusHint,
+      Number(expoErr.statusHint),
       expoErr.messageText,
       "An internal error occurred while importing the app.",
     );

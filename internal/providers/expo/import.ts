@@ -5,6 +5,7 @@
 import { isTestMode } from "../../../config/config.ts";
 import { getJson, setJson } from "../../cache/json.ts";
 import { sprintf } from "../../gostd/fmt.ts";
+import { jsonDecode } from "../../gostd/encoding_json.ts";
 import { PortError } from "../../types/errors.ts";
 import {
   asArray,
@@ -15,6 +16,7 @@ import {
   makeGraphQLRequest,
   type Auth,
 } from "./expo.ts";
+import { accountAppsJsonFields, decodeProjectStructure, marshalAccountApps, marshalProjectStructure } from "./import.marshal.ts";
 import {
   accountAppsCacheKey,
   accountAppsCacheTTLSeconds,
@@ -29,13 +31,21 @@ import {
 // Error.message, so the raw field is messageText (PORTING.md section 1
 // collision rule c) and message carries the same text.
 export class APIError extends PortError {
-  statusHint = 0;
-  messageText = "";
+  statusHint = 0n;
+
+  // Accessor, not a field: the D-21 generated pair reads/writes the Go
+  // Message field as `message`, so messageText must alias it exactly.
+  get messageText(): string {
+    return this.message;
+  }
+
+  set messageText(value: string) {
+    this.message = value;
+  }
 
   constructor(init?: Partial<APIError>) {
     super(init?.messageText ?? "");
     Object.assign(this, init);
-    this.message = this.messageText;
   }
 }
 
@@ -52,7 +62,7 @@ export function decodeGraphQLErrors(resp: unknown): GraphQLErrors {
   // never degrade to an empty message or an empty error list.
   if (!Array.isArray(errors)) {
     throw new APIError({
-      statusHint: 502,
+      statusHint: 502n,
       messageText:
         "could not reach the Expo API: json: cannot unmarshal into GraphQL errors: errors is not an array",
     });
@@ -61,7 +71,7 @@ export function decodeGraphQLErrors(resp: unknown): GraphQLErrors {
     const message = asRecord(entry)["message"];
     if (typeof message !== "string") {
       throw new APIError({
-        statusHint: 502,
+        statusHint: 502n,
         messageText:
           "could not reach the Expo API: json: cannot unmarshal into GraphQL errors: message is not a string",
       });
@@ -77,7 +87,7 @@ export function apiErrorFromGraphQLErrors(
     return null;
   }
   return new APIError({
-    statusHint: 400,
+    statusHint: 400n,
     messageText: "the Expo API answered: " + errs[0].message,
   });
 }
@@ -143,33 +153,6 @@ function decodeImportableApp(value: unknown): ImportableApp {
   });
 }
 
-function decodeAccountAppsList(value: unknown): AccountApps[] {
-  return asArray(value).map((entry) => {
-    const record = asRecord(entry);
-    return new AccountApps({
-      accountId: asString(record["accountId"]),
-      accountName: asString(record["accountName"]),
-      apps: Array.isArray(record["apps"])
-        ? record["apps"].map(decodeImportableApp)
-        : null,
-    });
-  });
-}
-
-function marshalAccountAppsList(accounts: AccountApps[]): string {
-  return JSON.stringify(
-    accounts.map((account) => ({
-      accountId: account.accountId,
-      accountName: account.accountName,
-      apps: account.apps?.map((app) => ({
-        id: app.id,
-        name: app.name,
-        fullName: app.fullName,
-      })),
-    })),
-  );
-}
-
 // fetchAccountApps lists the apps of every account the token can act for.
 // Cached per credential: large accounts page through the Expo API.
 export async function fetchAccountApps(
@@ -182,7 +165,9 @@ export async function fetchAccountApps(
     const [accounts, ok] = await getJson(
       deps.cache,
       accountAppsCacheKey(fingerprint),
-      decodeAccountAppsList,
+      (bytes) => jsonDecode(bytes, (d) =>
+        d.readSlice(null, "[]expo.AccountApps", () => new AccountApps(),
+          (d, current) => d.readStruct(current, "AccountApps", "expo.AccountApps", accountAppsJsonFields))),
     );
     if (ok && accounts !== null) {
       return accounts;
@@ -195,7 +180,7 @@ export async function fetchAccountApps(
       accountAppsCacheKey(fingerprint),
       accounts,
       accountAppsCacheTTLSeconds,
-      marshalAccountAppsList,
+      (value) => "[" + value.map(marshalAccountApps).join(",") + "]",
     );
   }
   return accounts;
@@ -240,7 +225,7 @@ async function fetchAccountAppsUncached(
       );
     } catch (err) {
       throw new APIError({
-        statusHint: 502,
+        statusHint: 502n,
         messageText: sprintf(
           "could not reach the Expo API: %v",
           errorMessage(err),
@@ -254,7 +239,7 @@ async function fetchAccountAppsUncached(
     const me = asRecord(asRecord(asRecord(resp)["data"])["me"]);
     if (asString(me["id"]) === "") {
       throw new APIError({
-        statusHint: 400,
+        statusHint: 400n,
         messageText: "the Expo API did not recognize this access token",
       });
     }
@@ -284,45 +269,6 @@ async function fetchAccountAppsUncached(
     }
   }
   return ordered;
-}
-
-function decodeProjectStructure(value: unknown): ProjectStructure {
-  const record = asRecord(value);
-  return new ProjectStructure({
-    name: asString(record["Name"]),
-    branches: Array.isArray(record["Branches"])
-      ? record["Branches"].map(asString)
-      : null,
-    channels: Array.isArray(record["Channels"])
-      ? record["Channels"].map((entry) => {
-          const channel = asRecord(entry);
-          return new ImportChannel({
-            name: asString(channel["Name"]),
-            branchName:
-              typeof channel["BranchName"] === "string"
-                ? channel["BranchName"]
-                : null,
-            unresolvedBranchId: asString(channel["UnresolvedBranchID"]),
-          });
-        })
-      : null,
-  });
-}
-
-function marshalProjectStructure(structure: ProjectStructure): string {
-  // Go marshals the struct by field name (no json tags on
-  // ProjectStructure/ImportChannel): Name, Branches, Channels with
-  // BranchName null when unmapped. The cache payload is version-keyed,
-  // so only this package reads it.
-  return JSON.stringify({
-    Name: structure.name,
-    Branches: structure.branches,
-    Channels: structure.channels?.map((channel) => ({
-      Name: channel.name,
-      BranchName: channel.branchName,
-      UnresolvedBranchID: channel.unresolvedBranchId,
-    })),
-  });
 }
 
 // Cached per (credential, project): PreviewImport and ImportApp both read
@@ -397,7 +343,7 @@ async function fetchProjectStructureUncached(
     );
   } catch (err) {
     throw new APIError({
-      statusHint: 502,
+      statusHint: 502n,
       messageText: sprintf(
         "could not reach the Expo API: %v",
         errorMessage(err),
@@ -411,7 +357,7 @@ async function fetchProjectStructureUncached(
   const byId = asRecord(dataAppById(resp));
   if (asString(byId["id"]) === "") {
     throw new APIError({
-      statusHint: 404,
+      statusHint: 404n,
       messageText:
         "this Expo project does not exist or is not accessible with this access token",
     });
