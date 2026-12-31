@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  Base64CorruptInputError,
+  JsonDecoder,
+  JsonStreamDecoder,
   JsonSyntaxError,
   JsonUnmarshalTypeError,
+  errJsonEOF,
+  errJsonUnexpectedEOF,
   jsonCompactRaw,
   jsonDecode,
   jsonEncodeStringMap,
@@ -102,7 +107,7 @@ class Inner {
 }
 
 const innerFields: JsonField<Inner>[] = [
-  { name: "a", decode: (d, t) => { t.a = d.readInt(t.a, "int", 64); } },
+  { name: "a", decode: (d, t) => { t.a = d.readInt(t.a, "int32", 32); } },
   { name: "b", decode: (d, t) => { t.b = d.readString(t.b); } },
 ];
 
@@ -147,15 +152,15 @@ const sFields: JsonField<S>[] = [
   {
     name: "nums",
     decode: (d, t) => {
-      t.nums = d.readSlice(t.nums, "[]int", () => 0,
-        (d, cur) => d.readInt(cur, "int", 64));
+      t.nums = d.readSlice(t.nums, "[]int32", () => 0,
+        (d, cur) => d.readInt(cur, "int32", 32));
     },
   },
   {
     name: "m",
     decode: (d, t) => {
-      t.m = d.readMap(t.m, "map[string]int", () => 0,
-        (d, cur) => d.readInt(cur, "int", 64));
+      t.m = d.readMap(t.m, "map[string]int32", () => 0,
+        (d, cur) => d.readInt(cur, "int32", 32));
     },
   },
   {
@@ -168,7 +173,7 @@ const sFields: JsonField<S>[] = [
   {
     name: "p",
     decode: (d, t) => {
-      t.p = d.readPointer(t.p, () => 0, (d, cur) => d.readInt(cur, "int", 64));
+      t.p = d.readPointer(t.p, () => 0, (d, cur) => d.readInt(cur, "int32", 32));
     },
   },
   {
@@ -181,7 +186,7 @@ const sFields: JsonField<S>[] = [
   { name: "raw", decode: (d, t) => { t.raw = d.readRaw(t.raw); } },
   { name: "bytes", decode: (d, t) => { t.bytes = d.readBytes(t.bytes); } },
   { name: "any", decode: (d, t) => { t.any = d.readAny(t.any); } },
-  { name: "q", decode: (d, t) => { t.q = d.readQuotedInt(t.q, "int", 64); } },
+  { name: "q", decode: (d, t) => { t.q = d.readQuotedInt(t.q, "int32", 32); } },
 ];
 
 function decodeS(
@@ -244,10 +249,10 @@ test("syntax errors carry Go message and byte offset", () => {
     ['"abc', "unexpected end of JSON input", 4],
     ['"a\\x"', "invalid character 'x' in string escape code", 4],
     ['"a\\', "invalid character ' ' in string escape code", 3],
-    ['"a\\u12"', "invalid character '\\\"' in \\u hexadecimal character escape", 7],
+    ['"a\\u12"', "invalid character '\"' in \\u hexadecimal character escape", 7],
     ['"a\\u12zz"', "invalid character 'z' in \\u hexadecimal character escape", 7],
     ['"a\x01b"', "invalid character '\\x01' in string literal", 3],
-    ['{"a":1 "b":2}', "invalid character '\\\"' after object key:value pair", 8],
+    ['{"a":1 "b":2}', "invalid character '\"' after object key:value pair", 8],
     ["[1 2]", "invalid character '2' after array element", 4],
     ["[truee]", "invalid character 'e' after array element", 6],
     ["{,}", "invalid character ',' looking for beginning of object key string", 2],
@@ -323,12 +328,12 @@ test("type errors: Go message, fields, offset; decoding continues", () => {
     ['{"ok":1}', "json: cannot unmarshal number into Go struct field S.ok of type bool", "S", "ok", 7],
     ['{"inner":1}', "json: cannot unmarshal number into Go struct field S.inner of type main.Inner", "S", "inner", 10],
     ['{"items":{}}', "json: cannot unmarshal object into Go struct field S.items of type []main.Inner", "S", "items", 10],
-    ['{"m":[]}', "json: cannot unmarshal array into Go struct field S.m of type map[string]int", "S", "m", 6],
-    ['{"inner":{"a":"x"}}', "json: cannot unmarshal string into Go struct field Inner.inner.a of type int", "Inner", "inner.a", 17],
-    ['{"items":[{"a":"x"}]}', "json: cannot unmarshal string into Go struct field Inner.items.a of type int", "Inner", "items.a", 18],
-    ['{"nums":["x",2]}', "json: cannot unmarshal string into Go struct field S.nums of type int", "S", "nums", 12],
-    ['{"m":{"k":"x"}}', "json: cannot unmarshal string into Go struct field S.m of type int", "S", "m", 13],
-    ['{"p":"x"}', "json: cannot unmarshal string into Go struct field S.p of type int", "S", "p", 8],
+    ['{"m":[]}', "json: cannot unmarshal array into Go struct field S.m of type map[string]int32", "S", "m", 6],
+    ['{"inner":{"a":"x"}}', "json: cannot unmarshal string into Go struct field Inner.inner.a of type int32", "Inner", "inner.a", 17],
+    ['{"items":[{"a":"x"}]}', "json: cannot unmarshal string into Go struct field Inner.items.a of type int32", "Inner", "items.a", 18],
+    ['{"nums":["x",2]}', "json: cannot unmarshal string into Go struct field S.nums of type int32", "S", "nums", 12],
+    ['{"m":{"k":"x"}}', "json: cannot unmarshal string into Go struct field S.m of type int32", "S", "m", 13],
+    ['{"p":"x"}', "json: cannot unmarshal string into Go struct field S.p of type int32", "S", "p", 8],
     ['{"bytes":1}', "json: cannot unmarshal number into Go struct field S.bytes of type []uint8", "S", "bytes", 10],
     ['{"any":1e999}', "json: cannot unmarshal number 1e999 into Go struct field S.any of type float64", "S", "any", 13],
   ];
@@ -554,31 +559,31 @@ test("quoted (,string) readers", () => {
   assert.equal(decodeS('{"q":null}').q, 0);
   assert.equal(
     catchErr(() => decodeS('{"q":"x"}')).message,
-    'json: invalid use of ,string struct tag, trying to unmarshal "x" into int',
+    'json: invalid use of ,string struct tag, trying to unmarshal "x" into int32',
   );
   assert.equal(
     catchErr(() => decodeS('{"q":1}')).message,
-    "json: invalid use of ,string struct tag, trying to unmarshal unquoted value into int",
+    "json: invalid use of ,string struct tag, trying to unmarshal unquoted value into int32",
   );
   assert.equal(
     catchErr(() => decodeS('{"q":""}')).message,
-    'json: invalid use of ,string struct tag, trying to unmarshal "" into int',
+    'json: invalid use of ,string struct tag, trying to unmarshal "" into int32',
   );
   assert.equal(
     catchErr(() => decodeS('{"q":" 12 "}')).message,
-    'json: invalid use of ,string struct tag, trying to unmarshal " 12 " into int',
+    'json: invalid use of ,string struct tag, trying to unmarshal " 12 " into int32',
   );
   assert.equal(
     catchErr(() => decodeS('{"q":"1.5"}')).message,
-    "json: cannot unmarshal number 1.5 into Go struct field S.q of type int",
+    "json: cannot unmarshal number 1.5 into Go struct field S.q of type int32",
   );
   assert.equal(
     catchErr(() => decodeS('{"q":"12x"}')).message,
-    "json: cannot unmarshal number 12x into Go struct field S.q of type int",
+    "json: cannot unmarshal number 12x into Go struct field S.q of type int32",
   );
   assert.equal(
     catchErr(() => decodeS('{"q":"\\"x\\""}')).message,
-    "json: cannot unmarshal string into Go struct field S.q of type int",
+    "json: cannot unmarshal string into Go struct field S.q of type int32",
   );
   class Q { b = ""; c = false; d = 0; e = 0n; }
   const qFields: JsonField<Q>[] = [
@@ -620,20 +625,20 @@ test("unknown fields: skipped, or recorded under disallowUnknownFields", () => {
 });
 
 test("int-key maps", () => {
-  class T { m: Map<number, string> | null = null; }
+  class T { m: Map<bigint, string> | null = null; }
   const fields: JsonField<T>[] = [
     {
       name: "m",
       decode: (d, t) => {
-        t.m = d.readIntKeyMap(t.m, "map[int]string", "int", 64, () => "",
+        t.m = d.readBigIntKeyMap(t.m, "map[int]string", "int", true, () => "",
           (d, cur) => d.readString(cur));
       },
     },
   ];
   const decodeT = (input: string) => jsonDecode(utf8Bytes(input),
     (d) => d.readStruct(new T(), "T", "main.T", fields));
-  assert.deepEqual([...(decodeT('{"m":{"1":"a","-2":"b"}}').m as Map<number, string>)],
-    [[1, "a"], [-2, "b"]]);
+  assert.deepEqual([...(decodeT('{"m":{"1":"a","-2":"b"}}').m as Map<bigint, string>)],
+    [[1n, "a"], [-2n, "b"]]);
   const err = catchAs(JsonUnmarshalTypeError, () => decodeT('{"m":{"x":"b"}}'));
   assert.equal(
     err.message,
@@ -648,4 +653,755 @@ test("compact raw carries Go scanner message", () => {
     "json: error calling MarshalJSON for type json.RawMessage: " +
       "invalid character 'n' looking for beginning of object key string",
   );
+});
+
+// --- S3a adversarial-review fix goldens ---
+// Expected values/messages/offsets below were produced by running
+// Go's encoding/json (go1.26) on the same inputs.
+
+class Q {
+  i = 0;
+  u = 0n;
+  f = 0;
+  b = false;
+  s = "";
+  pi: number | null = null;
+  ps: string | null = null;
+  name = "";
+}
+
+const qFields: JsonField<Q>[] = [
+  { name: "i", decode: (d, t) => { t.i = d.readQuotedInt(t.i, "int", 32); } },
+  { name: "u", decode: (d, t) => { t.u = d.readQuotedUint64(t.u); } },
+  { name: "f", decode: (d, t) => { t.f = d.readQuotedFloat(t.f, "float64", 64); } },
+  { name: "b", decode: (d, t) => { t.b = d.readQuotedBool(t.b); } },
+  { name: "s", decode: (d, t) => { t.s = d.readQuotedString(t.s); } },
+  { name: "pi", decode: (d, t) => { t.pi = d.readQuotedPointerInt(t.pi, "int", 32); } },
+  { name: "ps", decode: (d, t) => { t.ps = d.readQuotedPointerString(t.ps); } },
+  { name: "name", decode: (d, t) => { t.name = d.readString(t.name); } },
+];
+
+function decodeQ(input: string, existing?: Q, options?: JsonDecodeOptions): Q {
+  const target = existing ?? new Q();
+  return jsonDecode(
+    utf8Bytes(input),
+    (d) => d.readStruct(target, "Q", "main.Q", qFields),
+    options,
+  );
+}
+
+test("quoted content invalid use aborts and supersedes recorded error", () => {
+  const q = new Q();
+  const err = catchErr(() =>
+    decodeQ('{"name":1,"i":"x","s":"\\"after\\""}', q));
+  assert.equal(
+    err.message,
+    'json: invalid use of ,string struct tag, trying to unmarshal "x" into int',
+  );
+  assert.equal(q.s, ""); // later field not decoded: abort
+  // Supersedes an unknown-field recorded error too.
+  const err2 = catchErr(() =>
+    decodeQ('{"zzz":1,"i":"x"}', new Q(), { disallowUnknownFields: true }));
+  assert.match(err2.message, /invalid use of ,string/);
+  // Content type errors and unquoted values record and continue;
+  // the first recorded error wins.
+  const q2 = new Q();
+  const err3 = catchErr(() => decodeQ('{"i":"1.5","name":"after"}', q2));
+  assert.equal(
+    err3.message,
+    "json: cannot unmarshal number 1.5 into Go struct field Q.i of type int",
+  );
+  assert.equal(q2.name, "after");
+  const q3 = new Q();
+  const err4 = catchErr(() =>
+    decodeQ('{"name":1,"i":12,"s":"\\"after\\""}', q3));
+  assert.equal(
+    err4.message,
+    "json: cannot unmarshal number into Go struct field Q.name of type string",
+  );
+  assert.equal(q3.s, "after");
+});
+
+test("quoted null content is a no-op; pointer quoted clears", () => {
+  const q = new Q();
+  q.i = 7; q.f = 9; q.b = true; q.s = "pre"; q.pi = 7; q.ps = "pre";
+  decodeQ(
+    '{"i":"null","f":"null","b":"null","s":"null","pi":"null","ps":"null"}',
+    q,
+  );
+  assert.equal(q.i, 7);
+  assert.equal(q.f, 9);
+  assert.equal(q.b, true);
+  assert.equal(q.s, "pre");
+  assert.equal(q.pi, null); // pointer clears on "null" content
+  assert.equal(q.ps, null);
+  q.pi = 7;
+  decodeQ('{"pi":null}', q);
+  assert.equal(q.pi, null);
+});
+
+test("quoted float uses Go ParseFloat grammar", () => {
+  const ok: Array<[string, number]> = [
+    ['{"f":"0x1p4"}', 16],
+    ['{"f":"0x1.8p1"}', 3],
+    ['{"f":"-0x1p4"}', -16],
+    ['{"f":"0x_1p4"}', 16],
+    ['{"f":"1_000"}', 1000],
+    ['{"f":"1_000.5"}', 1000.5],
+    ['{"f":"1_0e1_0"}', 1e11],
+    ['{"f":"0x1p1_0"}', 1024],
+    ['{"f":"-inf"}', -Infinity],
+    ['{"f":"-Infinity"}', -Infinity],
+    ['{"f":"5."}', 5],
+    ['{"f":"01.5"}', 1.5],
+    ['{"f":"1e-999"}', 0],
+  ];
+  for (const [input, expected] of ok) {
+    assert.equal(decodeQ(input).f, expected, input);
+  }
+  const invalidUse = [
+    '{"f":"+Inf"}', '{"f":"Infinity"}', '{"f":"nan"}', '{"f":".5"}',
+    '{"f":"+1.5"}', '{"f":"_1000"}',
+  ];
+  for (const input of invalidUse) {
+    assert.match(catchErr(() => decodeQ(input)).message,
+      /invalid use of ,string/, input);
+  }
+  const typeErr = [
+    '{"f":"0x10"}', '{"f":"0x1.8"}', '{"f":"1000_"}', '{"f":"1__000"}',
+    '{"f":"1_.5"}', '{"f":"1._5"}', '{"f":"1.5e_10"}', '{"f":"-nan"}',
+    '{"f":"1e999"}', '{"f":"0b101"}',
+  ];
+  for (const input of typeErr) {
+    assert.match(catchErr(() => decodeQ(input)).message,
+      /cannot unmarshal number .* into Go struct field Q\.f of type float64/,
+      input);
+  }
+});
+
+test("quoted int/bool/string content classification", () => {
+  assert.equal(decodeQ('{"i":"012"}').i, 12);
+  assert.equal(decodeQ('{"i":"-0"}').i, 0);
+  for (const input of ['{"i":"+12"}', '{"u":"+1"}', '{"b":"1"}',
+    '{"s":"123"}', '{"i":"\\"x"}', '{"b":"\\"x"}', '{"s":"\\"x"}']) {
+    assert.match(catchErr(() => decodeQ(input)).message,
+      /invalid use of ,string/, input);
+  }
+  for (const input of ['{"i":"0x10"}', '{"i":"1_000"}', '{"u":"-0"}',
+    '{"u":"-1"}']) {
+    assert.match(catchErr(() => decodeQ(input)).message,
+      /cannot unmarshal number/, input);
+  }
+});
+
+test("quoted pointer allocation timing and goType", () => {
+  // Content present: allocate before judging, abort leaves non-nil.
+  const q = new Q();
+  const err = catchErr(() => decodeQ('{"pi":"x","name":"after"}', q));
+  assert.equal(
+    err.message,
+    'json: invalid use of ,string struct tag, trying to unmarshal "x" into int',
+  );
+  assert.equal(q.pi, 0);
+  assert.equal(q.name, ""); // aborted
+  // Unquoted: no allocation, error names the pointer type, continues.
+  const q2 = new Q();
+  const err2 = catchErr(() => decodeQ('{"pi":12,"name":"after"}', q2));
+  assert.equal(
+    err2.message,
+    "json: invalid use of ,string struct tag, trying to unmarshal unquoted value into *int",
+  );
+  assert.equal(q2.pi, null);
+  assert.equal(q2.name, "after");
+  // Content type error: allocated, names pointee type, continues.
+  const q3 = new Q();
+  const err3 = catchErr(() => decodeQ('{"pi":"1.5","name":"after"}', q3));
+  assert.equal(
+    err3.message,
+    "json: cannot unmarshal number 1.5 into Go struct field Q.pi of type int",
+  );
+  assert.equal(q3.pi, 0);
+  assert.equal(q3.name, "after");
+  // String pointer allocates on invalid content too.
+  const q4 = new Q();
+  catchErr(() => decodeQ('{"ps":"hi"}', q4));
+  assert.equal(q4.ps, "");
+  assert.equal(decodeQ('{"pi":"12","ps":"\\"hi\\""}').pi, 12);
+});
+
+test("deep nesting: 5000 slices and 2000 recursive structs", () => {
+  const depth = 5000;
+  const input = "[".repeat(depth) + "1" + "]".repeat(depth);
+  const deepReader = (d: JsonDecoder, cur: unknown): unknown =>
+    d.peekKind() === "array"
+      ? d.readSlice(cur as unknown[] | null, "[]int32", () => null,
+          (d2, c) => deepReader(d2, c))
+      : d.readInt((cur as number | null) ?? 0, "int32", 32);
+  const out = jsonDecode(utf8Bytes(input), (d) => deepReader(d, null));
+  let node: unknown = out;
+  let levels = 0;
+  while (Array.isArray(node)) {
+    levels++;
+    node = node[0];
+  }
+  assert.equal(levels, depth);
+  assert.equal(node, 1);
+
+  class Node {
+    next: Node | null = null;
+    v = 0;
+  }
+  const nodeFields: JsonField<Node>[] = [
+    {
+      name: "next",
+      decode: (d, t) => {
+        t.next = d.readPointer(t.next, () => new Node(),
+          (d2, cur) => d2.readStruct(cur, "Node", "main.Node", nodeFields));
+      },
+    },
+    { name: "v", decode: (d, t) => { t.v = d.readInt(t.v, "int32", 32); } },
+  ];
+  const structDepth = 2000;
+  const structInput =
+    '{"next":'.repeat(structDepth) + '{"v":42}' + "}".repeat(structDepth);
+  const root = new Node();
+  jsonDecode(utf8Bytes(structInput),
+    (d) => d.readStruct(root, "Node", "main.Node", nodeFields));
+  let cur: Node | null = root;
+  let hops = 0;
+  while (cur !== null && cur.next !== null) {
+    cur = cur.next;
+    hops++;
+  }
+  assert.equal(hops, structDepth);
+  assert.equal(cur?.v, 42);
+});
+
+test("slice backing capacity survives shrink and regrow", () => {
+  const s = new S();
+  s.items = [
+    Object.assign(new Inner(), { a: 1, b: "x" }),
+    Object.assign(new Inner(), { a: 2, b: "y" }),
+    Object.assign(new Inner(), { a: 3, b: "z" }),
+  ];
+  decodeS('{"items":[{"a":9}]}', s);
+  assert.equal(s.items?.length, 1);
+  decodeS('{"items":[{"a":7},{"a":8}]}', s);
+  // Element 1 merges into the capacity element {a:2,b:"y"}.
+  assert.deepEqual({ ...(s.items as Inner[])[1] }, { a: 8, b: "y" });
+
+  // Same within one input via duplicate keys.
+  const s2 = decodeS(
+    '{"items":[{"a":1,"b":"x"},{"a":2,"b":"y"}],"items":[{"a":9}],' +
+      '"items":[{"a":7},{}]}',
+  );
+  assert.deepEqual({ ...(s2.items as Inner[])[1] }, { a: 2, b: "y" });
+
+  // Empty array discards capacity and identity; null too.
+  const s3 = new S();
+  const backing = [
+    Object.assign(new Inner(), { a: 1, b: "x" }),
+    Object.assign(new Inner(), { a: 2, b: "y" }),
+  ];
+  s3.items = backing;
+  decodeS('{"items":[]}', s3);
+  assert.notEqual(s3.items, backing);
+  decodeS('{"items":[{"a":9},{}]}', s3);
+  assert.deepEqual({ ...(s3.items as Inner[])[1] }, { a: 0, b: "" });
+  const s4 = decodeS(
+    '{"items":[{"a":1,"b":"x"},{"a":2,"b":"y"}],"items":null,' +
+      '"items":[{"a":9},{}]}',
+  );
+  assert.deepEqual({ ...(s4.items as Inner[])[1] }, { a: 0, b: "" });
+
+  // Scalar capacity element survives a null on regrow.
+  const s5 = new S();
+  s5.nums = [1, 2, 3];
+  decodeS('{"nums":[9]}', s5);
+  decodeS('{"nums":[7,null]}', s5);
+  assert.deepEqual(s5.nums, [7, 2]);
+});
+
+test("bytes array form decodes like []uint8", () => {
+  assert.deepEqual([...(decodeS('{"bytes":[104,105]}').bytes as Uint8Array)],
+    [104, 105]);
+  assert.equal(decodeS('{"bytes":[]}').bytes?.length, 0);
+  const table: Array<[string, string, number]> = [
+    ['{"bytes":[256]}',
+      "json: cannot unmarshal number 256 into Go struct field S.bytes of type uint8", 13],
+    ['{"bytes":[-1]}',
+      "json: cannot unmarshal number -1 into Go struct field S.bytes of type uint8", 12],
+    ['{"bytes":[1.5]}',
+      "json: cannot unmarshal number 1.5 into Go struct field S.bytes of type uint8", 13],
+    ['{"bytes":["a"]}',
+      "json: cannot unmarshal string into Go struct field S.bytes of type uint8", 13],
+    ['{"bytes":[[1]]}',
+      "json: cannot unmarshal array into Go struct field S.bytes of type uint8", 11],
+  ];
+  for (const [input, message, offset] of table) {
+    const err = catchAs(JsonUnmarshalTypeError, () => decodeS(input));
+    assert.equal(err.message, message, input);
+    assert.equal(err.offset, offset, input);
+  }
+  // Backing merge across forms and shrink/regrow.
+  assert.deepEqual(
+    [...(decodeS('{"bytes":"aGk=","bytes":[null,null]}').bytes as Uint8Array)],
+    [104, 105],
+  );
+  assert.deepEqual(
+    [...(decodeS('{"bytes":[104,105,33],"bytes":"aGk="}').bytes as Uint8Array)],
+    [104, 105],
+  );
+  assert.deepEqual(
+    [...(decodeS(
+      '{"bytes":[104,105,33],"bytes":null,"bytes":[null,null]}',
+    ).bytes as Uint8Array)],
+    [0, 0],
+  );
+  const s = new S();
+  decodeS('{"bytes":[104,105,33]}', s);
+  decodeS('{"bytes":[9]}', s);
+  decodeS('{"bytes":[null,null,null]}', s);
+  assert.deepEqual([...(s.bytes as Uint8Array)], [9, 105, 33]);
+});
+
+test("bigint and narrow integer map keys", () => {
+  class MK {
+    a: Map<bigint, string> | null = null;
+    b: Map<bigint, string> | null = null;
+    c: Map<number, string> | null = null;
+    e: Map<number, string> | null = null;
+  }
+  const fields: JsonField<MK>[] = [
+    { name: "a", decode: (d, t) => {
+        t.a = d.readBigIntKeyMap(t.a, "map[int64]string", "int64", true,
+          () => "", (d2, cur) => d2.readString(cur)); } },
+    { name: "b", decode: (d, t) => {
+        t.b = d.readBigIntKeyMap(t.b, "map[uint64]string", "uint64", false,
+          () => "", (d2, cur) => d2.readString(cur)); } },
+    { name: "c", decode: (d, t) => {
+        t.c = d.readIntKeyMap(t.c, "map[int32]string", "int32", 32, true,
+          () => "", (d2, cur) => d2.readString(cur)); } },
+    { name: "e", decode: (d, t) => {
+        t.e = d.readIntKeyMap(t.e, "map[uint8]string", "uint8", 8, false,
+          () => "", (d2, cur) => d2.readString(cur)); } },
+  ];
+  const decodeMK = (input: string) => {
+    const target = new MK();
+    return jsonDecode(utf8Bytes(input),
+      (d) => d.readStruct(target, "MK", "main.MK", fields));
+  };
+  const mk = decodeMK(
+    '{"a":{"+1":"x","-2":"y","01":"z","9007199254740993":"big"},' +
+      '"b":{"18446744073709551615":"max"},"c":{"+1":"x"},"e":{"255":"y"}}',
+  );
+  assert.deepEqual([...(mk.a as Map<bigint, string>)],
+    [[1n, "z"], [-2n, "y"], [9007199254740993n, "big"]]);
+  assert.deepEqual([...(mk.b as Map<bigint, string>)],
+    [[18446744073709551615n, "max"]]);
+  assert.deepEqual([...(mk.c as Map<number, string>)], [[1, "x"]]);
+  const table: Array<[string, string, number]> = [
+    ['{"b":{"+1":"x"}}',
+      "json: cannot unmarshal number +1 into Go struct field MK.b of type uint64", 7],
+    ['{"b":{"-1":"x"}}',
+      "json: cannot unmarshal number -1 into Go struct field MK.b of type uint64", 7],
+    ['{"a":{"9223372036854775808":"x"}}',
+      "json: cannot unmarshal number 9223372036854775808 into Go struct field MK.a of type int64", 7],
+    ['{"e":{"256":"x"}}',
+      "json: cannot unmarshal number 256 into Go struct field MK.e of type uint8", 7],
+    ['{"c":{"1.0":"x"}}',
+      "json: cannot unmarshal number 1.0 into Go struct field MK.c of type int32", 7],
+  ];
+  for (const [input, message, offset] of table) {
+    const err = catchAs(JsonUnmarshalTypeError, () => decodeMK(input));
+    assert.equal(err.message, message, input);
+    assert.equal(err.offset, offset, input);
+  }
+});
+
+test("time.Time hook: null no-op, abort errors, pointer allocation", () => {
+  class TS {
+    t = 0n;
+    pt: bigint | null = null;
+    name = "";
+  }
+  const fields: JsonField<TS>[] = [
+    { name: "t", decode: (d, target) => { target.t = d.readTime(target.t); } },
+    { name: "pt", decode: (d, target) => {
+        target.pt = d.readPointer(target.pt, () => 0n,
+          (d2, cur) => d2.readTime(cur)); } },
+    { name: "name", decode: (d, target) => {
+        target.name = d.readString(target.name); } },
+  ];
+  const decodeTS = (input: string, existing?: TS) => {
+    const target = existing ?? new TS();
+    return jsonDecode(utf8Bytes(input),
+      (d) => d.readStruct(target, "TS", "main.TS", fields));
+  };
+  const ts = decodeTS('{"t":"2024-01-02T03:04:05Z"}');
+  assert.equal(ts.t, 1704164645000000000n);
+  const keep = new TS();
+  keep.t = 123n;
+  decodeTS('{"t":null,"pt":null}', keep);
+  assert.equal(keep.t, 123n);
+  assert.equal(keep.pt, null);
+  assert.equal(
+    catchErr(() => decodeTS('{"t":123}')).message,
+    "Time.UnmarshalJSON: input is not a JSON string",
+  );
+  assert.equal(
+    catchErr(() => decodeTS('{"t":"bad"}')).message,
+    'parsing time "bad" as "2006-01-02T15:04:05Z07:00": cannot parse "bad" as "2006"',
+  );
+  assert.equal(
+    catchErr(() => decodeTS('{"t":"2024-13-02T03:04:05Z"}')).message,
+    'parsing time "2024-13-02T03:04:05Z": month out of range',
+  );
+  // Abort supersedes a recorded error and stops decoding.
+  const ts2 = new TS();
+  const err = catchErr(() => decodeTS('{"name":1,"t":"bad","pt":null}', ts2));
+  assert.match(err.message, /parsing time/);
+  // Pointer allocates before the hook error.
+  const ts3 = new TS();
+  catchErr(() => decodeTS('{"pt":"bad"}', ts3));
+  assert.equal(ts3.pt, 0n);
+});
+
+test("custom UnmarshalJSON hook: peek context, abort, type-error fill", () => {
+  class Custom {
+    raw = "";
+    n = 0;
+  }
+  const seen: Array<Record<string, unknown>> = [];
+  const hook = (existing: Custom, raw: Uint8Array, ctx: {
+    offset: number; kind: string; structName: string; fieldPath: string;
+  }): Custom => {
+    const text = new TextDecoder().decode(raw);
+    seen.push({ text, ...ctx });
+    existing.raw = text;
+    if (text === '"bad"') throw new Error("custom boom");
+    if (text === '"typeerr"') {
+      throw new JsonUnmarshalTypeError("string", "int", "", "", 0);
+    }
+    existing.n++;
+    return existing;
+  };
+  class CS {
+    c = new Custom();
+    pc: Custom | null = null;
+    name = "";
+  }
+  const fields: JsonField<CS>[] = [
+    { name: "c", decode: (d, t) => {
+        t.c = d.readCustom(t.c, "main.Custom", hook); } },
+    { name: "pc", decode: (d, t) => {
+        t.pc = d.readPointer(t.pc, () => new Custom(),
+          (d2, cur) => d2.readCustom(cur, "main.Custom", hook)); } },
+    { name: "name", decode: (d, t) => { t.name = d.readString(t.name); } },
+  ];
+  const decodeCS = (input: string, existing?: CS) => {
+    const target = existing ?? new CS();
+    return jsonDecode(utf8Bytes(input),
+      (d) => d.readStruct(target, "CS", "main.CS", fields));
+  };
+  const cs = decodeCS('{"c":null}');
+  assert.equal(cs.c.raw, "null"); // hook receives null
+  assert.equal(cs.c.n, 1);
+  assert.deepEqual(seen[0], {
+    text: "null", offset: 5, kind: "null", goType: "main.Custom",
+    structName: "CS", fieldPath: "c",
+  });
+  // Pointer null clears without invoking the hook.
+  const before = seen.length;
+  const cs2 = new CS();
+  cs2.pc = new Custom();
+  decodeCS('{"pc":null}', cs2);
+  assert.equal(cs2.pc, null);
+  assert.equal(seen.length, before);
+  // Hook error aborts, supersedes, later fields untouched; pointer
+  // was allocated before the call.
+  const cs3 = new CS();
+  const err = catchErr(() =>
+    decodeCS('{"name":1,"pc":"bad","name":"after"}', cs3));
+  assert.equal(err.message, "custom boom");
+  assert.equal(cs3.name, "");
+  assert.equal(cs3.pc?.raw, '"bad"');
+  // Hook type error gets struct/field context filled, offset kept.
+  const err2 = catchAs(JsonUnmarshalTypeError,
+    () => decodeCS('{"c":"typeerr"}'));
+  assert.equal(
+    err2.message,
+    "json: cannot unmarshal string into Go struct field CS.c of type int",
+  );
+  assert.equal(err2.offset, 0);
+});
+
+test("fixed array reader: tail zero, excess skipped unchecked", () => {
+  class Arr {
+    a: number[] = [1, 2, 3];
+    s: Inner[] = [
+      Object.assign(new Inner(), { a: 1, b: "x" }),
+      Object.assign(new Inner(), { a: 2, b: "y" }),
+    ];
+    name = "";
+  }
+  const fields: JsonField<Arr>[] = [
+    { name: "a", decode: (d, t) => {
+        t.a = d.readArray(t.a, 3, "[3]int32", () => 0,
+          (d2, cur) => d2.readInt(cur, "int32", 32)); } },
+    { name: "s", decode: (d, t) => {
+        t.s = d.readArray(t.s, 2, "[2]main.Inner", () => new Inner(),
+          (d2, cur) => d2.readStruct(cur, "Inner", "main.Inner", innerFields)); } },
+    { name: "name", decode: (d, t) => { t.name = d.readString(t.name); } },
+  ];
+  const decodeArr = (input: string, existing?: Arr, options?: JsonDecodeOptions) => {
+    const target = existing ?? new Arr();
+    return jsonDecode(utf8Bytes(input),
+      (d) => d.readStruct(target, "Arr", "main.Arr", fields), options);
+  };
+  assert.deepEqual(decodeArr('{"a":[9]}').a, [9, 0, 0]); // tail zeroed
+  assert.deepEqual(decodeArr('{"a":[9,8,7,6,5]}').a, [9, 8, 7]);
+  assert.deepEqual(decodeArr('{"a":null}').a, [1, 2, 3]); // null no-op
+  assert.deepEqual(decodeArr('{"a":[]}').a, [0, 0, 0]);
+  const structArr = decodeArr('{"s":[{"a":9}]}');
+  assert.deepEqual({ ...structArr.s[0] }, { a: 9, b: "x" }); // merge in range
+  assert.deepEqual({ ...structArr.s[1] }, { a: 0, b: "" }); // tail zero
+  // Excess elements: no type errors, no unknown-field errors.
+  const excess = decodeArr(
+    '{"a":[1,2,3,"x",1e999],"s":[{"a":1},{"a":2},{"zzz":1}],"name":"ok"}',
+    new Arr(),
+    { disallowUnknownFields: true },
+  );
+  assert.deepEqual(excess.a, [1, 2, 3]);
+  assert.equal(excess.name, "ok");
+  const err = catchAs(JsonUnmarshalTypeError, () => decodeArr('{"a":5}'));
+  assert.equal(
+    err.message,
+    "json: cannot unmarshal number into Go struct field Arr.a of type [3]int32",
+  );
+  const arr2 = new Arr();
+  catchErr(() => decodeArr('{"a":[9,"x",7]}', arr2));
+  assert.deepEqual(arr2.a, [9, 2, 7]); // element error keeps old, continues
+});
+
+test("unsupported kind reader records type error and continues", () => {
+  class U {
+    ch: unknown = null;
+    name = "";
+  }
+  const fields: JsonField<U>[] = [
+    { name: "ch", decode: (d, t) => {
+        t.ch = d.readUnsupported(t.ch, "chan int32"); } },
+    { name: "name", decode: (d, t) => { t.name = d.readString(t.name); } },
+  ];
+  const decodeU = (input: string, existing?: U) => {
+    const target = existing ?? new U();
+    return jsonDecode(utf8Bytes(input),
+      (d) => d.readStruct(target, "U", "main.U", fields));
+  };
+  assert.equal(decodeU('{"name":"x"}').name, "x"); // absent: no error
+  assert.equal(decodeU('{"ch":null}').ch, null); // null no-op
+  const u = new U();
+  const err = catchAs(JsonUnmarshalTypeError,
+    () => decodeU('{"ch":1,"name":"after"}', u));
+  assert.equal(
+    err.message,
+    "json: cannot unmarshal number into Go struct field U.ch of type chan int32",
+  );
+  assert.equal(u.name, "after");
+});
+
+test("stream decoder framing: EOF, trailing, partial mutation", () => {
+  const readS = (existing: S) => (d: JsonDecoder) =>
+    d.readStruct(existing, "S", "main.S", sFields);
+  const dec = new JsonStreamDecoder(utf8Bytes('{"name":"a"} {"name":"b"}'));
+  const s = new S();
+  dec.decode(readS(s));
+  assert.equal(s.name, "a");
+  assert.equal(dec.inputOffset(), 12);
+  assert.equal(dec.more(), true);
+  dec.decode(readS(s));
+  assert.equal(s.name, "b");
+  assert.equal(dec.more(), false);
+  assert.equal(catchErr(() => dec.decode(readS(s))), errJsonEOF);
+
+  for (const input of ["", "   "]) {
+    const d2 = new JsonStreamDecoder(utf8Bytes(input));
+    assert.equal(catchErr(() => d2.decode((d) => d.readAny(null))), errJsonEOF);
+  }
+  for (const input of ["{", "[1,", "tru", '"abc', "-", "1."]) {
+    const d2 = new JsonStreamDecoder(utf8Bytes(input));
+    assert.equal(
+      catchErr(() => d2.decode((d) => d.readAny(null))),
+      errJsonUnexpectedEOF,
+      input,
+    );
+  }
+  // Syntax error: absolute offset, no mutation, stream does not
+  // advance (same error again).
+  const dec3 = new JsonStreamDecoder(
+    utf8Bytes('{"name":"a"} {"name":1} {"name":}'));
+  const s3 = new S();
+  dec3.decode(readS(s3));
+  const typeErr = catchAs(JsonUnmarshalTypeError, () => dec3.decode(readS(s3)));
+  assert.equal(typeErr.offset, 10); // relative to the value
+  assert.equal(s3.name, "a"); // partial mutation state kept
+  s3.name = "pre";
+  const syntaxErr = catchAs(JsonSyntaxError, () => dec3.decode(readS(s3)));
+  assert.equal(syntaxErr.offset, 33); // absolute in the stream
+  assert.equal(s3.name, "pre"); // syntax error: no mutation
+  assert.equal(
+    catchAs(JsonSyntaxError, () => dec3.decode(readS(s3))).offset,
+    33,
+  );
+  // disallowUnknownFields travels to nested structs.
+  const dec4 = new JsonStreamDecoder(utf8Bytes('{"inner":{"zzz":1}}'));
+  dec4.disallowUnknownFields();
+  assert.equal(
+    catchErr(() => dec4.decode(readS(new S()))).message,
+    'json: unknown field "zzz"',
+  );
+  // allowTrailingData option on jsonDecode; default rejects.
+  assert.equal(
+    decodeS('{"name":"x"} {"name":"y"}', new S(),
+      { allowTrailingData: true }).name,
+    "x",
+  );
+  assert.throws(() => decodeS('{"name":"x"} {}'), /after top-level value/);
+  // The option is readable back for generated-code forwarding.
+  let seenDisallow: boolean | undefined;
+  jsonDecode(utf8Bytes("{}"), (d) => {
+    seenDisallow = d.disallowUnknownFields;
+    return d.readStruct(new S(), "S", "main.S", sFields);
+  }, { disallowUnknownFields: true });
+  assert.equal(seenDisallow, true);
+});
+
+test("readInt bitSize above 32 is rejected, not lossy", () => {
+  for (const bitSize of [0, 24, 64]) {
+    assert.match(
+      catchErr(() => jsonDecode(utf8Bytes("1"),
+        (d) => d.readInt(0, "int", bitSize))).message,
+      /bitSize/,
+    );
+  }
+  assert.match(
+    catchErr(() => jsonDecode(utf8Bytes('"1"'),
+      (d) => d.readQuotedInt(0, "int", 64))).message,
+    /bitSize/,
+  );
+  assert.match(
+    catchErr(() => jsonDecode(utf8Bytes("{}"),
+      (d) => d.readIntKeyMap(null, "map[int]string", "int", 64, true,
+        () => "", (d2, cur) => d2.readString(cur)))).message,
+    /bitSize/,
+  );
+});
+
+test("base64 error offsets match Go CorruptInputError", () => {
+  const table: Array<[string, number]> = [
+    ["YQ", 0], ["YQ=", 3], ["YQ===", 4], ["YQ==YQ==", 4], ["Y===", 1],
+    ["====", 0], ["Y Q==", 1], ["YQ== ", 4], ["####", 0], ["YWI", 0],
+    ["YWJjZA", 4], ["aGk", 0], ["aG$=", 2], ["Y", 0], ["YY", 0],
+    ["YYY", 0], ["YYYYY", 4], ["Y=Y=", 1], ["=YQ=", 0], ["YQ=A", 2],
+    ["YQ=\n", 4], ["YQ=\n\n", 5], ["YQ=$", 2], ["YQ=\nA", 3],
+    ["\n\nYQ", 2], ["Y\nQ", 1], ["YQ\n", 1], ["YW\nJjZA", 5],
+    ["AB=C", 2], ["ABC=D", 4], ["AB==CD", 4], ["é", 0],
+  ];
+  for (const [text, offset] of table) {
+    const err = catchAs(Base64CorruptInputError, () =>
+      decodeS(JSON.stringify({ bytes: text })));
+    assert.equal(err.offset, offset, JSON.stringify(text));
+    assert.equal(err.code, "CorruptInputError");
+    assert.equal(err.message, `illegal base64 data at input byte ${offset}`);
+  }
+  // Newlines are ignored anywhere in valid input.
+  assert.deepEqual(
+    [...(decodeS('{"bytes":"YWJj\\nZA=="}').bytes as Uint8Array)],
+    [97, 98, 99, 100],
+  );
+  assert.deepEqual(
+    [...(decodeS('{"bytes":"\\nYQ==\\n\\n"}').bytes as Uint8Array)],
+    [97],
+  );
+});
+
+test("syntax error quoteChar escapes control bytes like Go", () => {
+  const inString: Array<[number, string]> = [
+    [0x0d, "'\\r'"], [0x0a, "'\\n'"], [0x09, "'\\t'"], [0x0b, "'\\v'"],
+    [0x0c, "'\\f'"], [0x07, "'\\a'"], [0x08, "'\\b'"], [0x00, "'\\x00'"],
+    [0x1f, "'\\x1f'"],
+  ];
+  for (const [byte, quoted] of inString) {
+    const err = catchErr(() =>
+      jsonUnmarshal(new Uint8Array([0x22, 0x61, byte, 0x62, 0x22])));
+    assert.equal(
+      err.message,
+      `invalid character ${quoted} in string literal`,
+      `byte ${byte}`,
+    );
+  }
+  const inLiteral: Array<[number, string]> = [
+    [0x7f, "'\\x7f'"], [0x80, "'\\u0080'"], [0x85, "'\\u0085'"],
+    [0x9f, "'\\u009f'"], [0xa0, "'\\u00a0'"], [0xad, "'\\u00ad'"],
+    [0xa1, "'¡'"], [0xb5, "'µ'"], [0xff, "'ÿ'"],
+  ];
+  for (const [byte, quoted] of inLiteral) {
+    const err = catchErr(() =>
+      jsonUnmarshal(new Uint8Array([0x74, 0x72, 0x75, byte])));
+    assert.equal(
+      err.message,
+      `invalid character ${quoted} in literal true (expecting 'e')`,
+      `byte ${byte}`,
+    );
+  }
+});
+
+test("direct decoder use, abort partial state, placeholder cleanup", () => {
+  // Direct JsonDecoder: readers drive themselves, finish applies
+  // trailing/recorded-error rules.
+  const s = new S();
+  const d = new JsonDecoder(utf8Bytes('{"name":"x","n":5}'));
+  assert.equal(d.peekKind(), "object");
+  d.readStruct(s, "S", "main.S", sFields);
+  d.finish();
+  assert.equal(s.name, "x");
+  assert.equal(s.n, 5n);
+
+  // Abort deep inside a slice installs completed elements and the
+  // allocated pointer, not placeholders.
+  class Holder {
+    items: Q[] | null = null;
+  }
+  const holderFields: JsonField<Holder>[] = [
+    { name: "items", decode: (d2, t) => {
+        t.items = d2.readSlice(t.items, "[]main.Q", () => new Q(),
+          (d3, cur) => d3.readStruct(cur, "Q", "main.Q", qFields)); } },
+  ];
+  const holder = new Holder();
+  const err = catchErr(() => jsonDecode(
+    utf8Bytes('{"items":[{"i":"1"},{"pi":"x"},{"i":"3"}]}'),
+    (d2) => d2.readStruct(holder, "Holder", "main.Holder", holderFields),
+  ));
+  assert.match(err.message, /invalid use of ,string/);
+  assert.equal(holder.items?.length, 2);
+  assert.equal(holder.items?.[0].i, 1);
+  assert.equal(holder.items?.[1].pi, 0);
+
+  // A contract-violating field callback does not leak the
+  // placeholder into the target.
+  class Bad { v = 7; }
+  const bad = new Bad();
+  const badFields: JsonField<Bad>[] = [
+    { name: "v", decode: (d2, t) => {
+        t.v = d2.readInt(t.v, "int32", 32);
+        t.v = d2.readInt(t.v, "int32", 32);
+      } },
+  ];
+  assert.match(
+    catchErr(() => jsonDecode(utf8Bytes('{"v":1}'),
+      (d2) => d2.readStruct(bad, "Bad", "main.Bad", badFields))).message,
+    /contract violation/,
+  );
+  assert.equal(bad.v, 7);
 });
