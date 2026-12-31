@@ -1,0 +1,20 @@
+# Example only — merge into supabase/config.toml of the target
+# project. Procedure: docs/porting/stage6-hosting.md
+# Secrets (JWT_SECRET, DB password, service-role key, storage
+# credentials) go through `supabase secrets set`, never into this
+# file. OTA tables are service-role-only: review Data API exposure
+# before deploying.
+
+[functions.xprem-ts]
+# The function authenticates requests itself (dashboard JWT, CLI
+# API keys, signed manifests); platform JWT verification would
+# reject legitimate update-protocol traffic.
+verify_jwt = false
+entrypoint = "../../cmd/api/supabase-edge.ts"
+
+# Database access from the function goes through Supavisor in
+# transaction mode (pool size 1, deno-postgres pinned in
+# deno.json). Session-scoped features (advisory lock,
+# LISTEN/NOTIFY, prepared statements) must not be assumed;
+# periodic single-fire rests on the river_job unique index.
+# Periodic jobs: pg_cron or scheduled invocation of the function.

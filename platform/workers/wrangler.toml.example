@@ -1,0 +1,37 @@
+# Example only — copy to wrangler.toml and fill placeholders.
+# Procedure and gate criteria: docs/porting/stage6-hosting.md
+# Secrets (JWT_SECRET, storage credentials, DB_KEYS_MASTER_KEY_B64)
+# go through `wrangler secret put`, never into this file or [vars].
+
+name = "xprem-ts"
+main = "../../cmd/api/workers.ts"
+compatibility_date = "2026-01-01"
+# nodejs_compat is NOT assumed: each node:* API needs a conformance
+# proof first (PORTING.md section 12). Do not add it to make an
+# import error go away.
+
+# Postgres via Hyperdrive. Baseline: direct connection to Postgres,
+# query cache disabled so rollout/rollback/key-revocation reads are
+# never stale (stage6-hosting.md). Create with:
+#   wrangler hyperdrive create xprem-ts-db --connection-string=...
+# then disable query caching on the config.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "<hyperdrive-config-id>"
+
+# Object storage. R2 binding for the Workers-native path; the
+# S3-compatible presign path uses secrets instead.
+[[r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "<bucket-name>"
+
+# Periodic jobs arrive as scheduled invocations; single-fire rests
+# on the river_job unique index, not on the trigger.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+BASE_URL = "https://updates.example.com"
+STORAGE_MODE = "s3"
+# PROMETHEUS_ENABLED stays unset on edge unless /metrics is
+# perimeter-restricted (stage6-security-review.md F-3).
