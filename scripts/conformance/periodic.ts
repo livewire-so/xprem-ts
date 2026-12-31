@@ -145,6 +145,11 @@ interface Child {
   proc: ChildProcess;
   lines: string[];
   waiters: Array<{ marker: string; resolve: () => void }>;
+  // Captured at spawn: an 'exit' listener attached after the child
+  // already died never fires, which would stall teardown for the
+  // full timeout and then drop the database while the child's
+  // connections may still be closing.
+  exited: Promise<void>;
 }
 
 function spawnChild(dbURL: string, clientId: string): Child {
@@ -162,7 +167,12 @@ function spawnChild(dbURL: string, clientId: string): Child {
     ],
     { stdio: ["pipe", "pipe", "pipe"] },
   );
-  const child: Child = { proc, lines: [], waiters: [] };
+  const child: Child = {
+    proc,
+    lines: [],
+    waiters: [],
+    exited: new Promise((resolve) => proc.once("exit", () => resolve())),
+  };
   const rl = createInterface({ input: proc.stdout! });
   rl.on("line", (line) => {
     child.lines.push(line);
@@ -221,6 +231,16 @@ async function runParent(): Promise<number> {
   }
   const dbName = `conformance_periodic_${process.pid}_${randomBytes(4).toString("hex")}`;
   const admin = new pg.Pool({ connectionString: adminURL, max: 1 });
+  // pg-pool re-emits an idle client's error as the pool's 'error'
+  // event, and an unhandled 'error' event kills the process. During
+  // teardown the DROP ... WITH (FORCE) below can terminate a pooled
+  // connection whose socket has not finished closing (pool.end()
+  // resolves before sockets close), so that FATAL is an expected
+  // cleanup signal here, not a check failure: log it and continue.
+  // The executor's own pool carries the same guard internally.
+  const logPoolError = (label: string) => (error: Error) =>
+    console.log(`  cleanup: ${label} pool idle-client error: ${error.message}`);
+  admin.on("error", logPoolError("admin"));
   const children: Child[] = [];
   let executor: PgPoolExecutor | null = null;
   let pool: pg.Pool | null = null;
@@ -230,6 +250,7 @@ async function runParent(): Promise<number> {
     url.pathname = "/" + dbName;
     const dbURL = url.toString();
     pool = new pg.Pool({ connectionString: dbURL, max: 2 });
+    pool.on("error", logPoolError("probe"));
     await pool.query(
       "CREATE TABLE conformance_periodic_probe (id bigserial PRIMARY KEY, client_id text NOT NULL)",
     );
@@ -302,20 +323,25 @@ async function runParent(): Promise<number> {
         // Already gone.
       }
     }
+    // Wait for the children to actually exit before closing pools
+    // and dropping the database: a SIGKILLed child whose exit is not
+    // awaited can still hold connections when the DROP ... WITH
+    // (FORCE) lands.
     await Promise.all(
-      children.map(
-        (child) =>
-          new Promise<void>((resolve) => {
-            const timer = setTimeout(() => {
-              child.proc.kill("SIGKILL");
-              resolve();
-            }, 10_000);
-            child.proc.once("exit", () => {
-              clearTimeout(timer);
-              resolve();
-            });
-          }),
-      ),
+      children.map(async (child) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timedOut = new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(true), 10_000);
+        });
+        try {
+          if (await Promise.race([child.exited.then(() => false), timedOut])) {
+            child.proc.kill("SIGKILL");
+            await child.exited;
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }),
     );
     await executor?.close().catch(() => undefined);
     await pool?.end().catch(() => undefined);
@@ -333,4 +359,9 @@ async function runParent(): Promise<number> {
 }
 
 const args = parseArgs(process.argv.slice(2));
+// Explicit exit is the shared harness convention (every CLI in this
+// directory ends with process.exit(await main())): child processes
+// and pool timers can hold the event loop open after the verdict is
+// decided, and the exit code is the harness contract. Teardown above
+// is ordered so nothing depends on this exit to clean up.
 process.exit(args.child === "true" ? await runChild(args) : await runParent());

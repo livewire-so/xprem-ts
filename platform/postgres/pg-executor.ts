@@ -17,6 +17,7 @@ import { PortError } from "../../internal/types/errors.ts";
 export interface PgPoolLike {
   connect(): Promise<PgClientLike>;
   end(): Promise<void>;
+  on(event: "error", listener: (err: Error) => void): unknown;
 }
 
 export type PgQueryConfig = {
@@ -46,6 +47,10 @@ export interface PgExecutorOptions {
   applicationName?: string;
   poolFactory?: PoolFactory;
   cancelPoolFactory?: PoolFactory;
+  // Observes idle-client failures (see guardPoolErrors). The pool has
+  // already discarded the client when this fires; it is a reporting
+  // hook, not a recovery decision.
+  onIdleClientError?: (err: Error) => void;
 }
 
 // The generated codecs consume one-dimensional arrays. Keep quoted
@@ -190,6 +195,20 @@ function poolConfig(options: PgExecutorOptions): Record<string, unknown> {
 
 const makePool: PoolFactory = (config) => new pg.Pool(config as never) as unknown as PgPoolLike;
 
+// pg-pool re-emits an idle client's error as the pool's 'error'
+// event; with no listener, EventEmitter throws and the whole process
+// dies because one idle connection was terminated underneath it
+// (server restart, pooler recycle, DROP DATABASE ... WITH (FORCE)
+// racing pool.end(), whose promise resolves before the client
+// sockets finish closing). The pool has already removed the client
+// when the event fires and the next checkout opens a fresh
+// connection, so the correct handling is to observe and continue --
+// the same contract a Go connection pool gives its callers.
+function guardPoolErrors(pool: PgPoolLike, options: PgExecutorOptions): PgPoolLike {
+  pool.on("error", (err) => options.onIdleClientError?.(err));
+  return pool;
+}
+
 type QueryState = { done: boolean; sent: boolean };
 
 async function queryStart(client: PgClientLike, pid: number): Promise<string | null> {
@@ -220,9 +239,12 @@ async function cancelQuery(
   state: QueryState,
 ): Promise<boolean> {
   if (!pid || !Number.isInteger(pid) || pid < 0) return false;
-  const pool = (options.cancelPoolFactory ?? makePool)({
-    ...poolConfig(options), max: 1, min: 0,
-  });
+  const pool = guardPoolErrors(
+    (options.cancelPoolFactory ?? makePool)({
+      ...poolConfig(options), max: 1, min: 0,
+    }),
+    options,
+  );
   try {
     const client = await pool.connect();
     try {
@@ -486,7 +508,10 @@ export class PgPoolExecutor implements PostgresPoolHandle {
 
   constructor(options: PgExecutorOptions) {
     this.options = options;
-    this.pool = (options.poolFactory ?? makePool)(poolConfig(options));
+    this.pool = guardPoolErrors(
+      (options.poolFactory ?? makePool)(poolConfig(options)),
+      options,
+    );
   }
 
   private async checkout(signal?: AbortSignal): Promise<Connection> {
