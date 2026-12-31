@@ -1,0 +1,9 @@
+{
+  "name": "xprem-ts",
+  "private": true,
+  "scripts": {
+    "test:gostd": "node --test internal/gostd/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module"
+}
