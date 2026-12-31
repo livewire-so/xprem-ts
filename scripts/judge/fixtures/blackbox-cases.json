@@ -802,6 +802,7 @@
     ],
     "headers": {
      "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
      "x-content-type-options": "nosniff"
     },
     "status": 204
@@ -1367,13 +1368,14 @@
   "RUNTIME": "1.0.0",
   "SECONDARY_KEY_ID": "secondary"
  },
- "note": "Differential request sequence with absolute per-side expectations. ${APP_ID}, ${CHANNEL}, ${RUNTIME}, ${CLIENT_ID}, ${BRANCH}, ${MAIN_KEY_ID}, ${SECONDARY_KEY_ID} are substituted from JUDGE_<name> env vars (defaults below). Expectations are derived from the Go handlers (internal/handlers/manifest_handler.go, branch_list_handler.go, internal/services/expo_protocol_service.go writeResponse/putRawResponse, internal/router routes): status, required/forbidden headers, multipart part count/names/header sequence, directive/update identity, and signature presence/keyid are asserted on EACH side independently, so both targets being wrong the same way still fails.",
+ "note": "Differential request sequence with absolute per-side expectations. ${APP_ID}, ${CHANNEL}, ${RUNTIME}, ${CLIENT_ID}, ${BRANCH}, ${MAIN_KEY_ID}, ${SECONDARY_KEY_ID} are substituted from JUDGE_<name> env vars (defaults below). Expectations are derived from the Go handlers (internal/handlers/manifest_handler.go, branch_list_handler.go, internal/services/expo_protocol_service.go writeResponse/putRawResponse, internal/router routes): status, required/forbidden headers, multipart part count/names/header sequence, directive/update identity, and signature presence/keyid are asserted on EACH side independently, so both targets being wrong the same way still fails. Absolute expectations verified against a live Go server (DB mode, seeded per the seed contract) on 2026-12-31 by scripts/judge/live.mjs: 24/24 cases on two independently seeded instances, twice, with identical per-case results. The 204 case pins the Content-Type http.Error sets before WriteHeader(204), which net/http keeps while suppressing the body.",
  "seedContract": [
   "Both targets seeded identically: same app (${APP_ID}), channel (${CHANNEL}) mapped to branch ${BRANCH}, a normal (non-rollback) update for runtime ${RUNTIME} on both ios and android, no channel/update rollout in play for ${CLIENT_ID}.",
   "The app holds two signing keys, keyids ${MAIN_KEY_ID} and ${SECONDARY_KEY_ID}; the runner key registry carries both public keys for ${APP_ID}.",
   "Branch surfing is enabled on the seeded channel (otherwise /branch_lists answers 404).",
   "EXPO_APP_ID is unset or SKIP_LEGACY_APP_ID_FALLBACK=true on both targets (no legacy app-id fallback).",
-  "No branch-surf block applies, so expo-server-defined-headers is absent."
+  "No branch-surf block applies, so expo-server-defined-headers is absent.",
+  "A second branch with a checked update for ${RUNTIME} on both platforms exists, so /branch_lists answers a non-empty list (the channel's own branch is excluded)."
  ],
  "version": 2
 }
