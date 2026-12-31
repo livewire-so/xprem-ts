@@ -45,6 +45,10 @@ export interface ParsedCertificate {
   notAfterNs: bigint;
   publicKeySpkiDer: Uint8Array;
   extensions: CertificateExtension[];
+  // Critical extensions this parser does not interpret (Go's
+  // UnhandledCriticalExtensions). Non-empty means a trust decision
+  // must reject the certificate, exactly as Go's Verify does.
+  unhandledCriticalExtensions: string[];
   rawTbsCertificate: Uint8Array;
   signature: Uint8Array;
 }
@@ -228,6 +232,14 @@ function pad(value: number, width: number): string {
 
 function derTime(ns: bigint): Uint8Array {
   const civil = civilFromNs(ns);
+  // GeneralizedTime carries a four-digit year; Go's asn1 time
+  // marshaling refuses years outside [0, 9999] instead of emitting
+  // a five-digit (or negative) year no parser can read back.
+  if (civil.year < 0 || civil.year > 9999) {
+    throw new PortError(
+      "x509: invalid validity time: year out of range for GeneralizedTime",
+    );
+  }
   const rest =
     pad(civil.month, 2) +
     pad(civil.day, 2) +
@@ -303,11 +315,29 @@ export async function createSelfSignedCertificate(
 }
 
 // --- DER parsing (template shape and Go-minted equivalents) ---
+//
+// parseCertificate is a structural parser only: it establishes no
+// trust. It does not verify the signature, the chain, the validity
+// window against now, or key-usage suitability, and a parsed
+// certificate must never be treated as trusted on its own. What it
+// does enforce is well-formedness a trust decision relies on:
+// bounded DER nesting, in-range validity times, outer/TBS
+// signature-algorithm agreement, no duplicate extensions, and
+// critical extensions it cannot interpret are reported in
+// unhandledCriticalExtensions for the caller to reject on (Go's
+// ParseCertificate + Verify split). Children are parsed lazily,
+// one level at a time, so nesting inside an opaque field (an
+// extension value, a name attribute) cannot exhaust the stack;
+// where parsing does descend, depth is capped and excess is a
+// PortError, never a RangeError.
+
+const maxDerDepth = 32;
 
 interface DerNode {
   tag: number;
   content: Uint8Array;
   raw: Uint8Array;
+  depth: number;
   children: DerNode[] | null;
 }
 
@@ -315,7 +345,12 @@ function malformed(detail: string): PortError {
   return new PortError(`x509: malformed certificate: ${detail}`);
 }
 
-function readNode(bytes: Uint8Array, offset: number): { node: DerNode; next: number } {
+function readNode(
+  bytes: Uint8Array,
+  offset: number,
+  depth: number,
+): { node: DerNode; next: number } {
+  if (depth > maxDerDepth) throw malformed("element nested too deeply");
   if (offset + 2 > bytes.length) throw malformed("truncated element");
   const tag = bytes[offset];
   if ((tag & 0x1f) === 0x1f) throw malformed("multi-byte tags are not supported");
@@ -339,25 +374,35 @@ function readNode(bytes: Uint8Array, offset: number): { node: DerNode; next: num
   if (cursor + length > bytes.length) throw malformed("truncated element content");
   const content = bytes.subarray(cursor, cursor + length);
   const raw = bytes.subarray(offset, cursor + length);
-  const constructed = (tag & 0x20) !== 0;
-  let children: DerNode[] | null = null;
-  if (constructed) {
-    children = [];
-    let childOffset = 0;
-    while (childOffset < content.length) {
-      const { node, next } = readNode(content, childOffset);
-      children.push(node);
-      childOffset = next;
+  return {
+    node: { tag, content, raw, depth, children: null },
+    next: cursor + length,
+  };
+}
+
+function childrenOf(node: DerNode): DerNode[] {
+  if (node.children === null) {
+    const children: DerNode[] = [];
+    let offset = 0;
+    while (offset < node.content.length) {
+      const { node: child, next } = readNode(
+        node.content,
+        offset,
+        node.depth + 1,
+      );
+      children.push(child);
+      offset = next;
     }
+    node.children = children;
   }
-  return { node: { tag, content, raw, children }, next: cursor + length };
+  return node.children;
 }
 
 function expectChildren(node: DerNode, tag: number, what: string): DerNode[] {
-  if (node.tag !== tag || node.children === null) {
+  if (node.tag !== tag) {
     throw malformed(`expected ${what}`);
   }
-  return node.children;
+  return childrenOf(node);
 }
 
 function parseOid(content: Uint8Array): string {
@@ -370,6 +415,9 @@ function parseOid(content: Uint8Array): string {
   let value = 0;
   let inArc = false;
   for (let i = 1; i < content.length; i++) {
+    if (!inArc && content[i] === 0x80) {
+      throw malformed("non-minimal OID arc encoding");
+    }
     value = value * 128 + (content[i] & 0x7f);
     inArc = true;
     if ((content[i] & 0x80) === 0) {
@@ -388,6 +436,20 @@ function parseSerial(node: DerNode): bigint {
   }
   if ((node.content[0] & 0x80) !== 0) {
     throw malformed("negative serial number");
+  }
+  if (
+    node.content.length > 1 &&
+    node.content[0] === 0x00 &&
+    (node.content[1] & 0x80) === 0
+  ) {
+    throw malformed("serial INTEGER is not minimally encoded");
+  }
+  // RFC 5280 section 4.1.2.2: conforming CAs use at most 20 octets;
+  // Go's parser rejects longer serials.
+  const magnitudeLength =
+    node.content.length - (node.content[0] === 0x00 ? 1 : 0);
+  if (magnitudeLength > 20) {
+    throw malformed("serial number too long");
   }
   let serial = 0n;
   for (const byte of node.content) {
@@ -433,6 +495,22 @@ function parseNameCommonName(node: DerNode): string | null {
   return null;
 }
 
+function daysInMonth(year: number, month: number): number {
+  switch (month) {
+    case 2:
+      return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+        ? 29
+        : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+}
+
 function parseTime(node: DerNode): bigint {
   const text = [...node.content].map((b) => String.fromCharCode(b)).join("");
   let year: number;
@@ -452,28 +530,82 @@ function parseTime(node: DerNode): bigint {
   } else {
     throw malformed("expected UTCTime or GeneralizedTime");
   }
-  return nsFromCivil({
+  const civil: CivilDateTime = {
     year,
     month: Number(rest.slice(0, 2)),
     day: Number(rest.slice(2, 4)),
     hour: Number(rest.slice(4, 6)),
     minute: Number(rest.slice(6, 8)),
     second: Number(rest.slice(8, 10)),
-  });
+  };
+  // Range-check every field: daysFromCivil would otherwise
+  // normalize month 13 or February 30 into a different instant
+  // than the certificate states, where Go's asn1 time parsing
+  // rejects them outright.
+  if (
+    civil.month < 1 ||
+    civil.month > 12 ||
+    civil.day < 1 ||
+    civil.day > daysInMonth(civil.year, civil.month) ||
+    civil.hour > 23 ||
+    civil.minute > 59 ||
+    civil.second > 59
+  ) {
+    throw malformed("validity time out of range");
+  }
+  return nsFromCivil(civil);
 }
 
+// AlgorithmIdentifier ::= SEQUENCE { algorithm OID, parameters? }.
+// Returns the OID and the raw parameters (null when absent).
+function parseAlgorithmIdentifier(
+  node: DerNode,
+  what: string,
+): { oid: string; parameters: Uint8Array | null } {
+  const parts = expectChildren(node, 0x30, `${what} AlgorithmIdentifier SEQUENCE`);
+  if (parts.length === 0 || parts[0].tag !== 0x06) {
+    throw malformed(`missing ${what} signature algorithm OID`);
+  }
+  return {
+    oid: parseOid(parts[0].content),
+    parameters: parts.length > 1 ? parts[1].raw : null,
+  };
+}
+
+function parametersEqual(
+  a: Uint8Array | null,
+  b: Uint8Array | null,
+): boolean {
+  // Absent parameters and NULL parameters are the same statement
+  // for the RSA algorithms this template uses.
+  const normalize = (parameters: Uint8Array | null) =>
+    parameters === null ||
+    (parameters.length === 2 && parameters[0] === 0x05 && parameters[1] === 0x00)
+      ? null
+      : parameters;
+  const left = normalize(a);
+  const right = normalize(b);
+  if (left === null || right === null) return left === right;
+  return (
+    left.length === right.length &&
+    left.every((byte, i) => byte === right[i])
+  );
+}
+
+// Extensions this parser interprets well enough to leave off the
+// unhandled-critical list: the template's keyUsage/extKeyUsage.
+// Everything else critical is reported, not silently trusted.
+const handledExtensionOids = new Set(["2.5.29.15", "2.5.29.37"]);
+
 export function parseCertificate(der: Uint8Array): ParsedCertificate {
-  const { node: certificate, next } = readNode(der, 0);
+  const { node: certificate, next } = readNode(der, 0, 0);
   if (next !== der.length) throw malformed("trailing data after certificate");
   const parts = expectChildren(certificate, 0x30, "Certificate SEQUENCE");
   if (parts.length !== 3) throw malformed("certificate must have three elements");
   const [tbs, algorithm, signatureBits] = parts;
 
-  const algorithmParts = expectChildren(algorithm, 0x30, "AlgorithmIdentifier SEQUENCE");
-  if (algorithmParts.length === 0 || algorithmParts[0].tag !== 0x06) {
-    throw malformed("missing signature algorithm OID");
-  }
-  const signatureAlgorithmOid = parseOid(algorithmParts[0].content);
+  const outerAlgorithm = parseAlgorithmIdentifier(algorithm, "outer");
+  const signatureAlgorithmOid = outerAlgorithm.oid;
 
   if (signatureBits.tag !== 0x03 || signatureBits.content.length === 0) {
     throw malformed("expected signature BIT STRING");
@@ -482,17 +614,18 @@ export function parseCertificate(der: Uint8Array): ParsedCertificate {
     throw malformed("signature BIT STRING has unused bits");
   }
   const signature = signatureBits.content.subarray(1);
+  if (signature.length === 0) throw malformed("empty signature");
 
   const fields = expectChildren(tbs, 0x30, "TBSCertificate SEQUENCE");
   let index = 0;
   let version = 1;
   if (fields.length > 0 && fields[0].tag === 0xa0) {
-    const versionChildren = fields[0].children;
+    const versionChildren = childrenOf(fields[0]);
     if (
-      versionChildren === null ||
       versionChildren.length !== 1 ||
       versionChildren[0].tag !== 0x02 ||
-      versionChildren[0].content.length !== 1
+      versionChildren[0].content.length !== 1 ||
+      versionChildren[0].content[0] > 2
     ) {
       throw malformed("malformed version");
     }
@@ -503,19 +636,53 @@ export function parseCertificate(der: Uint8Array): ParsedCertificate {
   // [1]/[2] unique identifiers and [3] extensions.
   if (fields.length < index + 6) throw malformed("TBSCertificate has too few fields");
   const serialNumber = parseSerial(fields[index]);
+  // RFC 5280 section 4.1.1.2: the TBS signature algorithm must be
+  // the same algorithm as the outer one; a mismatch is how a
+  // signature gets reinterpreted under a weaker algorithm.
+  const tbsAlgorithm = parseAlgorithmIdentifier(fields[index + 1], "TBS");
+  if (
+    tbsAlgorithm.oid !== outerAlgorithm.oid ||
+    !parametersEqual(tbsAlgorithm.parameters, outerAlgorithm.parameters)
+  ) {
+    throw new PortError("x509: certificate signature algorithm mismatch");
+  }
   const issuerCommonName = parseNameCommonName(fields[index + 2]);
   const validity = expectChildren(fields[index + 3], 0x30, "validity SEQUENCE");
   if (validity.length !== 2) throw malformed("validity must have two times");
   const notBeforeNs = parseTime(validity[0]);
   const notAfterNs = parseTime(validity[1]);
   const subjectCommonName = parseNameCommonName(fields[index + 4]);
-  const publicKeySpkiDer = fields[index + 5].raw;
+  const spki = fields[index + 5];
+  const spkiParts = expectChildren(spki, 0x30, "subjectPublicKeyInfo SEQUENCE");
+  if (
+    spkiParts.length < 2 ||
+    spkiParts[1].tag !== 0x03 ||
+    spkiParts[1].content.length === 0 ||
+    spkiParts[1].content[0] !== 0
+  ) {
+    throw malformed("malformed subjectPublicKeyInfo");
+  }
+  parseAlgorithmIdentifier(spkiParts[0], "subject public key");
+  const publicKeySpkiDer = spki.raw;
 
   const extensions: CertificateExtension[] = [];
+  const unhandledCriticalExtensions: string[] = [];
+  const seenExtensionOids = new Set<string>();
+  // Optional fields appear at most once, in [1], [2], [3] order;
+  // anything else after the SPKI is malformed, not skipped.
+  let lastOptionalTag = 0xa0;
   for (let i = index + 6; i < fields.length; i++) {
-    if (fields[i].tag !== 0xa3) continue;
-    const wrapper = fields[i].children;
-    if (wrapper === null || wrapper.length !== 1) {
+    const tag = fields[i].tag;
+    if (tag !== 0xa1 && tag !== 0xa2 && tag !== 0xa3) {
+      throw malformed("unexpected field after subjectPublicKeyInfo");
+    }
+    if (tag <= lastOptionalTag) {
+      throw malformed("duplicate or out-of-order optional field");
+    }
+    lastOptionalTag = tag;
+    if (tag !== 0xa3) continue;
+    const wrapper = childrenOf(fields[i]);
+    if (wrapper.length !== 1) {
       throw malformed("malformed extensions wrapper");
     }
     const extensionNodes = expectChildren(wrapper[0], 0x30, "extensions SEQUENCE");
@@ -538,11 +705,17 @@ export function parseCertificate(der: Uint8Array): ParsedCertificate {
         throw malformed("malformed extension");
       }
       if (valueNode.tag !== 0x04) throw malformed("extension value must be OCTET STRING");
-      extensions.push({
-        oid: parseOid(extParts[0].content),
-        critical,
-        value: valueNode.content,
-      });
+      const oid = parseOid(extParts[0].content);
+      if (seenExtensionOids.has(oid)) {
+        throw new PortError(
+          `x509: certificate contains duplicate extension with OID "${oid}"`,
+        );
+      }
+      seenExtensionOids.add(oid);
+      extensions.push({ oid, critical, value: valueNode.content });
+      if (critical && !handledExtensionOids.has(oid)) {
+        unhandledCriticalExtensions.push(oid);
+      }
     }
   }
 
@@ -556,6 +729,7 @@ export function parseCertificate(der: Uint8Array): ParsedCertificate {
     notAfterNs,
     publicKeySpkiDer,
     extensions,
+    unhandledCriticalExtensions,
     rawTbsCertificate: tbs.raw,
     signature,
   };

@@ -8,10 +8,16 @@ import { utf8Bytes } from "../gostd/strings.ts";
 import { PortError } from "../types/errors.ts";
 import {
   compareHashAndPassword,
+  type CompareHashOptions,
   defaultCost,
   generateFromPassword,
   type RandomBytes,
 } from "./bcrypt.ts";
+import {
+  isUnicode15Digit,
+  isUnicode15Lower,
+  isUnicode15Upper,
+} from "./unicode15.ts";
 
 // PasswordPolicyMinLength is the minimum length accepted for a
 // dashboard user password. The policy below is mirrored in the
@@ -28,13 +34,13 @@ export const passwordPolicyDescription =
   `at least ${passwordPolicyMinLength} characters, an uppercase letter, ` +
   "a lowercase letter, a digit and a special character";
 
-// Go unicode.IsUpper/IsLower/IsDigit are the Lu/Ll/Nd categories;
-// titlecase (Lt) and other numbers (No) count as special, matching
-// Go. Unicode property escapes carry the same categories (the
-// Unicode version may differ from Go's table at the margins).
-const upperPattern = /\p{Lu}/u;
-const lowerPattern = /\p{Ll}/u;
-const digitPattern = /\p{Nd}/u;
+// Go unicode.IsUpper/IsLower/IsDigit are the Lu/Ll/Nd categories of
+// Go's Unicode 15.0.0 tables; titlecase (Lt) and other numbers (No)
+// count as special, matching Go. The categories come from the
+// pinned 15.0.0 ranges in unicode15.ts, never from the runtime's
+// Unicode property escapes, whose newer Unicode would classify
+// post-15.0 code points as letters/digits where Go counts them as
+// special (and would miss U+0295, Ll in 15.0, reclassified since).
 
 // ValidatePasswordPolicy rejects passwords that miss any of the
 // policy rules: minimum length, one uppercase letter, one lowercase
@@ -49,14 +55,23 @@ export function validatePasswordPolicy(password: string): void {
   let runeCount = 0;
   // Count runes (code points), not bytes or UTF-16 units: "Ääää" is
   // 8 bytes but only 4 characters, and the dashboard mirror counts
-  // characters too.
+  // characters too. A lone surrogate has no Go byte representation:
+  // reject it with TypeError here exactly as hashPassword's UTF-8
+  // encoding does, so a password cannot pass the policy and then
+  // fail (or hash differently) at hashing time.
   for (const rune of password) {
+    const codePoint = rune.codePointAt(0) as number;
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
+      throw new TypeError(
+        "password contains a lone surrogate and cannot be encoded as UTF-8",
+      );
+    }
     runeCount++;
-    if (upperPattern.test(rune)) {
+    if (isUnicode15Upper(codePoint)) {
       hasUpper = true;
-    } else if (lowerPattern.test(rune)) {
+    } else if (isUnicode15Lower(codePoint)) {
       hasLower = true;
-    } else if (digitPattern.test(rune)) {
+    } else if (isUnicode15Digit(codePoint)) {
       hasDigit = true;
     } else {
       hasSpecial = true;
@@ -101,17 +116,22 @@ export async function hashPassword(
 
 // VerifyPassword reports whether password matches the stored bcrypt
 // hash. A malformed stored hash reports false, as in Go. A lone
-// surrogate in the candidate password throws TypeError instead of
-// silently hashing substituted bytes.
+// surrogate in either argument throws TypeError instead of silently
+// hashing substituted bytes or reporting a mismatch. The optional
+// verification cost cap (bcrypt.ts) applies here too: a stored hash
+// above the cap reports false without burning the CPU its cost
+// field demands.
 export async function verifyPassword(
   hashedPassword: string,
   password: string,
+  options?: CompareHashOptions,
 ): Promise<boolean> {
   const passwordBytes = utf8Bytes(password);
   try {
-    await compareHashAndPassword(hashedPassword, passwordBytes);
+    await compareHashAndPassword(hashedPassword, passwordBytes, options);
     return true;
-  } catch {
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
     return false;
   }
 }

@@ -6,10 +6,12 @@ import {
   bcryptHashWithSalt,
   compareHashAndPassword,
   defaultCost,
+  defaultMaxVerifyCost,
   errHashTooShort,
   errMismatchedHashAndPassword,
   errPasswordTooLong,
   generateFromPassword,
+  InvalidCostError,
   maxCost,
   minCost,
 } from "./bcrypt.ts";
@@ -152,4 +154,41 @@ test("fixed salt gives a reproducible hash verified by Go CompareHashAndPassword
   assert.equal(await bcryptHashWithSalt(password, 4, sampleSalt), hash);
   assert.equal(await generateFromPassword(password, 4, () => sampleSalt), hash);
   await compareHashAndPassword(hash, password);
+});
+
+test("verification cost cap rejects planted high-cost hashes before any work", async () => {
+  assert.equal(defaultMaxVerifyCost, 16);
+  // A well-formed hash claiming cost 17 (and cost 31) is rejected
+  // by the default cap immediately; Go would start expanding.
+  for (const cost of ["17", "31"]) {
+    const planted = `$2a$${cost}$` + sampleHash.slice(7);
+    await assert.rejects(
+      compareHashAndPassword(planted, password),
+      (err: unknown) => {
+        const invalid = errorsAs(err, InvalidCostError);
+        assert.ok(invalid !== null);
+        assert.equal(invalid.cost, Number(cost));
+        assert.equal(
+          invalid.message,
+          `crypto/bcrypt: cost ${cost} exceeds maximum verification cost 16`,
+        );
+        return true;
+      },
+    );
+  }
+  // The cap is caller-adjustable in both directions within Go's
+  // cost range; an out-of-range cap is itself an InvalidCostError.
+  await compareHashAndPassword(sampleHash, password, { maxCost: 4 });
+  await rejectsWith(
+    compareHashAndPassword(sampleHash, password, { maxCost: 3 }),
+    "crypto/bcrypt: cost 3 is outside allowed inclusive range 4..31",
+  );
+  await rejectsWith(
+    compareHashAndPassword(sampleHash, password, { maxCost: 32 }),
+    "crypto/bcrypt: cost 32 is outside allowed inclusive range 4..31",
+  );
+  // Generation cost errors are the typed InvalidCostError too.
+  await assert.rejects(generateFromPassword(password, 32), (err: unknown) =>
+    errorsAs(err, InvalidCostError) !== null,
+  );
 });

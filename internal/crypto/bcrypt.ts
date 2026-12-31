@@ -1,4 +1,19 @@
 // bcrypt compatibility with golang.org/x/crypto v0.54.0 (D-11).
+//
+// Verification cost cap (security decision, recorded divergence):
+// Go's CompareHashAndPassword honors whatever cost the stored hash
+// claims, up to maxCost 31 — 2^31 expansion rounds, i.e. a stored
+// or attacker-planted hash can pin a verifier for hours (in this
+// pure-TS implementation, far longer than in Go). The port
+// therefore caps verification at defaultMaxVerifyCost unless the
+// caller explicitly raises it through CompareHashOptions.maxCost
+// (up to maxCost, restoring exact Go behavior for a trusted hash
+// source, e.g. a one-off migration check). Hashes this system
+// mints are defaultCost 10, and 16 leaves generous headroom for
+// hashes minted elsewhere at higher costs while bounding a single
+// verification to 64x a default-cost hash. Generation is uncapped
+// beyond Go's range: its cost is chosen by the caller, not read
+// from untrusted input. Recorded for MAPPING.tsv at integration.
 import { atoi, quote } from "../gostd/strconv.ts";
 import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
 import { PortError } from "../types/errors.ts";
@@ -6,7 +21,15 @@ import { PortError } from "../types/errors.ts";
 export const defaultCost = 10;
 export const minCost = 4;
 export const maxCost = 31;
+export const defaultMaxVerifyCost = 16;
 export type RandomBytes = (length: number) => Uint8Array;
+
+export interface CompareHashOptions {
+  // Highest stored-hash cost verification will honor. Defaults to
+  // defaultMaxVerifyCost; pass maxCost for exact Go parity with a
+  // trusted hash. Must be an integer in [minCost, maxCost].
+  maxCost?: number;
+}
 
 export const errMismatchedHashAndPassword = new PortError(
   "crypto/bcrypt: hashedPassword is not the hash of the given password",
@@ -21,6 +44,23 @@ export const errPasswordTooLong = new PortError(
   { code: "ErrPasswordTooLong" },
 );
 
+// Go's bcrypt.InvalidCostError: a typed error carrying the rejected
+// cost, matched with errorsAs. The verification-cap rejection uses
+// the same type with its own message (the cap itself is the port's
+// divergence, documented at the top of this file).
+export class InvalidCostError extends PortError {
+  readonly cost: number;
+
+  constructor(cost: number, message?: string) {
+    super(
+      message ??
+        `crypto/bcrypt: cost ${cost} is outside allowed inclusive range ${minCost}..${maxCost}`,
+      { code: "InvalidCostError" },
+    );
+    this.cost = cost;
+  }
+}
+
 const saltSize = 16;
 const encodedSaltSize = 22;
 const encodedHashSize = 31;
@@ -28,9 +68,7 @@ const alphabet = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 
 function checkCost(cost: number): void {
   if (!Number.isInteger(cost) || cost < minCost || cost > maxCost) {
-    throw new PortError(
-      `crypto/bcrypt: cost ${cost} is outside allowed inclusive range ${minCost}..${maxCost}`,
-    );
+    throw new InvalidCostError(cost);
   }
 }
 
@@ -65,7 +103,10 @@ export async function bcryptHashWithSalt(
 export async function compareHashAndPassword(
   hashedPassword: string,
   password: Uint8Array,
+  options?: CompareHashOptions,
 ): Promise<void> {
+  const maxVerifyCost = options?.maxCost ?? defaultMaxVerifyCost;
+  checkCost(maxVerifyCost);
   const stored = utf8Bytes(hashedPassword);
   if (stored.length < 59) throw errHashTooShort;
   if (stored[0] !== 0x24) {
@@ -84,6 +125,14 @@ export async function compareHashAndPassword(
   const costOffset = stored[2] === 0x24 ? 3 : 4;
   const cost = parseCost(stored.subarray(costOffset, costOffset + 2));
   checkCost(cost);
+  // Reject before any expansion work: the whole point of the cap is
+  // that the cost field must not be able to spend CPU by itself.
+  if (cost > maxVerifyCost) {
+    throw new InvalidCostError(
+      cost,
+      `crypto/bcrypt: cost ${cost} exceeds maximum verification cost ${maxVerifyCost}`,
+    );
+  }
   const saltOffset = costOffset + 3;
   const hashOffset = saltOffset + encodedSaltSize;
   const salt = decodeSalt(stored.subarray(saltOffset, hashOffset));

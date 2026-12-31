@@ -226,3 +226,208 @@ test("parseCertificate rejects malformed DER", () => {
   );
   assert.throws(() => parseCertificate(new Uint8Array(0)), /malformed/);
 });
+
+// --- DER mutation helpers ---
+
+function derSplit(der: Uint8Array): Uint8Array[] {
+  let cursor = 1;
+  const firstLength = der[cursor++];
+  let length = firstLength;
+  if (firstLength >= 0x80) {
+    length = 0;
+    for (let i = 0; i < (firstLength & 0x7f); i++) {
+      length = length * 256 + der[cursor++];
+    }
+  }
+  const content = der.subarray(cursor, cursor + length);
+  const children: Uint8Array[] = [];
+  let offset = 0;
+  while (offset < content.length) {
+    let end = offset + 1;
+    const childLength = content[end++];
+    let bodyLength = childLength;
+    if (childLength >= 0x80) {
+      bodyLength = 0;
+      for (let i = 0; i < (childLength & 0x7f); i++) {
+        bodyLength = bodyLength * 256 + content[end++];
+      }
+    }
+    end += bodyLength;
+    children.push(content.subarray(offset, end));
+    offset = end;
+  }
+  return children;
+}
+
+function derJoin(tag: number, parts: Uint8Array[]): Uint8Array {
+  let length = 0;
+  for (const part of parts) length += part.length;
+  const lengthBytes: number[] = [];
+  if (length < 0x80) {
+    lengthBytes.push(length);
+  } else {
+    const encoded: number[] = [];
+    let remaining = length;
+    while (remaining > 0) {
+      encoded.unshift(remaining & 0xff);
+      remaining >>= 8;
+    }
+    lengthBytes.push(0x80 | encoded.length, ...encoded);
+  }
+  const out = new Uint8Array(1 + lengthBytes.length + length);
+  out[0] = tag;
+  out.set(lengthBytes, 1);
+  let offset = 1 + lengthBytes.length;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function withExtensions(
+  extraExtensions: Uint8Array[],
+): Uint8Array {
+  const [tbs, algorithm, signature] = derSplit(goCertificateDer);
+  const tbsFields = derSplit(tbs);
+  const extensionsWrapper = tbsFields[tbsFields.length - 1];
+  const [extensionsSequence] = derSplit(extensionsWrapper);
+  const extensions = derSplit(extensionsSequence);
+  const newTbs = derJoin(0x30, [
+    ...tbsFields.slice(0, -1),
+    derJoin(0xa3, [
+      derJoin(0x30, [...extensions, ...extraExtensions]),
+    ]),
+  ]);
+  return derJoin(0x30, [newTbs, algorithm, signature]);
+}
+
+function extension(
+  oidBytes: number[],
+  critical: boolean,
+  value: Uint8Array,
+): Uint8Array {
+  const parts = [derJoin(0x06, [new Uint8Array(oidBytes)])];
+  if (critical) parts.push(new Uint8Array([0x01, 0x01, 0xff]));
+  parts.push(derJoin(0x04, [value]));
+  return derJoin(0x30, parts);
+}
+
+test("parseCertificate rejects out-of-range validity times", () => {
+  // Byte-patch the notBefore UTCTime "260102030405Z" in place.
+  const needle = utf8Bytes("260102030405Z");
+  const index = goCertificateDer.findIndex((_, i) =>
+    needle.every((byte, j) => goCertificateDer[i + j] === byte),
+  );
+  assert.ok(index > 0);
+  for (const replacement of [
+    "261302030405Z", // month 13
+    "260230030405Z", // February 30
+    "260102240405Z", // hour 24
+    "260102036005Z", // minute 60
+    "260102030460Z", // second 60
+    "260002030405Z", // day 0
+  ]) {
+    const mutated = new Uint8Array(goCertificateDer);
+    mutated.set(utf8Bytes(replacement), index);
+    assert.throws(
+      () => parseCertificate(mutated),
+      /validity time out of range/,
+      replacement,
+    );
+  }
+  // February 29 on a leap year is in range.
+  const leap = new Uint8Array(goCertificateDer);
+  leap.set(utf8Bytes("280229030405Z"), index);
+  assert.equal(
+    parseCertificate(leap).notBeforeNs,
+    BigInt(Date.UTC(2028, 1, 29, 3, 4, 5)) * 1_000_000n,
+  );
+});
+
+test("parseCertificate rejects outer/TBS signature algorithm mismatch", () => {
+  // sha256WithRSAEncryption OID content ends ...01 01 0b; it
+  // appears in the TBS first, then in the outer algorithm.
+  const oidTail = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+  const occurrences: number[] = [];
+  for (let i = 0; i + oidTail.length <= goCertificateDer.length; i++) {
+    if (oidTail.every((byte, j) => goCertificateDer[i + j] === byte)) {
+      occurrences.push(i + oidTail.length - 1);
+    }
+  }
+  assert.equal(occurrences.length, 2);
+  for (const position of occurrences) {
+    const mutated = new Uint8Array(goCertificateDer);
+    mutated[position] = 0x0c; // sha384WithRSAEncryption
+    assert.throws(() => parseCertificate(mutated), {
+      message: "x509: certificate signature algorithm mismatch",
+    });
+  }
+});
+
+test("duplicate extensions rejected; unknown critical extensions reported, not trusted", () => {
+  const keyUsageOid = [0x55, 0x1d, 0x0f];
+  const duplicate = withExtensions([
+    extension(keyUsageOid, true, new Uint8Array([0x03, 0x02, 0x07, 0x80])),
+  ]);
+  assert.throws(() => parseCertificate(duplicate), {
+    message:
+      'x509: certificate contains duplicate extension with OID "2.5.29.15"',
+  });
+  // Critical basicConstraints: parsed, but listed as unhandled so
+  // a trust decision must reject it.
+  const basicConstraintsOid = [0x55, 0x1d, 0x13];
+  const withCritical = withExtensions([
+    extension(basicConstraintsOid, true, derJoin(0x30, [])),
+  ]);
+  const parsed = parseCertificate(withCritical);
+  assert.deepEqual(parsed.unhandledCriticalExtensions, ["2.5.29.19"]);
+  const withNonCritical = withExtensions([
+    extension(basicConstraintsOid, false, derJoin(0x30, [])),
+  ]);
+  assert.deepEqual(
+    parseCertificate(withNonCritical).unhandledCriticalExtensions,
+    [],
+  );
+  // The template's own critical extensions are handled.
+  assert.deepEqual(
+    parseCertificate(goCertificateDer).unhandledCriticalExtensions,
+    [],
+  );
+});
+
+test("deeply nested DER is a PortError, never a RangeError", () => {
+  let nested = derJoin(0x30, []);
+  for (let i = 0; i < 10000; i++) nested = derJoin(0x30, [nested]);
+  assert.throws(
+    () => parseCertificate(nested),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.ok(!(err instanceof RangeError));
+      assert.match(err.message, /malformed certificate/);
+      return true;
+    },
+  );
+});
+
+test("minting refuses validity years outside GeneralizedTime range", async () => {
+  const keyPair = await generateKeyPair();
+  const spki = new Uint8Array(
+    await crypto.subtle.exportKey("spki", keyPair.publicKey),
+  );
+  const year10000Ns =
+    (BigInt(Date.UTC(9999, 11, 31)) + 86_400_000n) * 1_000_000n;
+  await assert.rejects(
+    createSelfSignedCertificate(
+      {
+        serialNumber: 1n,
+        commonName: "app",
+        notBeforeNs,
+        notAfterNs: year10000Ns,
+        publicKeySpkiDer: spki,
+      },
+      keyPair.privateKey,
+    ),
+    /year out of range/,
+  );
+});

@@ -99,3 +99,36 @@ test("passwords over 72 bytes are rejected, never truncated", async () => {
   assert.equal(await verifyPassword(hash72, "a".repeat(73)), true);
   await assert.rejects(hashPassword("\ud800"), TypeError);
 });
+
+test("password policy uses Go's Unicode 15.0 categories, not the runtime's", () => {
+  // U+1C89 is Lu in Unicode 16+ but unassigned in 15.0: Go counts
+  // it as special, so it cannot satisfy the uppercase rule.
+  assert.throws(() => validatePasswordPolicy("\u{1c89}bcdef1!"), {
+    message:
+      "password does not meet the policy, it needs an uppercase letter",
+  });
+  // U+10D70 is Ll in Unicode 16+ only.
+  assert.throws(() => validatePasswordPolicy("A\u{10d70}BCDE1!"), {
+    message:
+      "password does not meet the policy, it needs a lowercase letter",
+  });
+  // U+10D40 is Nd in Unicode 16+ only.
+  assert.throws(() => validatePasswordPolicy("Abcdef\u{10d40}!"), {
+    message: "password does not meet the policy, it needs a digit",
+  });
+  // U+0295 is Ll in Unicode 15.0 (reclassified later): Go counts
+  // it as lowercase.
+  validatePasswordPolicy("A\u{295}BCDE1!");
+});
+
+test("lone surrogates fail consistently across policy, hash, and verify", async () => {
+  assert.throws(() => validatePasswordPolicy("Abcdef1!\ud800"), TypeError);
+  const hash = await hashPassword("Sup3rSecret!");
+  await assert.rejects(verifyPassword(hash, "Sup3rSecret!\ud800"), TypeError);
+  await assert.rejects(verifyPassword("\ud800", "Sup3rSecret!"), TypeError);
+  // A stored hash above the verification cost cap reports false
+  // without burning the CPU its cost field demands.
+  const planted =
+    "$2a$31$" + hash.slice(7);
+  assert.equal(await verifyPassword(planted, "Sup3rSecret!"), false);
+});

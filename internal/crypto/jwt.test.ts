@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { base64RawUrlDecode } from "../gostd/encoding_base64.ts";
-import { stringFromUtf8 } from "../gostd/strings.ts";
+import {
+  base64RawUrlDecode,
+  base64RawUrlEncode,
+} from "../gostd/encoding_base64.ts";
+import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
 import { FakeClock } from "../types/clock.ts";
-import { decodeAndExtractJWTToken, generateJWTToken } from "./jwt.ts";
+import { errorsIs } from "../types/errors.ts";
+import {
+  decodeAndExtractJWTToken,
+  errTokenExpired,
+  errTokenInvalidClaims,
+  errTokenMalformed,
+  errTokenNotValidYet,
+  errTokenSignatureInvalid,
+  errTokenUnverifiable,
+  generateJWTToken,
+} from "./jwt.ts";
 
 const secret = "test-secret";
 // Fixed fixture instant; all Go-produced tokens below were minted
@@ -128,7 +141,7 @@ test("malformed tokens carry Go jwt/v5 message shapes", async () => {
     "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJleHAiOjE3OTg3MjY2MDl9.";
   await assert.rejects(decodeAndExtractJWTToken(secret, noneToken, { nowNs }), {
     message:
-      "token signature is invalid: token is unverifiable: 'none' signature type is not allowed",
+      "token signature is invalid: 'none' signature type is not allowed",
   });
   await assert.rejects(
     decodeAndExtractJWTToken(secret, "!!!.e30.e30", { nowNs }),
@@ -144,4 +157,234 @@ test("lone surrogates: secret throws TypeError, claims JSON substitutes like Go"
   const token = await generateJWTToken(secret, { exp: 1798726609, sub: "\ud800" });
   const decoded = await decodeAndExtractJWTToken(secret, token, { nowNs });
   assert.equal(decoded.claims["sub"], "�");
+});
+
+// Mint a token with an arbitrary header/claims JSON text, signed
+// HS256 with the test secret, for shapes generateJWTToken cannot
+// produce (crit, non-object claims, odd alg values).
+async function signRawToken(
+  headerJson: string,
+  claimsJson: string,
+): Promise<string> {
+  const signingInput =
+    `${base64RawUrlEncode(utf8Bytes(headerJson))}.` +
+    base64RawUrlEncode(utf8Bytes(claimsJson));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    utf8Bytes(secret) as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    utf8Bytes(signingInput) as BufferSource,
+  );
+  return `${signingInput}.${base64RawUrlEncode(new Uint8Array(signature))}`;
+}
+
+const futureExp = nowSeconds + 3600;
+
+test("empty secret is a PortError on mint and verify, never a raw WebCrypto error", async () => {
+  await assert.rejects(generateJWTToken("", { exp: futureExp }), {
+    message: "jwt: secret must not be empty",
+  });
+  const token = await generateJWTToken(secret, { exp: futureExp });
+  await assert.rejects(decodeAndExtractJWTToken("", token, { nowNs }), {
+    message: "jwt: secret must not be empty",
+  });
+});
+
+test("crit headers are rejected, understood or not", async () => {
+  const crit = await signRawToken(
+    '{"alg":"HS256","typ":"JWT","crit":["exp2"],"exp2":true}',
+    `{"exp":${futureExp}}`,
+  );
+  await assert.rejects(decodeAndExtractJWTToken(secret, crit, { nowNs }), {
+    message:
+      'token is unverifiable: critical header parameter "exp2" is not understood',
+  });
+  for (const header of [
+    '{"alg":"HS256","crit":"exp2","exp2":true}',
+    '{"alg":"HS256","crit":[]}',
+    '{"alg":"HS256","crit":["missing"]}',
+    '{"alg":"HS256","crit":["alg"]}',
+    '{"alg":"HS256","crit":[42]}',
+  ]) {
+    const token = await signRawToken(header, `{"exp":${futureExp}}`);
+    await assert.rejects(
+      decodeAndExtractJWTToken(secret, token, { nowNs }),
+      /critical header parameter is malformed/,
+      header,
+    );
+  }
+});
+
+test("alg shapes carry Go jwt/v5 messages and sentinels", async () => {
+  const cases: Array<[string, string]> = [
+    ['{"typ":"JWT"}', "token is unverifiable: signing method (alg) is unspecified"],
+    ['{"alg":123}', "token is unverifiable: signing method (alg) is unspecified"],
+    ['{"alg":null}', "token is unverifiable: signing method (alg) is unspecified"],
+    ['{"alg":""}', "token is unverifiable: signing method (alg) is unavailable"],
+    ['{"alg":"HS999"}', "token is unverifiable: signing method (alg) is unavailable"],
+    ["null", "token is unverifiable: signing method (alg) is unspecified"],
+  ];
+  for (const [header, message] of cases) {
+    const token = await signRawToken(header, `{"exp":${futureExp}}`);
+    await assert.rejects(
+      decodeAndExtractJWTToken(secret, token, { nowNs }),
+      (err: unknown) => {
+        assert.equal((err as Error).message, message, header);
+        assert.ok(errorsIs(err, errTokenUnverifiable), header);
+        return true;
+      },
+    );
+  }
+});
+
+test("segment decode failures carry Go messages and the malformed sentinel", async () => {
+  const good = await signRawToken(
+    '{"alg":"HS256","typ":"JWT"}',
+    `{"exp":${futureExp}}`,
+  );
+  const [headerSegment, claimsSegment] = good.split(".");
+  await assert.rejects(
+    decodeAndExtractJWTToken(secret, `${headerSegment}.${claimsSegment}.!!!`, {
+      nowNs,
+    }),
+    (err: unknown) => {
+      assert.match(
+        (err as Error).message,
+        /^token is malformed: could not base64 decode signature: illegal base64 data/,
+      );
+      assert.ok(errorsIs(err, errTokenMalformed));
+      return true;
+    },
+  );
+  // Array claims and array header: Go UnmarshalTypeError shapes.
+  const arrayClaims = await signRawToken('{"alg":"HS256"}', "[1,2]");
+  await assert.rejects(decodeAndExtractJWTToken(secret, arrayClaims, { nowNs }), {
+    message:
+      "token is malformed: could not JSON decode claim: " +
+      "json: cannot unmarshal array into Go value of type jwt.MapClaims",
+  });
+  const arrayHeader = await signRawToken("[1,2]", `{"exp":${futureExp}}`);
+  await assert.rejects(decodeAndExtractJWTToken(secret, arrayHeader, { nowNs }), {
+    message:
+      "token is malformed: could not JSON decode header: " +
+      "json: cannot unmarshal array into Go value of type map[string]interface {}",
+  });
+  const brokenClaims = await signRawToken('{"alg":"HS256"}', "{nope");
+  await assert.rejects(
+    decodeAndExtractJWTToken(secret, brokenClaims, { nowNs }),
+    /token is malformed: could not JSON decode claim: /,
+  );
+  // Null claims decode to an empty map in Go, then exp is missing.
+  const nullClaims = await signRawToken('{"alg":"HS256"}', "null");
+  await assert.rejects(decodeAndExtractJWTToken(secret, nullClaims, { nowNs }), {
+    message:
+      "token has invalid claims: token is missing required claim: exp claim is required",
+  });
+});
+
+test("claims validation joins failures and exposes sentinels", async () => {
+  const both = await generateJWTToken(secret, {
+    exp: nowSeconds - 10,
+    nbf: nowSeconds + 9999,
+  });
+  await assert.rejects(
+    decodeAndExtractJWTToken(secret, both, { nowNs }),
+    (err: unknown) => {
+      assert.equal(
+        (err as Error).message,
+        "token has invalid claims: token is expired\ntoken is not valid yet",
+      );
+      assert.ok(errorsIs(err, errTokenInvalidClaims));
+      assert.ok(errorsIs(err, errTokenExpired));
+      assert.ok(errorsIs(err, errTokenNotValidYet));
+      return true;
+    },
+  );
+  const expired = await generateJWTToken(secret, { exp: nowSeconds - 10 });
+  await assert.rejects(
+    decodeAndExtractJWTToken(secret, expired, { nowNs }),
+    (err: unknown) => errorsIs(err, errTokenExpired),
+  );
+  const badSignature = await generateJWTToken("other-secret", {
+    exp: futureExp,
+  });
+  await assert.rejects(
+    decodeAndExtractJWTToken(secret, badSignature, { nowNs }),
+    (err: unknown) => errorsIs(err, errTokenSignatureInvalid),
+  );
+});
+
+test("NumericDate overflow and type rules match Go MapClaims", async () => {
+  // exp beyond int64 converts to the minimum int64 in Go: expired,
+  // never far-future.
+  for (const exp of [1e30, 9.3e18]) {
+    const token = await signRawToken('{"alg":"HS256"}', `{"exp":${exp}}`);
+    await assert.rejects(decodeAndExtractJWTToken(secret, token, { nowNs }), {
+      message: "token has invalid claims: token is expired",
+    });
+  }
+  // nbf beyond int64 is already satisfied.
+  const nbfHuge = await signRawToken(
+    '{"alg":"HS256"}',
+    `{"exp":${futureExp},"nbf":1e30}`,
+  );
+  await decodeAndExtractJWTToken(secret, nbfHuge, { nowNs });
+  // Present-but-null exp/nbf are invalid type, not missing.
+  for (const claims of ['{"exp":null}', `{"exp":${futureExp},"nbf":null}`]) {
+    const token = await signRawToken('{"alg":"HS256"}', claims);
+    await assert.rejects(
+      decodeAndExtractJWTToken(secret, token, { nowNs }),
+      /invalid type for claim: (exp|nbf) is invalid/,
+      claims,
+    );
+  }
+  // iat is not validated at all, not even its type (parity).
+  const iatString = await generateJWTToken(secret, {
+    exp: futureExp,
+    iat: "soon",
+  });
+  await decodeAndExtractJWTToken(secret, iatString, { nowNs });
+});
+
+test("claims encoding: -0, Uint8Array base64, cycles", async () => {
+  const negativeZero = await generateJWTToken(secret, {
+    exp: futureExp,
+    x: -0,
+  });
+  assert.ok(
+    stringFromUtf8(base64RawUrlDecode(negativeZero.split(".")[1])).includes(
+      '"x":-0',
+    ),
+  );
+  // Go []byte claim values marshal as base64 standard strings.
+  const bytesClaim = await generateJWTToken(secret, {
+    exp: futureExp,
+    blob: new Uint8Array([1, 2, 3]),
+  });
+  const decoded = await decodeAndExtractJWTToken(secret, bytesClaim, {
+    nowNs,
+  });
+  assert.equal(decoded.claims["blob"], "AQID");
+  // Cycles carry Go's unsupported-value form, naming the container.
+  const cyclicMap: Record<string, unknown> = { exp: futureExp };
+  cyclicMap["self"] = cyclicMap;
+  await assert.rejects(generateJWTToken(secret, cyclicMap), {
+    message:
+      "json: unsupported value: encountered a cycle via map[string]interface {}",
+  });
+  const cyclicArray: unknown[] = [];
+  cyclicArray.push(cyclicArray);
+  await assert.rejects(
+    generateJWTToken(secret, { exp: futureExp, list: cyclicArray }),
+    {
+      message:
+        "json: unsupported value: encountered a cycle via []interface {}",
+    },
+  );
 });
