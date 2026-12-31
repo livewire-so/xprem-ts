@@ -25,6 +25,12 @@ String.prototype.codeCompare = function (other) { return this < other ? -1 : thi
 const PIN = "6c8db842db761fffe1c755247623b8df1b59048c";
 
 // Files created by the port itself (no upstream counterpart).
+// cmd/api/main.ts is absent on purpose: it is the TS counterpart of
+// cmd/api/main.go and already has that row. Every other stage-4
+// skeleton file (gostd, entry points, shared error/clock contracts,
+// platform layout) is registered here so its MAPPING row survives
+// regeneration; adding a gostd or entry file means adding it here in
+// the same change.
 const TS_ONLY = [
   "UPSTREAM.md",
   "SYNC_LEDGER.tsv",
@@ -37,7 +43,59 @@ const TS_ONLY = [
   "scripts/porting/check-ee-boundary.mjs",
   "scripts/porting/ee-import-baseline.tsv",
   ".github/workflows/porting-boundary.yml",
+  // internal/gostd: Go stdlib emulation home (D-20), files mirror Go
+  // package names (stage4-freeze.md section 1).
+  "internal/gostd/crypto_md5.test.ts",
+  "internal/gostd/crypto_md5.ts",
+  "internal/gostd/crypto_sha256.test.ts",
+  "internal/gostd/crypto_sha256.ts",
+  "internal/gostd/encoding_base64.test.ts",
+  "internal/gostd/encoding_base64.ts",
+  "internal/gostd/encoding_json.test.ts",
+  "internal/gostd/encoding_json.ts",
+  "internal/gostd/fmt.test.ts",
+  "internal/gostd/fmt.ts",
+  "internal/gostd/net_url.test.ts",
+  "internal/gostd/net_url.ts",
+  "internal/gostd/node-test.d.ts",
+  "internal/gostd/strconv.test.ts",
+  "internal/gostd/strconv.ts",
+  "internal/gostd/strings.test.ts",
+  "internal/gostd/strings.ts",
+  "internal/gostd/time.test.ts",
+  "internal/gostd/time.ts",
+  "internal/gostd/unicode.test.ts",
+  "internal/gostd/unicode.ts",
+  // Shared contracts with no single Go file counterpart (D-1, sec. 8).
+  "internal/types/clock.ts",
+  "internal/types/errors.ts",
+  // Entry points and the shared boot/probe state machine.
+  "cmd/api/boot.ts",
+  "cmd/api/bun.ts",
+  "cmd/api/supabase-edge.ts",
+  "cmd/api/vercel.ts",
+  "cmd/api/workers.ts",
+  "platform/README.md",
 ];
+
+function tsOnlyNotes(path) {
+  if (path.startsWith("internal/gostd/")) {
+    return "stage-4 gostd stdlib emulation (D-20); no upstream file counterpart";
+  }
+  if (path === "internal/types/errors.ts") {
+    return "stage-4 shared error convention home (D-1); no single upstream file counterpart";
+  }
+  if (path === "internal/types/clock.ts") {
+    return "stage-4 injected clock contract (PORTING.md section 8); no upstream file counterpart";
+  }
+  if (path.startsWith("cmd/api/")) {
+    return "stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts";
+  }
+  if (path.startsWith("platform/")) {
+    return "stage-4 platform layout and isolation rules; implementations land per runtime";
+  }
+  return "stage-0 porting artifact";
+}
 const GENERATED_OUTPUTS = new Set([
   "MAPPING.tsv",
   "docs/porting/inventory.json",
@@ -183,7 +241,7 @@ for (const path of TS_ONLY) {
     difficulty: "D0",
     divergence: "port-only artifact; no upstream counterpart",
     last_synced_sha: PIN,
-    notes: "stage-0 porting artifact",
+    notes: tsOnlyNotes(path),
     loc: existsSync(join(root, path)) ? lineCount(path) : 0,
   });
 }

@@ -21,7 +21,8 @@ export const config = { runtime: "nodejs" };
 // in package dependency order. Cron arrives as an HTTP invocation
 // from the platform scheduler and dispatches through the same job
 // definitions as every runtime; the queue replacement behind it is
-// decision item D-10.
+// the poll-only TS queue on the River tables (D-10, stage4-freeze.md
+// section 9).
 // TODO(port): wire composition root and cron dispatch (gap G-22)
 const app = createApp(() => pendingCompositionRoot());
 

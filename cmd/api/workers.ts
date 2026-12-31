@@ -14,8 +14,9 @@ import { createApp, pendingCompositionRoot } from "./boot.ts";
 
 // Binding shapes are declared locally and minimally until the
 // platform implementations land (platform/README.md). The Postgres
-// driver choice behind the database binding is decision item D-4;
-// nothing here pre-empts it.
+// driver behind the database binding is decided (D-4,
+// stage4-freeze.md section 4: node-postgres via Hyperdrive); the
+// executor interface lands with the platform implementation.
 export interface WorkersEnv {
   [key: string]: unknown;
 }
@@ -51,8 +52,9 @@ export default {
   },
 
   // Cron trigger entry. Job definitions are shared with every
-  // runtime; only the executing host differs. The queue replacement
-  // behind this hook is decision item D-10.
+  // runtime; only the executing host differs. The queue behind this
+  // hook is the poll-only TS queue on the River tables (D-10,
+  // stage4-freeze.md section 9).
   // TODO(port): dispatch scheduled jobs (PORTING D-10)
   scheduled(
     controller: WorkersScheduledController,

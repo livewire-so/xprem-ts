@@ -14,15 +14,28 @@
 // bucket. Every other request gets that same 503. Once initialization
 // completes, the handler swaps atomically to the real router, where
 // /ready answers 200 like /hc (internal/router/routes_infra.go).
+//
+// Drain (D-8, docs/porting/stage4-freeze.md section 7): beginDrain()
+// flips the app back to the boot probe shape - /hc 200, /ready and
+// everything else 503 - so an orchestrator drops the pod from the
+// Service endpoints while the Node/Bun entry point stops accepting
+// connections and lets in-flight handlers finish inside the fixed
+// drain deadline. Requests already dispatched keep the handler they
+// started with; only new fetch calls see the drain shape. Edge entry
+// points never call beginDrain (no signals there).
 
 export type FetchHandler = (request: Request) => Promise<Response>;
+
+// Fixed graceful-shutdown drain deadline (D-8). Deliberately not an
+// env key: the config surface stays Go-compatible.
+export const DRAIN_DEADLINE_MS = 25_000;
 
 // What the composition root hands back once dependencies are built:
 // the real router as a fetch handler, plus the cleanup the Go main
 // defers. This shape is entry-point-local skeleton wiring, not a
-// frozen domain contract; the router implementation choice is
-// decision item D-6 and may reshape how the router is constructed,
-// not the probe semantics above.
+// frozen domain contract; the router is the ported gorilla/mux subset
+// (D-6, stage4-freeze.md section 6), which may reshape how the router
+// is constructed, not the probe semantics above.
 export interface CompositionRoot {
   handler: FetchHandler;
   cleanup: () => Promise<void>;
@@ -35,8 +48,14 @@ export interface App {
   // entry exits, matching Go log.Fatalf on migration failure).
   ready: Promise<void>;
   isReady: () => boolean;
+  // D-8 drain start: /ready flips to the boot 503 shape and new fetch
+  // calls get the boot handler; in-flight requests are unaffected.
+  // Idempotent. The entry point owns the deadline and the exit.
+  beginDrain: () => void;
+  isDraining: () => boolean;
   // Runs the composition root cleanup if initialization completed.
-  // Signal wiring is decision item D-8; see cmd/api/main.ts.
+  // Signal wiring lives in the Node/Bun entries (D-8); see
+  // cmd/api/main.ts and cmd/api/bun.ts.
   shutdown: () => Promise<void>;
 }
 
@@ -68,6 +87,7 @@ export function createApp(
   initDependencies: () => Promise<CompositionRoot>,
 ): App {
   let root: CompositionRoot | null = null;
+  let draining = false;
   const ready = initDependencies().then((resolved) => {
     root = resolved;
   });
@@ -78,13 +98,17 @@ export function createApp(
 
   return {
     fetch(request: Request): Promise<Response> {
-      if (root === null) {
+      if (root === null || draining) {
         return Promise.resolve(bootHandler(request));
       }
       return root.handler(request);
     },
     ready,
-    isReady: () => root !== null,
+    isReady: () => root !== null && !draining,
+    beginDrain(): void {
+      draining = true;
+    },
+    isDraining: () => draining,
     async shutdown(): Promise<void> {
       if (root !== null) {
         await root.cleanup();

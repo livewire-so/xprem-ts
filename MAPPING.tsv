@@ -396,7 +396,12 @@ apps/example-app/scripts/trust_local_certs.js	apps/example-app/scripts/trust_loc
 apps/example-app/tsconfig.json	apps/example-app/tsconfig.json	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 apps/example-app/yarn.lock	apps/example-app/yarn.lock	pending	asset	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 apps/updates-debugger/.gitignore	apps/updates-debugger/.gitignore	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
-cmd/api/main.go	cmd/api/main.ts	stub	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-4 skeleton: env load, boot probe handler, composition-root placeholder; migrations/router not wired, graceful shutdown pending D-8 (docs/porting/stage4-slice.md)
+	cmd/api/boot.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
+	cmd/api/bun.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
+cmd/api/main.go	cmd/api/main.ts	stub	mit	D3	graceful shutdown adopted (D-8): SIGTERM/SIGINT stop accepting, /ready 503, 25s drain deadline, second signal exits immediately, no new env keys; Go has no signal handling	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 skeleton: env load, boot probe handler, composition-root placeholder, D-8 graceful shutdown wired (Node/Bun); migrations/router not wired (docs/porting/stage4-slice.md)
+	cmd/api/supabase-edge.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
+	cmd/api/vercel.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
+	cmd/api/workers.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 config/apps.go	config/apps.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 config/apps_test.go	config/apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 config/config.go	config/config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -757,6 +762,27 @@ internal/expoimport/history.go	internal/expoimport/history.ts	pending	mit	D3		6c
 internal/expoimport/history_test.go	internal/expoimport/history.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/expoimport/service.go	internal/expoimport/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
+	internal/gostd/crypto_md5.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/crypto_md5.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/crypto_sha256.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/crypto_sha256.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/encoding_base64.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/encoding_base64.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/encoding_json.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/encoding_json.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/fmt.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/fmt.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/net_url.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/net_url.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/node-test.d.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/strconv.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/strconv.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/strings.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/strings.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/time.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/time.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/unicode.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/unicode.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 internal/handlers/assets_handler.go	internal/handlers/assets_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/branch_list_handler.go	internal/handlers/branch_list_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/branch_list_handler_test.go	internal/handlers/branch_list_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -985,6 +1011,8 @@ internal/services/user_service.go	internal/services/user_service.ts	pending	mit	
 internal/services/user_service_audit_test.go	internal/services/user_service_audit.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/user_service_test.go	internal/services/user_service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/types/asset_mapping_test.go	internal/types/asset_mapping.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
+	internal/types/clock.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 injected clock contract (PORTING.md section 8); no upstream file counterpart
+	internal/types/errors.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 shared error convention home (D-1); no single upstream file counterpart
 internal/types/types.go	internal/types/types.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/types/update_feed_cursor.go	internal/types/update_feed_cursor.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/types/update_feed_cursor_test.go	internal/types/update_feed_cursor.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -1000,6 +1028,7 @@ internal/validation/validation_test.go	internal/validation/validation.test.ts	pe
 internal/version/version.go	internal/version/version.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 keys/.keep	keys/.keep	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 mcp.json	mcp.json	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
+	platform/README.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 prometheus.yml	prometheus.yml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 	scripts/porting/check-ee-boundary.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 	scripts/porting/ee-import-baseline.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact

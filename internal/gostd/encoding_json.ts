@@ -4,8 +4,8 @@
 // pairs live with their types; these are the shared primitives they
 // build on.
 
-import { GoStdError } from "./errors.ts";
-import { goStringCompare, goStringFromUtf8 } from "./strings.ts";
+import { PortError } from "../types/errors.ts";
+import { stringCompare, stringFromUtf8 } from "./strings.ts";
 
 // Go encoding/json string encoding with HTML escaping on (the
 // json.Marshal default): <, >, & become \u003c etc., U+2028/U+2029
@@ -15,7 +15,7 @@ import { goStringCompare, goStringFromUtf8 } from "./strings.ts";
 // input reaching that path is a lone surrogate - and JSON marshal is
 // the one place PORTING.md section 3 permits Go's own substitution
 // instead of a TypeError.
-export function goJsonQuote(s: string): string {
+export function jsonQuote(s: string): string {
   let out = '"';
   for (let i = 0; i < s.length; i++) {
     const code = s.charCodeAt(i);
@@ -59,17 +59,17 @@ export function goJsonQuote(s: string): string {
 // number literals (1.0, 1e2), and duplicate keys survive unchanged.
 // An empty RawMessage and invalid JSON are marshal errors in Go, not
 // null and not passthrough; a nil RawMessage is the caller's null.
-export function goJsonCompactRaw(raw: Uint8Array): string {
-  const text = goStringFromUtf8(raw);
+export function jsonCompactRaw(raw: Uint8Array): string {
+  const text = stringFromUtf8(raw);
   if (text.length === 0) {
-    throw new GoStdError(
+    throw new PortError(
       "json: error calling MarshalJSON for type json.RawMessage: unexpected end of JSON input",
     );
   }
   try {
     JSON.parse(text);
   } catch {
-    throw new GoStdError(
+    throw new PortError(
       "json: error calling MarshalJSON for type json.RawMessage: invalid character in JSON input",
     );
   }
@@ -122,22 +122,22 @@ export function goJsonCompactRaw(raw: Uint8Array): string {
 // TODO(port): struct decoding (D-21) - (duplicate-key merge, null no-op, slice
 // backing reuse, int64 precision) is per-struct decoder work, not this
 // boundary helper.
-export function goJsonUnmarshal(bytes: Uint8Array): unknown {
-  const text = goStringFromUtf8(bytes);
+export function jsonUnmarshal(bytes: Uint8Array): unknown {
+  const text = stringFromUtf8(bytes);
   if (text.trim() === "") {
-    throw new GoStdError("unexpected end of JSON input");
+    throw new PortError("unexpected end of JSON input");
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new GoStdError("invalid character in JSON input");
+    throw new PortError("invalid character in JSON input");
   }
 }
 
 // Struct field lookup for a decoded object: an exact tag/name match
 // wins; otherwise Go falls back to a case-insensitive match. Returns
 // undefined when neither exists (the field keeps its zero value).
-export function goJsonField(
+export function jsonField(
   obj: Record<string, unknown>,
   tag: string,
 ): unknown {
@@ -157,10 +157,10 @@ export function goJsonField(
 // encoded by the caller. Integer-like keys would be reordered by a JS
 // object, so the encoder takes entries explicitly (PORTING.md
 // section 4).
-export function goJsonEncodeStringMap(
+export function jsonEncodeStringMap(
   entries: ReadonlyArray<readonly [string, string]>,
 ): string {
-  const sorted = [...entries].sort((a, b) => goStringCompare(a[0], b[0]));
-  const parts = sorted.map(([k, v]) => `${goJsonQuote(k)}:${v}`);
+  const sorted = [...entries].sort((a, b) => stringCompare(a[0], b[0]));
+  const parts = sorted.map(([k, v]) => `${jsonQuote(k)}:${v}`);
   return "{" + parts.join(",") + "}";
 }

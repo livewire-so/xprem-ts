@@ -3,9 +3,9 @@
 // operations, ranging is over runes, and a lone surrogate is rejected
 // with TypeError before TextEncoder can substitute U+FFFD on an
 // encoding/hashing/signing path. The one place substitution is kept is
-// where Go itself substitutes (JSON marshal, see json.ts).
+// where Go itself substitutes (JSON marshal, see encoding_json.ts).
 
-import { goIsSpace } from "./unicode.ts";
+import { isSpace } from "./unicode.ts";
 
 const textEncoder = new TextEncoder();
 
@@ -32,13 +32,13 @@ export function assertNoLoneSurrogates(s: string): void {
 }
 
 // len(s) in Go: the UTF-8 byte count, not the UTF-16 code-unit count.
-export function goByteLength(s: string): number {
+export function byteLength(s: string): number {
   assertNoLoneSurrogates(s);
   return textEncoder.encode(s).length;
 }
 
 // []byte(s) in Go.
-export function goUtf8Bytes(s: string): Uint8Array {
+export function utf8Bytes(s: string): Uint8Array {
   assertNoLoneSurrogates(s);
   return textEncoder.encode(s);
 }
@@ -48,7 +48,7 @@ export function goUtf8Bytes(s: string): Uint8Array {
 // TextDecoder instead collapses some invalid sequences into a single
 // U+FFFD, so the decode is done explicitly. Overlong forms, surrogate
 // halves, and values above U+10FFFF are invalid, as in Go.
-export function goStringFromUtf8(bytes: Uint8Array): string {
+export function stringFromUtf8(bytes: Uint8Array): string {
   let out = "";
   let i = 0;
   while (i < bytes.length) {
@@ -101,9 +101,9 @@ export function goStringFromUtf8(bytes: Uint8Array): string {
 // strings.Compare: bytewise lexicographic order over UTF-8. JS < on
 // strings is UTF-16 code-unit order, which disagrees for astral
 // characters against BMP characters at or above U+E000.
-export function goStringCompare(a: string, b: string): number {
-  const ba = goUtf8Bytes(a);
-  const bb = goUtf8Bytes(b);
+export function stringCompare(a: string, b: string): number {
+  const ba = utf8Bytes(a);
+  const bb = utf8Bytes(b);
   const n = Math.min(ba.length, bb.length);
   for (let i = 0; i < n; i++) {
     if (ba[i] !== bb[i]) return ba[i] < bb[i] ? -1 : 1;
@@ -113,29 +113,29 @@ export function goStringCompare(a: string, b: string): number {
 }
 
 // strings.TrimSpace: trims unicode.IsSpace runes from both ends.
-export function goTrimSpace(s: string): string {
+export function trimSpace(s: string): string {
   const chars = [...s];
   let start = 0;
   let end = chars.length;
-  while (start < end && goIsSpace(chars[start].codePointAt(0) as number)) {
+  while (start < end && isSpace(chars[start].codePointAt(0) as number)) {
     start++;
   }
-  while (end > start && goIsSpace(chars[end - 1].codePointAt(0) as number)) {
+  while (end > start && isSpace(chars[end - 1].codePointAt(0) as number)) {
     end--;
   }
   return chars.slice(start, end).join("");
 }
 
-export function goTrimPrefix(s: string, prefix: string): string {
+export function trimPrefix(s: string, prefix: string): string {
   return prefix !== "" && s.startsWith(prefix) ? s.slice(prefix.length) : s;
 }
 
-export function goTrimSuffix(s: string, suffix: string): string {
+export function trimSuffix(s: string, suffix: string): string {
   return suffix !== "" && s.endsWith(suffix) ? s.slice(0, -suffix.length) : s;
 }
 
 // strings.TrimLeft / TrimRight: cutset is a set of runes, not a prefix.
-export function goTrimLeft(s: string, cutset: string): string {
+export function trimLeft(s: string, cutset: string): string {
   const cut = new Set([...cutset]);
   const chars = [...s];
   let start = 0;
@@ -145,7 +145,7 @@ export function goTrimLeft(s: string, cutset: string): string {
   return chars.slice(start).join("");
 }
 
-export function goTrimRight(s: string, cutset: string): string {
+export function trimRight(s: string, cutset: string): string {
   const cut = new Set([...cutset]);
   const chars = [...s];
   let end = chars.length;
@@ -158,11 +158,11 @@ export function goTrimRight(s: string, cutset: string): string {
 // strings.Fields: splits around runs of unicode.IsSpace, dropping
 // empty fields. An all-space (or empty) string yields no fields; Go
 // returns an empty non-nil slice there.
-export function goFields(s: string): string[] {
+export function fields(s: string): string[] {
   const fields: string[] = [];
   let current = "";
   for (const ch of s) {
-    if (goIsSpace(ch.codePointAt(0) as number)) {
+    if (isSpace(ch.codePointAt(0) as number)) {
       if (current !== "") {
         fields.push(current);
         current = "";

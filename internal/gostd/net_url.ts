@@ -7,15 +7,15 @@
 // and percent escapes; full IPv6 zone grammar is bracket balance plus
 // escape validation.
 
-import { GoStdError } from "./errors.ts";
-import { goQuote } from "./strconv.ts";
+import { PortError } from "../types/errors.ts";
+import { quote } from "./strconv.ts";
 import {
   assertNoLoneSurrogates,
-  goStringFromUtf8,
-  goUtf8Bytes,
+  stringFromUtf8,
+  utf8Bytes,
 } from "./strings.ts";
 
-export interface GoUrl {
+export interface Url {
   scheme: string;
   opaque: string;
   user: string | null; // raw userinfo, null when absent (Go *Userinfo nil)
@@ -74,7 +74,7 @@ function shouldEscape(byte: number, mode: EscapeMode): boolean {
 function escape(s: string, mode: EscapeMode): string {
   assertNoLoneSurrogates(s);
   let out = "";
-  for (const b of goUtf8Bytes(s)) {
+  for (const b of utf8Bytes(s)) {
     if (mode === "query" && b === 0x20) {
       out += "+";
     } else if (!shouldEscape(b, mode)) {
@@ -93,8 +93,8 @@ function unescape(s: string, mode: EscapeMode): string {
     if (ch === "%") {
       const hex = s.slice(i + 1, i + 3);
       if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
-        throw new GoStdError(
-          `invalid URL escape ${goQuote(s.slice(i, i + 3))}`,
+        throw new PortError(
+          `invalid URL escape ${quote(s.slice(i, i + 3))}`,
         );
       }
       bytes.push(parseInt(hex, 16));
@@ -102,42 +102,42 @@ function unescape(s: string, mode: EscapeMode): string {
     } else if (ch === "+" && mode === "query") {
       bytes.push(0x20);
     } else {
-      for (const b of goUtf8Bytes(ch)) bytes.push(b);
+      for (const b of utf8Bytes(ch)) bytes.push(b);
     }
   }
-  return goStringFromUtf8(new Uint8Array(bytes));
+  return stringFromUtf8(new Uint8Array(bytes));
 }
 
 // url.QueryEscape: space becomes +, reserved characters are escaped.
-export function urlQueryEscape(s: string): string {
+export function queryEscape(s: string): string {
   return escape(s, "query");
 }
 
 // url.QueryUnescape: + becomes space.
-export function urlQueryUnescape(s: string): string {
+export function queryUnescape(s: string): string {
   return unescape(s, "query");
 }
 
 // url.PathEscape: segment mode; space becomes %20 and / ; , ? escape.
-export function urlPathEscape(s: string): string {
+export function pathEscape(s: string): string {
   return escape(s, "pathSegment");
 }
 
 // url.PathUnescape: + stays a literal plus.
-export function urlPathUnescape(s: string): string {
+export function pathUnescape(s: string): string {
   return unescape(s, "pathSegment");
 }
 
 // net/url.Parse. Scheme is lowercased; a rootless remainder after a
 // scheme is opaque; control characters, invalid escapes, invalid host
 // characters, and invalid ports are errors, as in Go.
-export function parseGoUrl(raw: string): GoUrl {
+export function parseUrl(raw: string): Url {
   assertNoLoneSurrogates(raw);
   for (const ch of raw) {
     const cp = ch.codePointAt(0) as number;
     if (cp < 0x20 || cp === 0x7f) {
-      throw new GoStdError(
-        `parse ${goQuote(raw)}: net/url: invalid control character in URL`,
+      throw new PortError(
+        `parse ${quote(raw)}: net/url: invalid control character in URL`,
       );
     }
   }
@@ -155,7 +155,7 @@ export function parseGoUrl(raw: string): GoUrl {
   let scheme = "";
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(rest);
   if (rest.startsWith(":")) {
-    throw new GoStdError(`parse ${goQuote(raw)}: missing protocol scheme`);
+    throw new PortError(`parse ${quote(raw)}: missing protocol scheme`);
   }
   if (schemeMatch !== null) {
     scheme = schemeMatch[0].slice(0, -1).toLowerCase();
@@ -169,7 +169,7 @@ export function parseGoUrl(raw: string): GoUrl {
     forceQuery = rawQuery === "";
     rest = rest.slice(0, queryIndex);
   }
-  const url: GoUrl = {
+  const url: Url = {
     scheme,
     opaque: "",
     user: null,
@@ -213,8 +213,8 @@ export function parseGoUrl(raw: string): GoUrl {
       }
     }
     if (/[\s<>"^`{|}]/.test(host)) {
-      throw new GoStdError(
-        `parse ${goQuote(raw)}: invalid character in host name`,
+      throw new PortError(
+        `parse ${quote(raw)}: invalid character in host name`,
       );
     }
     // validOptionalPort: a trailing :port must be all digits (or empty).
@@ -222,20 +222,20 @@ export function parseGoUrl(raw: string): GoUrl {
     if (host.startsWith("[")) {
       const close = host.indexOf("]");
       if (close < 0) {
-        throw new GoStdError(`parse ${goQuote(raw)}: missing ']' in host`);
+        throw new PortError(`parse ${quote(raw)}: missing ']' in host`);
       }
       if (host[close + 1] === ":") portColon = close + 1;
       else if (close + 1 < host.length) {
-        throw new GoStdError(
-          `parse ${goQuote(raw)}: invalid character in host name`,
+        throw new PortError(
+          `parse ${quote(raw)}: invalid character in host name`,
         );
       }
     } else {
       portColon = host.lastIndexOf(":");
     }
     if (portColon >= 0 && !/^[0-9]*$/.test(host.slice(portColon + 1))) {
-      throw new GoStdError(
-        `parse ${goQuote(raw)}: invalid port ${goQuote(host.slice(portColon))} after host`,
+      throw new PortError(
+        `parse ${quote(raw)}: invalid port ${quote(host.slice(portColon))} after host`,
       );
     }
     try {
@@ -255,20 +255,20 @@ export function parseGoUrl(raw: string): GoUrl {
   return url;
 }
 
-function wrapParseError(raw: string, err: unknown): GoStdError {
-  if (err instanceof GoStdError) {
-    return new GoStdError(`parse ${goQuote(raw)}: ${err.message}`, "Error", [
-      err,
-    ]);
+function wrapParseError(raw: string, err: unknown): PortError {
+  if (err instanceof PortError) {
+    return new PortError(`parse ${quote(raw)}: ${err.message}`, {
+      causes: [err],
+    });
   }
-  return new GoStdError(`parse ${goQuote(raw)}: ${String(err)}`);
+  return new PortError(`parse ${quote(raw)}: ${String(err)}`);
 }
 
 // URL.String re-encoding: opaque verbatim, authority when scheme/host/
 // userinfo is present, path via its raw hint when that hint still
 // decodes to the path (Go's EscapedPath rule), query and fragment
 // re-encoded in their own modes.
-export function goUrlString(url: GoUrl): string {
+export function urlString(url: Url): string {
   let out = "";
   if (url.scheme !== "") out += url.scheme + ":";
   if (url.opaque !== "") {

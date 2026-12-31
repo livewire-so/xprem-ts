@@ -7,8 +7,8 @@ import {
   base64StdEncode,
   base64UrlDecode,
   base64UrlEncode,
-} from "./base64.ts";
-import { goUtf8Bytes } from "./strings.ts";
+} from "./encoding_base64.ts";
+import { utf8Bytes } from "./strings.ts";
 
 test("RFC 4648 vectors, standard encoding", () => {
   const vectors: Array<[string, string]> = [
@@ -21,14 +21,14 @@ test("RFC 4648 vectors, standard encoding", () => {
     ["foobar", "Zm9vYmFy"],
   ];
   for (const [plain, encoded] of vectors) {
-    assert.equal(base64StdEncode(goUtf8Bytes(plain)), encoded, plain);
-    assert.deepEqual(base64StdDecode(encoded), goUtf8Bytes(plain), encoded);
+    assert.equal(base64StdEncode(utf8Bytes(plain)), encoded, plain);
+    assert.deepEqual(base64StdDecode(encoded), utf8Bytes(plain), encoded);
   }
 });
 
 test("raw URL encoding: URL alphabet, no padding", () => {
-  assert.equal(base64RawUrlEncode(goUtf8Bytes("f")), "Zg");
-  assert.equal(base64RawUrlEncode(goUtf8Bytes("fo")), "Zm8");
+  assert.equal(base64RawUrlEncode(utf8Bytes("f")), "Zg");
+  assert.equal(base64RawUrlEncode(utf8Bytes("fo")), "Zm8");
   assert.equal(base64RawUrlEncode(new Uint8Array([0xfb, 0xff])), "-_8");
   assert.equal(base64StdEncode(new Uint8Array([0xfb, 0xff])), "+/8=");
   assert.deepEqual(
@@ -44,8 +44,8 @@ test("raw decode rejects padding, ignores newlines, reports offsets", () => {
     () => base64RawUrlDecode("Zg=="),
     /illegal base64 data at input byte 2/,
   );
-  assert.deepEqual(base64RawUrlDecode("Zm9v\n"), goUtf8Bytes("foo"));
-  assert.deepEqual(base64RawUrlDecode("Zm\r\n9v"), goUtf8Bytes("foo"));
+  assert.deepEqual(base64RawUrlDecode("Zm9v\n"), utf8Bytes("foo"));
+  assert.deepEqual(base64RawUrlDecode("Zm\r\n9v"), utf8Bytes("foo"));
   assert.throws(
     () => base64RawUrlDecode("Zm9!"),
     /illegal base64 data at input byte 3/,

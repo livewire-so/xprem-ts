@@ -1,56 +1,56 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  formatGoTimeRFC3339Nano,
-  goTimeAdd,
-  goTimeFromUnix,
-  goTimeFromUnixMilli,
-  goTimeIsZero,
-  goTimeSub,
-  goTimeUnixMilli,
-  goTimeUnixSeconds,
-  parseGoTimeRFC3339Nano,
-  zeroGoTime,
+  formatRFC3339Nano,
+  parseRFC3339Nano,
+  timeAdd,
+  timeIsZero,
+  timeSub,
+  timeUnix,
+  timeUnixMilli,
+  unix,
+  unixMilli,
+  zeroTime,
 } from "./time.ts";
 
 test("zero time formats and parses as year 1", () => {
-  assert.equal(formatGoTimeRFC3339Nano(zeroGoTime), "0001-01-01T00:00:00Z");
-  assert.equal(goTimeIsZero(zeroGoTime), true);
+  assert.equal(formatRFC3339Nano(zeroTime), "0001-01-01T00:00:00Z");
+  assert.equal(timeIsZero(zeroTime), true);
   assert.equal(
-    parseGoTimeRFC3339Nano("0001-01-01T00:00:00Z").unixNanos,
-    zeroGoTime.unixNanos,
+    parseRFC3339Nano("0001-01-01T00:00:00Z"),
+    zeroTime,
   );
 });
 
 test("RFC3339Nano fraction: trailing zeros trimmed, omitted when zero", () => {
-  const base = parseGoTimeRFC3339Nano("2026-01-01T00:00:00Z");
-  assert.equal(base.unixNanos, 1767225600n * 1000000000n);
-  assert.equal(formatGoTimeRFC3339Nano(base), "2026-01-01T00:00:00Z");
-  const frac = parseGoTimeRFC3339Nano("2026-01-01T00:00:00.120Z");
-  assert.equal(formatGoTimeRFC3339Nano(frac), "2026-01-01T00:00:00.12Z");
-  const nano = parseGoTimeRFC3339Nano("2026-01-01T00:00:00.000000001Z");
-  assert.equal(nano.unixNanos - base.unixNanos, 1n);
+  const base = parseRFC3339Nano("2026-01-01T00:00:00Z");
+  assert.equal(base, 1767225600n * 1000000000n);
+  assert.equal(formatRFC3339Nano(base), "2026-01-01T00:00:00Z");
+  const frac = parseRFC3339Nano("2026-01-01T00:00:00.120Z");
+  assert.equal(formatRFC3339Nano(frac), "2026-01-01T00:00:00.12Z");
+  const nano = parseRFC3339Nano("2026-01-01T00:00:00.000000001Z");
+  assert.equal(nano - base, 1n);
   assert.equal(
-    formatGoTimeRFC3339Nano(nano),
+    formatRFC3339Nano(nano),
     "2026-01-01T00:00:00.000000001Z",
   );
-  const full = parseGoTimeRFC3339Nano("2026-06-15T12:30:45.123456789Z");
+  const full = parseRFC3339Nano("2026-06-15T12:30:45.123456789Z");
   assert.equal(
-    formatGoTimeRFC3339Nano(full),
+    formatRFC3339Nano(full),
     "2026-06-15T12:30:45.123456789Z",
   );
 });
 
 test("offset forms normalize to UTC", () => {
-  const seoul = parseGoTimeRFC3339Nano("2026-01-01T09:00:00+09:00");
-  assert.equal(formatGoTimeRFC3339Nano(seoul), "2026-01-01T00:00:00Z");
-  const behind = parseGoTimeRFC3339Nano("2025-12-31T19:00:00-05:00");
-  assert.equal(seoul.unixNanos, behind.unixNanos);
+  const seoul = parseRFC3339Nano("2026-01-01T09:00:00+09:00");
+  assert.equal(formatRFC3339Nano(seoul), "2026-01-01T00:00:00Z");
+  const behind = parseRFC3339Nano("2025-12-31T19:00:00-05:00");
+  assert.equal(seoul, behind);
 });
 
 test("parse validates field ranges including leap years", () => {
   assert.equal(
-    formatGoTimeRFC3339Nano(parseGoTimeRFC3339Nano("2024-02-29T00:00:00Z")),
+    formatRFC3339Nano(parseRFC3339Nano("2024-02-29T00:00:00Z")),
     "2024-02-29T00:00:00Z",
   );
   for (const bad of [
@@ -63,35 +63,35 @@ test("parse validates field ranges including leap years", () => {
     "2026-01-01T00:00:00",
     "2026-01-01T00:00:00.1234567890Z",
   ]) {
-    assert.throws(() => parseGoTimeRFC3339Nano(bad), /parsing time/, bad);
+    assert.throws(() => parseRFC3339Nano(bad), /parsing time/, bad);
   }
 });
 
 test("sub saturates, add and unix accessors floor correctly", () => {
-  const epoch = goTimeFromUnix(0n, 0n);
-  assert.equal(goTimeSub(epoch, zeroGoTime), 2n ** 63n - 1n);
-  assert.equal(goTimeSub(zeroGoTime, epoch), -(2n ** 63n));
-  assert.equal(goTimeSub(epoch, epoch), 0n);
+  const epoch = unix(0n, 0n);
+  assert.equal(timeSub(epoch, zeroTime), 2n ** 63n - 1n);
+  assert.equal(timeSub(zeroTime, epoch), -(2n ** 63n));
+  assert.equal(timeSub(epoch, epoch), 0n);
   assert.equal(
-    formatGoTimeRFC3339Nano(goTimeAdd(epoch, 1500000000n)),
+    formatRFC3339Nano(timeAdd(epoch, 1500000000n)),
     "1970-01-01T00:00:01.5Z",
   );
-  assert.equal(goTimeUnixSeconds(goTimeFromUnix(0n, -1n)), -1n);
-  assert.equal(goTimeUnixMilli(goTimeFromUnixMilli(-1500n)), -1500n);
+  assert.equal(timeUnix(unix(0n, -1n)), -1n);
+  assert.equal(timeUnixMilli(unixMilli(-1500n)), -1500n);
   assert.equal(
-    formatGoTimeRFC3339Nano(goTimeFromUnixMilli(-1n)),
+    formatRFC3339Nano(unixMilli(-1n)),
     "1969-12-31T23:59:59.999Z",
   );
 });
 
 test("year outside [0,9999] is a marshal error", () => {
-  const year10000 = parseGoTimeRFC3339Nano("9999-12-31T00:00:00Z");
+  const year10000 = parseRFC3339Nano("9999-12-31T00:00:00Z");
   assert.equal(
-    formatGoTimeRFC3339Nano(year10000),
+    formatRFC3339Nano(year10000),
     "9999-12-31T00:00:00Z",
   );
   assert.throws(
-    () => formatGoTimeRFC3339Nano(goTimeAdd(year10000, 86400n * 1000000000n)),
+    () => formatRFC3339Nano(timeAdd(year10000, 86400n * 1000000000n)),
     /year outside of range/,
   );
 });

@@ -6,12 +6,12 @@
 // subset; an unsupported verb renders Go's %!verb(BADTYPE) form rather
 // than guessing.
 
-import { goQuote } from "./strconv.ts";
-import { goStringFromUtf8 } from "./strings.ts";
+import { quote } from "./strconv.ts";
+import { stringFromUtf8 } from "./strings.ts";
 
 // The Go type name fmt reports for a value in %T and in BADTYPE
 // renderings, for the shapes the ported code passes.
-export function goTypeName(value: unknown): string {
+export function typeName(value: unknown): string {
   if (value === null || value === undefined) return "<nil>";
   if (typeof value === "string") return "string";
   if (typeof value === "bigint") return "int64";
@@ -27,24 +27,24 @@ export function goTypeName(value: unknown): string {
 // <nil>, a byte slice as a bracketed decimal list, a slice as bracketed
 // space-separated elements, a string-keyed map as map[k:v ...] with
 // keys in sorted order (fmt sorts map keys), an error by its message.
-export function goFormatValue(value: unknown): string {
+export function formatValue(value: unknown): string {
   if (value === null || value === undefined) return "<nil>";
   if (typeof value === "string") return value;
   if (typeof value === "bigint" || typeof value === "boolean") {
     return String(value);
   }
-  if (typeof value === "number") return formatGoFloat(value);
+  if (typeof value === "number") return formatFloat(value);
   if (value instanceof Uint8Array) {
     return "[" + [...value].join(" ") + "]";
   }
   if (Array.isArray(value)) {
-    return "[" + value.map((v) => goFormatValue(v)).join(" ") + "]";
+    return "[" + value.map((v) => formatValue(v)).join(" ") + "]";
   }
   if (value instanceof Error) return value.message;
   if (typeof value === "object") {
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record).sort();
-    const parts = keys.map((k) => `${k}:${goFormatValue(record[k])}`);
+    const parts = keys.map((k) => `${k}:${formatValue(record[k])}`);
     return "map[" + parts.join(" ") + "]";
   }
   return String(value);
@@ -56,7 +56,7 @@ export function goFormatValue(value: unknown): string {
 // 1e+06, and 0.0001 plainly but 0.00001 as 1e-05). JS String() uses
 // different switch points (1e-7 / 1e21), so the shortest digit string
 // is taken from toExponential() and re-rendered with Go's rule.
-export function formatGoFloat(value: number): string {
+export function formatFloat(value: number): string {
   if (Number.isNaN(value)) return "NaN";
   if (value === Infinity) return "+Inf";
   if (value === -Infinity) return "-Inf";
@@ -80,13 +80,13 @@ export function formatGoFloat(value: number): string {
 }
 
 function badVerb(verb: string, arg: unknown): string {
-  return `%!${verb}(${goTypeName(arg)}=${goFormatValue(arg)})`;
+  return `%!${verb}(${typeName(arg)}=${formatValue(arg)})`;
 }
 
 // fmt.Sprintf, pilot verb subset. %q on a string is strconv.Quote;
 // %q on an integer is a single-quoted rune literal; %s on a byte slice
 // decodes it as Go does; %d accepts bigint (int64) and integer number.
-export function goSprintf(format: string, ...args: unknown[]): string {
+export function sprintf(format: string, ...args: unknown[]): string {
   let out = "";
   let argIndex = 0;
   for (let i = 0; i < format.length; i++) {
@@ -112,7 +112,7 @@ export function goSprintf(format: string, ...args: unknown[]): string {
     switch (verb) {
       case "s":
         if (typeof arg === "string") out += arg;
-        else if (arg instanceof Uint8Array) out += goStringFromUtf8(arg);
+        else if (arg instanceof Uint8Array) out += stringFromUtf8(arg);
         else if (arg instanceof Error) out += arg.message;
         else out += badVerb(verb, arg);
         break;
@@ -122,16 +122,16 @@ export function goSprintf(format: string, ...args: unknown[]): string {
         else out += badVerb(verb, arg);
         break;
       case "q":
-        if (typeof arg === "string") out += goQuote(arg);
-        else if (arg instanceof Uint8Array) out += goQuote(goStringFromUtf8(arg));
+        if (typeof arg === "string") out += quote(arg);
+        else if (arg instanceof Uint8Array) out += quote(stringFromUtf8(arg));
         else if (typeof arg === "bigint") out += quoteRune(Number(arg));
         else out += badVerb(verb, arg);
         break;
       case "v":
-        out += goFormatValue(arg);
+        out += formatValue(arg);
         break;
       case "T":
-        out += goTypeName(arg);
+        out += typeName(arg);
         break;
       default:
         out += badVerb(verb, arg);
@@ -140,7 +140,7 @@ export function goSprintf(format: string, ...args: unknown[]): string {
   if (argIndex < args.length) {
     const extra = args
       .slice(argIndex)
-      .map((a) => `${goTypeName(a)}=${goFormatValue(a)}`)
+      .map((a) => `${typeName(a)}=${formatValue(a)}`)
       .join(", ");
     out += `%!(EXTRA ${extra})`;
   }
@@ -166,6 +166,6 @@ function quoteRune(cp: number): string {
   }
   // Reuse Quote's printability/escape choice by quoting and swapping
   // the delimiters; Quote escapes '"' which QuoteRune leaves literal.
-  const quoted = goQuote(ch).slice(1, -1).replace('\\"', '"');
+  const quoted = quote(ch).slice(1, -1).replace('\\"', '"');
   return `'${quoted}'`;
 }

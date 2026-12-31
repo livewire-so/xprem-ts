@@ -111,6 +111,12 @@ documentation.
   and requires `exp` at every site, while Go's bare `ParseWithClaims`
   accepts HS384/HS512 and exp-less tokens at sites that do not check
   manually (PORTING.md section 9). No token Go mints is affected.
+- Graceful shutdown on the Node/Bun entry points (D-8,
+  `stage4-freeze.md` section 7): Go has no signal handling and
+  SIGTERM kills without drain; the port stops accepting, flips
+  `/ready` to 503, drains in-flight handlers up to a fixed 25-second
+  deadline, and exits 0 (second signal exits immediately, no new env
+  keys). Edge entry points invent no signal handling.
 - Job execution host per runtime (cron triggers, pg_cron, in-process
   scheduler) behind identical job definitions.
 - Observability implementation (no Observe/ClickHouse writes).

@@ -87,13 +87,17 @@ against the Go oracle; that is judge evidence, not slice evidence.
   binds before initialization completes, and swaps handlers
   atomically — the `atomic.Pointer` equivalent. The other entries
   are thin platform wiring with no domain logic.
-- Graceful shutdown is **not** wired to signals. Go has no signal
-  handling at the pin; SIGTERM kills without drain. Adding drain
-  changes observable behavior and is decision item D-8, which must
-  not be decided unilaterally (PORTING.md section 14). The Node
-  entry exposes a programmatic `close()` (listener drain plus
-  composition-root cleanup) and a `TODO(port)` marking where signal
-  wiring goes if D-8 decides for it.
+- Graceful shutdown is wired to signals on the Node/Bun entries
+  (D-8 decided, `stage4-freeze.md` section 7; integrated
+  2026-12-31). Go has no signal handling at the pin; SIGTERM kills
+  without drain, so drain is a recorded intentional difference
+  (`MAPPING.tsv` divergence on `cmd/api/main.go`, compatibility
+  table). First SIGTERM/SIGINT flips `/ready` to the boot 503 shape,
+  stops accepting, drains in-flight handlers up to the fixed
+  25-second deadline, aborts what remains, runs composition-root
+  cleanup inside the same deadline, and exits 0; a second signal
+  exits immediately; no new env keys. Edge entries invent no signal
+  handling.
 - The composition root is a placeholder that never resolves, so
   every entry point stays in the Go boot state instead of claiming
   readiness with no migrations run and no router wired. `/ready`
@@ -115,13 +119,10 @@ Ledger note: `cmd/api/main.go` moves to status `stub` in
 `MAPPING.tsv` (skeleton, `TODO(port)` present, so `ported` is
 forbidden by section 12). The new TS-only files in this shard
 (`internal/types/errors.ts`, `internal/types/clock.ts`,
-`cmd/api/boot.ts`, the four non-Node entries, `platform/README.md`,
-this document) have no `MAPPING.tsv` rows yet: the inventory
-generator's TS-only list is fixed in
-`scripts/porting/generate-inventory.mjs`, which this shard does not
-own. Registering them there is a follow-up for the generator owner;
-until then the rows are absent rather than hand-added, because
-hand-added rows do not survive regeneration.
+`cmd/api/boot.ts`, the four non-Node entries, `platform/README.md`)
+were registered in the inventory generator's TS-only list at
+stage-4 integration (2026-12-31), together with `internal/gostd/`,
+so their `MAPPING.tsv` rows survive regeneration.
 
 ## Gates that remain open
 
@@ -146,12 +147,15 @@ Nothing in this shard closes any of these:
   job enqueue through the real queue path, integration 3 repeated
   through a transaction pooler, and the full 52-unit migration chain
   under the goose runner.
-- **Decision items the slice touches but does not decide:** D-4
-  driver (shard A), D-5 session-lock replacement, D-6 router
-  implementation, D-8 graceful shutdown, D-9 bounded-memory hashing
-  on edge, D-10 queue replacement, D-17 fail-closed fixtures
+- **Decision items the slice touches:** D-4 driver, D-5
+  session-lock replacement, D-6 router implementation, D-8
+  graceful shutdown, D-9 bounded-memory hashing on edge, and D-10
+  queue replacement are decided in `stage4-freeze.md`; their
+  verification gates (real poolers, routing differential,
+  kill-during-request divergence cases, edge CPU/memory, mixed
+  Go/TS queue) remain open at stages 5–6. D-17 fail-closed fixtures
   (restricted API key and protected branch rows written by the Go
-  side).
+  side) are still unproven.
 - **Unwired startup behavior:** config validation, metrics init,
   bucket migrations, logging/recovery middleware, and the router
   itself. The Node adapter's 500-on-throw is a socket safety net,

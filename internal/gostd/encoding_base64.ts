@@ -4,8 +4,8 @@
 // (PORTING.md section 3), so both are named explicitly. Inputs are
 // bytes; a string convenience would hide the UTF-8 boundary.
 
-import { GoStdError } from "./errors.ts";
-import { goUtf8Bytes } from "./strings.ts";
+import { PortError } from "../types/errors.ts";
+import { utf8Bytes } from "./strings.ts";
 
 const STD_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -34,8 +34,8 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
   const values = new Map([...alphabet].map((c, i) => [c, i]));
   // Go reports the input byte offset in CorruptInputError; iterate the
   // UTF-8 bytes so a non-ASCII character reports its first byte offset.
-  // (A lone surrogate is rejected by goUtf8Bytes before this point.)
-  const input = goUtf8Bytes(s);
+  // (A lone surrogate is rejected by utf8Bytes before this point.)
+  const input = utf8Bytes(s);
   const bytes: number[] = [];
   let acc = 0;
   let accBits = 0;
@@ -47,12 +47,12 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
     if (ch === "\r" || ch === "\n") continue;
     if (ch === "=") {
       if (!padded) {
-        throw new GoStdError(`illegal base64 data at input byte ${i}`);
+        throw new PortError(`illegal base64 data at input byte ${i}`);
       }
       padding++;
       quantum++;
       if (quantum > 4 || padding > 2) {
-        throw new GoStdError(`illegal base64 data at input byte ${i}`);
+        throw new PortError(`illegal base64 data at input byte ${i}`);
       }
       if (quantum === 4) {
         quantum = 0;
@@ -61,11 +61,11 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
       continue;
     }
     if (padding > 0) {
-      throw new GoStdError(`illegal base64 data at input byte ${i}`);
+      throw new PortError(`illegal base64 data at input byte ${i}`);
     }
     const value = values.get(ch);
     if (value === undefined) {
-      throw new GoStdError(`illegal base64 data at input byte ${i}`);
+      throw new PortError(`illegal base64 data at input byte ${i}`);
     }
     lastDataOffset = i;
     acc = (acc << 6) | value;
@@ -81,13 +81,13 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
     // A final group must be complete: 2 data + "==", 3 data + "=", or
     // 4 data. quantum counts data+padding of the unfinished group.
     if (quantum !== 0) {
-      throw new GoStdError(
+      throw new PortError(
         `illegal base64 data at input byte ${Math.max(lastDataOffset, 0)}`,
       );
     }
   } else if (quantum === 1) {
     // A single dangling character carries 6 bits, never a whole byte.
-    throw new GoStdError(
+    throw new PortError(
       `illegal base64 data at input byte ${Math.max(lastDataOffset, 0)}`,
     );
   }

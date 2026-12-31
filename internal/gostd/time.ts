@@ -1,51 +1,56 @@
-// time package subset (PORTING.md section 8): GoTime carries
-// nanoseconds since the Unix epoch as bigint so sub-millisecond
-// precision and the year-1 zero time survive; a JS Date (millisecond
-// number) cannot represent either. Formatting/parsing is the
+// time package subset (PORTING.md section 8, frozen in
+// docs/porting/stage4-freeze.md sections 1 and 12): a time value is a
+// bigint nanosecond count since the Unix epoch - the same scalar as
+// the injected clock (internal/types/clock.ts) and the generated
+// layer's timestamptz - so sub-millisecond precision and the year-1
+// zero time survive; a JS Date (millisecond number) cannot represent
+// either. There is no wrapper struct. Formatting/parsing is the
 // RFC3339Nano form time.Time marshals as in JSON, in UTC.
 
-import { GoStdError } from "./errors.ts";
-import { goQuote } from "./strconv.ts";
+import { PortError } from "../types/errors.ts";
+import { quote } from "./strconv.ts";
 
-export interface GoTime {
-  readonly unixNanos: bigint;
-}
-
-// time.Time{} zero value: January 1, year 1, 00:00:00 UTC.
-export const zeroGoTime: GoTime = { unixNanos: -62135596800000000000n };
+// time.Time{} zero value: January 1, year 1, 00:00:00 UTC, as
+// nanoseconds since the Unix epoch.
+export const zeroTime: bigint = -62135596800000000000n;
 
 const NANOS_PER_SECOND = 1000000000n;
 const SECONDS_PER_DAY = 86400n;
 
 // time.Unix(sec, nsec): nsec may be outside [0, 1e9) and is normalized.
-export function goTimeFromUnix(sec: bigint, nsec: bigint): GoTime {
-  return { unixNanos: sec * NANOS_PER_SECOND + nsec };
+export function unix(sec: bigint, nsec: bigint): bigint {
+  return sec * NANOS_PER_SECOND + nsec;
 }
 
-export function goTimeFromUnixMilli(ms: bigint): GoTime {
-  return { unixNanos: ms * 1000000n };
+// time.UnixMilli(ms).
+export function unixMilli(ms: bigint): bigint {
+  return ms * 1000000n;
 }
 
-export function goTimeIsZero(t: GoTime): boolean {
-  return t.unixNanos === zeroGoTime.unixNanos;
+// t.IsZero().
+export function timeIsZero(unixNanos: bigint): boolean {
+  return unixNanos === zeroTime;
 }
 
-export function goTimeEqual(a: GoTime, b: GoTime): boolean {
-  return a.unixNanos === b.unixNanos;
+// t.Equal(u).
+export function timeEqual(a: bigint, b: bigint): boolean {
+  return a === b;
 }
 
-export function goTimeBefore(a: GoTime, b: GoTime): boolean {
-  return a.unixNanos < b.unixNanos;
+// t.Before(u).
+export function timeBefore(a: bigint, b: bigint): boolean {
+  return a < b;
 }
 
-export function goTimeAfter(a: GoTime, b: GoTime): boolean {
-  return a.unixNanos > b.unixNanos;
+// t.After(u).
+export function timeAfter(a: bigint, b: bigint): boolean {
+  return a > b;
 }
 
 // time.Time.Compare.
-export function goTimeCompare(a: GoTime, b: GoTime): number {
-  if (a.unixNanos < b.unixNanos) return -1;
-  if (a.unixNanos > b.unixNanos) return 1;
+export function timeCompare(a: bigint, b: bigint): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
   return 0;
 }
 
@@ -54,29 +59,29 @@ const DURATION_MIN = -(2n ** 63n);
 
 // time.Time.Sub: a duration in nanoseconds, saturating at the int64
 // duration bounds when the difference overflows.
-export function goTimeSub(a: GoTime, b: GoTime): bigint {
-  const diff = a.unixNanos - b.unixNanos;
+export function timeSub(a: bigint, b: bigint): bigint {
+  const diff = a - b;
   if (diff > DURATION_MAX) return DURATION_MAX;
   if (diff < DURATION_MIN) return DURATION_MIN;
   return diff;
 }
 
 // time.Time.Add with a nanosecond duration.
-export function goTimeAdd(t: GoTime, durationNanos: bigint): GoTime {
-  return { unixNanos: t.unixNanos + durationNanos };
+export function timeAdd(unixNanos: bigint, durationNanos: bigint): bigint {
+  return unixNanos + durationNanos;
 }
 
 // t.Unix(): whole seconds since the epoch, floor for negative times
 // with a nanosecond remainder (Go returns the second containing t).
-export function goTimeUnixSeconds(t: GoTime): bigint {
-  const sec = t.unixNanos / NANOS_PER_SECOND;
-  return t.unixNanos % NANOS_PER_SECOND < 0n ? sec - 1n : sec;
+export function timeUnix(unixNanos: bigint): bigint {
+  const sec = unixNanos / NANOS_PER_SECOND;
+  return unixNanos % NANOS_PER_SECOND < 0n ? sec - 1n : sec;
 }
 
 // t.UnixMilli().
-export function goTimeUnixMilli(t: GoTime): bigint {
-  const ms = t.unixNanos / 1000000n;
-  return t.unixNanos % 1000000n < 0n ? ms - 1n : ms;
+export function timeUnixMilli(unixNanos: bigint): bigint {
+  const ms = unixNanos / 1000000n;
+  return unixNanos % 1000000n < 0n ? ms - 1n : ms;
 }
 
 function civilFromDays(z: bigint): [bigint, bigint, bigint] {
@@ -122,9 +127,9 @@ function daysInMonth(year: bigint, month: bigint): bigint {
 // UTC, so the zone is Z. Trailing fraction zeros are trimmed, the
 // fraction is omitted when zero, and years outside [0, 9999] are a
 // marshal error in Go.
-export function formatGoTimeRFC3339Nano(t: GoTime): string {
-  let seconds = t.unixNanos / NANOS_PER_SECOND;
-  let nanos = t.unixNanos % NANOS_PER_SECOND;
+export function formatRFC3339Nano(unixNanos: bigint): string {
+  let seconds = unixNanos / NANOS_PER_SECOND;
+  let nanos = unixNanos % NANOS_PER_SECOND;
   if (nanos < 0n) {
     nanos += NANOS_PER_SECOND;
     seconds -= 1n;
@@ -134,7 +139,7 @@ export function formatGoTimeRFC3339Nano(t: GoTime): string {
   const secsOfDay = seconds - days * SECONDS_PER_DAY;
   const [year, month, day] = civilFromDays(days);
   if (year < 0n || year > 9999n) {
-    throw new GoStdError("Time.MarshalJSON: year outside of range [0,9999]");
+    throw new PortError("Time.MarshalJSON: year outside of range [0,9999]");
   }
   const hh = secsOfDay / 3600n;
   const mm = (secsOfDay % 3600n) / 60n;
@@ -155,22 +160,22 @@ export function formatGoTimeRFC3339Nano(t: GoTime): string {
 // gostd formats and compares in UTC. Field ranges are validated the
 // way Go validates them (month/day including leap years, clock fields,
 // offset fields); a leap second (60) is rejected, as Go rejects it.
-export function parseGoTimeRFC3339Nano(s: string): GoTime {
+export function parseRFC3339Nano(s: string): bigint {
   const match =
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(
       s,
     );
   if (match === null) {
-    throw new GoStdError(
-      `parsing time ${goQuote(s)} as "2006-01-02T15:04:05.999999999Z07:00": cannot parse`,
+    throw new PortError(
+      `parsing time ${quote(s)} as "2006-01-02T15:04:05.999999999Z07:00": cannot parse`,
     );
   }
   const [, y, mo, d, h, mi, sec, frac, zone] = match;
   const year = BigInt(y);
   const month = BigInt(mo);
   const day = BigInt(d);
-  const outOfRange = (what: string): GoStdError =>
-    new GoStdError(`parsing time ${goQuote(s)}: ${what} out of range`);
+  const outOfRange = (what: string): PortError =>
+    new PortError(`parsing time ${quote(s)}: ${what} out of range`);
   if (month < 1n || month > 12n) throw outOfRange("month");
   if (day < 1n || day > daysInMonth(year, month)) throw outOfRange("day");
   if (BigInt(h) > 23n) throw outOfRange("hour");
@@ -194,5 +199,5 @@ export function parseGoTimeRFC3339Nano(s: string): GoTime {
     BigInt(sec) -
     offsetSeconds;
   const nanos = frac === undefined ? 0n : BigInt(frac.padEnd(9, "0"));
-  return { unixNanos: seconds * NANOS_PER_SECOND + nanos };
+  return seconds * NANOS_PER_SECOND + nanos;
 }

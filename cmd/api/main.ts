@@ -1,7 +1,12 @@
 // Node entry point skeleton (stage 4). Mirrors the startup shape of
 // cmd/api/main.go: load environment, bind the port before running
 // migrations so /hc answers from the first probe, swap in the real
-// router when initialization completes, then block serving.
+// router when initialization completes, then block serving. Unlike
+// Go, which has no signal handling, SIGTERM/SIGINT drain gracefully
+// (D-8, docs/porting/stage4-freeze.md section 7): stop accepting,
+// /ready flips to 503, in-flight handlers get the fixed 25-second
+// deadline, a second signal exits immediately, no new env keys. The
+// divergence is recorded in MAPPING.tsv and the compatibility table.
 //
 // What is wired: env loading with the Go capture order, PORT /
 // BIND_TO_ADDRESS handling with Go defaults and failure messages, the
@@ -20,7 +25,11 @@ import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { systemClock } from "../../internal/types/clock.ts";
 import type { Clock } from "../../internal/types/clock.ts";
-import { createApp, pendingCompositionRoot } from "./boot.ts";
+import {
+  createApp,
+  DRAIN_DEADLINE_MS,
+  pendingCompositionRoot,
+} from "./boot.ts";
 import type { App, CompositionRoot } from "./boot.ts";
 
 // Go log default flags: local date/time prefix on every line.
@@ -101,7 +110,11 @@ function initDependencies(
   return pendingCompositionRoot();
 }
 
-function toRequest(req: IncomingMessage, bindAddress: string): Request {
+function toRequest(
+  req: IncomingMessage,
+  bindAddress: string,
+  signal: AbortSignal,
+): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (Array.isArray(value)) {
@@ -115,12 +128,12 @@ function toRequest(req: IncomingMessage, bindAddress: string): Request {
   const method = req.method ?? "GET";
   const url = `http://${bindAddress}${req.url ?? "/"}`;
   if (method === "GET" || method === "HEAD") {
-    return new Request(url, { method, headers });
+    return new Request(url, { method, headers, signal });
   }
   // Stream the body through; buffering whole uploads at the entry
   // point would break the bounded-memory rule (PORTING.md section 15).
   const body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
-  const init = { method, headers, body, duplex: "half" };
+  const init = { method, headers, body, duplex: "half", signal };
   return new Request(url, init as unknown as RequestInit);
 }
 
@@ -153,15 +166,14 @@ export interface StartedServer {
   server: Server;
   app: App;
   address: string;
-  // Programmatic shutdown: stop accepting, drain the listener, run
-  // composition-root cleanup. Deliberately not wired to signals: Go
-  // has no signal handling at the pin and SIGTERM kills without
-  // graceful drain, so adding drain changes observable behavior
-  // (an in-flight publish completing instead of dying). Whether to
-  // add it as an intentional difference is decision item D-8 and
-  // must not be decided here (PORTING.md section 14).
-  // TODO(port): wire SIGTERM/SIGINT to close() only if D-8 decides
-  // graceful drain (PORTING D-8)
+  // Graceful shutdown (D-8): flip /ready to the boot 503 shape, stop
+  // accepting, let in-flight handlers run to completion up to the
+  // drain deadline, then abort remaining request scopes, destroy
+  // their sockets, and run composition-root cleanup inside whatever
+  // of the deadline remains. Idempotent; resolves by the deadline
+  // even if a handler or cleanup hangs. Wired to SIGTERM/SIGINT when
+  // this file is the process entry point (below); importing
+  // startServer installs no signal handlers.
   close: () => Promise<void>;
 }
 
@@ -169,15 +181,49 @@ export function startServer(options?: {
   env?: LoadedEnv;
   clock?: Clock;
   init?: (env: LoadedEnv, clock: Clock) => Promise<CompositionRoot>;
+  // Test seam only; production uses the fixed D-8 deadline. Not an
+  // env key, by decision.
+  drainDeadlineMs?: number;
 }): StartedServer {
   const env = options?.env ?? loadEnv();
   const clock = options?.clock ?? systemClock;
   const init = options?.init ?? initDependencies;
   const app = createApp(() => init(env, clock));
 
+  // In-flight tracking for the D-8 drain: a request counts from
+  // dispatch until its response socket closes, and its AbortSignal
+  // is the request scope the deadline aborts (PORTING.md section 7).
+  let inFlight = 0;
+  const requestScopes = new Set<AbortController>();
+  let drainWaiters: Array<() => void> = [];
+  const notifyDrainWaiters = (): void => {
+    if (inFlight === 0) {
+      const waiters = drainWaiters;
+      drainWaiters = [];
+      for (const wake of waiters) wake();
+    }
+  };
+
   const server = createServer((req, res) => {
+    const scope = new AbortController();
+    requestScopes.add(scope);
+    inFlight++;
+    let settled = false;
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        // Client disconnect aborts the request scope, as Go's
+        // request context cancellation does.
+        scope.abort();
+      }
+      if (!settled) {
+        settled = true;
+        inFlight--;
+        requestScopes.delete(scope);
+        notifyDrainWaiters();
+      }
+    });
     app
-      .fetch(toRequest(req, env.bindAddress))
+      .fetch(toRequest(req, env.bindAddress, scope.signal))
       .then((response) => writeResponse(res, response))
       .catch(() => {
         // The Go logging middleware recovers handler panics; that
@@ -215,21 +261,55 @@ export function startServer(options?: {
     },
   );
 
-  return {
-    server,
-    app,
-    address,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          app.shutdown().then(resolve, reject);
-        });
-      }),
+  let closePromise: Promise<void> | null = null;
+  const close = (): Promise<void> => {
+    if (closePromise !== null) return closePromise;
+    const deadlineMs = options?.drainDeadlineMs ?? DRAIN_DEADLINE_MS;
+    const deadlineAt = Date.now() + deadlineMs;
+    const remainingMs = (): number => Math.max(0, deadlineAt - Date.now());
+    closePromise = (async () => {
+      // /ready flips first, then the listener stops accepting; the
+      // two together drop the pod from rotation without cutting
+      // in-flight work (D-8).
+      app.beginDrain();
+      const listenerClosed = new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+      // Idle keep-alive sockets are not in-flight work; without
+      // this they hold the listener open until keepAliveTimeout.
+      server.closeIdleConnections();
+      if (inFlight > 0) {
+        await Promise.race([
+          new Promise<void>((resolve) => drainWaiters.push(resolve)),
+          new Promise<void>((resolve) =>
+            setTimeout(resolve, remainingMs()),
+          ),
+        ]);
+      }
+      if (inFlight > 0) {
+        // Deadline reached with work still running: abort the
+        // request scopes and destroy the sockets so the listener
+        // can finish closing. Detached scopes are not cancelled at
+        // drain start, only bounded by this same deadline (D-8).
+        for (const scope of requestScopes) scope.abort();
+        server.closeAllConnections();
+      }
+      server.closeIdleConnections();
+      await Promise.race([
+        listenerClosed,
+        new Promise<void>((resolve) => setTimeout(resolve, remainingMs())),
+      ]);
+      // Composition-root cleanup gets whatever of the deadline is
+      // left; a hung cleanup does not extend the drain.
+      await Promise.race([
+        app.shutdown(),
+        new Promise<void>((resolve) => setTimeout(resolve, remainingMs())),
+      ]);
+    })();
+    return closePromise;
   };
+
+  return { server, app, address, close };
 }
 
 const invokedPath = process.argv[1];
@@ -237,5 +317,34 @@ if (
   invokedPath !== undefined &&
   import.meta.url === pathToFileURL(invokedPath).href
 ) {
-  startServer();
+  const started = startServer();
+  // D-8 signal wiring: first SIGTERM/SIGINT drains and exits 0, a
+  // second exits immediately. One log line at drain start, one at
+  // exit (through the same log wrapper as every other line; the
+  // section 14 redaction wrapper ports with the logging middleware).
+  let signals = 0;
+  const onSignal = (signal: string): void => {
+    signals++;
+    if (signals > 1) {
+      logLine(`Received second ${signal}, exiting immediately.`);
+      process.exit(0);
+    }
+    logLine(
+      `Received ${signal}, draining connections ` +
+        `(deadline ${DRAIN_DEADLINE_MS / 1000}s).`,
+    );
+    started.close().then(
+      () => {
+        logLine("Shutdown complete.");
+        process.exit(0);
+      },
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        logLine(`Shutdown failed: ${message}`);
+        process.exit(1);
+      },
+    );
+  };
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+  process.on("SIGINT", () => onSignal("SIGINT"));
 }

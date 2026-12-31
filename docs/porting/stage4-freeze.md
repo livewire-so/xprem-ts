@@ -91,7 +91,8 @@ code and every sentinel already reference it.
 
 Import-boundary rules (lint-enforced from the first fan-out batch):
 
-1. gostd imports nothing outside gostd: no mirrored package, no
+1. gostd imports nothing outside gostd, with the single recorded
+   exception in the amendment below: no mirrored package, no
    `platform/`, no `cmd/`, no third-party dependency, no `node:*` /
    `Bun.*` / `Deno.*`. Web-standard APIs only.
 2. gostd is pure: no environment reads, no I/O, no clock, no RNG, no
@@ -110,6 +111,32 @@ Import-boundary rules (lint-enforced from the first fan-out batch):
    it claims (§3 tables: `%q`, escapes over full ASCII, whitespace,
    float formatting, URL parse errors). A reduced error message is a
    recorded divergence per call site, never silent (§5).
+
+*Amendment (stage-4 integration, 2026-12-31) — gostd error type.*
+The freeze table has no `gostd/errors.ts`, and the shard-B skeleton's
+local `GoStdError` copy is removed. **Decision:** gostd functions
+throw the one `PortError` from `internal/types/errors.ts`, imported
+by concrete path (`../types/errors.ts`); that import is the sole
+exception to rule 1 above. Message text stays byte-identical to the
+Go stdlib error, `code` stays the default `"Error"` (no gostd site
+mints a sentinel identity), and wrapped branches ride in `causes`
+exactly as §5 prescribes, so `errorsIs`/`errorsAs` traverse gostd
+errors like any ported package error. *Rationale:*
+`internal/types/errors.ts` is a dependency-free leaf — it imports
+nothing — so the exception cannot form a cycle, and §5 already
+forbids a second `PortError`-shaped definition ("exactly one
+PortError definition in the tree"); a gostd-local copy was that
+second definition. *Rejected:* plain `Error` (loses `code`/`causes`,
+so multi-branch wraps and the §5 tree walk break at the stdlib
+boundary), and a gostd-owned error class under another name (the
+same second definition with a different label). The lint boundary
+in rule 1 is amended to allow exactly this one import path and
+nothing else outside gostd. Two naming corollaries landed with the
+same integration: `net/url`'s type is `Url`, not `URL`, on the same
+global-shadowing grounds as the `strconvParseInt` exception; and
+the `Hash` interface plus the `bytesToHex` helper are duplicated in
+`crypto_sha256.ts` and `crypto_md5.ts` rather than shared through a
+common file the frozen file list does not contain.
 
 *Rationale.* One home is what makes the pilot's per-shard inventions
 impossible at fan-out scale (§1 rule, notes-d1 defect 1). Mirroring

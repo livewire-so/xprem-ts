@@ -11,20 +11,20 @@
 // category. This is the strings.TrimSpace / strings.Fields predicate;
 // JS trim() trims a different set (it also trims U+FEFF, and misses
 // U+0085), so it must not be substituted.
-const GO_SPACE = new Set([
+const SPACE_CODE_POINTS = new Set([
   0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001,
   0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
   0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
 ]);
 
-export function goIsSpace(codePoint: number): boolean {
-  return GO_SPACE.has(codePoint);
+export function isSpace(codePoint: number): boolean {
+  return SPACE_CODE_POINTS.has(codePoint);
 }
 
 // unicode.IsControl: category Cc. All control characters are < 0x100 in
 // Go's table (0x00-0x1f and 0x7f-0x9f); Cf format characters such as
 // U+200B are not control.
-export function goIsControl(codePoint: number): boolean {
+export function isControl(codePoint: number): boolean {
   return codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f);
 }
 
@@ -46,21 +46,21 @@ function isValidRune(codePoint: number): boolean {
   );
 }
 
-export function goIsLetter(codePoint: number): boolean {
+export function isLetter(codePoint: number): boolean {
   return isValidRune(codePoint) && LETTER.test(String.fromCodePoint(codePoint));
 }
 
 // unicode.IsDigit is category Nd only (decimal digits), not all of N:
 // superscripts and roman numerals are not digits in Go.
-export function goIsDigit(codePoint: number): boolean {
+export function isDigit(codePoint: number): boolean {
   return isValidRune(codePoint) && DIGIT.test(String.fromCodePoint(codePoint));
 }
 
-export function goIsPrint(codePoint: number): boolean {
+export function isPrint(codePoint: number): boolean {
   if (codePoint === 0x20) return true;
   return isValidRune(codePoint) && PRINT.test(String.fromCodePoint(codePoint));
 }
 
-export function goIsGraphic(codePoint: number): boolean {
+export function isGraphic(codePoint: number): boolean {
   return isValidRune(codePoint) && GRAPHIC.test(String.fromCodePoint(codePoint));
 }

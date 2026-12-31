@@ -2,9 +2,9 @@
 // and Quote (the fmt %q string form). Error messages keep Go's exact
 // shape (PORTING.md section 5, stdlib message fidelity).
 
-import { GoStdError } from "./errors.ts";
+import { PortError } from "../types/errors.ts";
 import { assertNoLoneSurrogates } from "./strings.ts";
-import { goIsPrint } from "./unicode.ts";
+import { isPrint } from "./unicode.ts";
 
 export const INT64_MIN = -(2n ** 63n);
 export const INT64_MAX = 2n ** 63n - 1n;
@@ -16,7 +16,7 @@ export const UINT64_MAX = 2n ** 64n - 1n;
 // \xNN below U+0080, \uNNNN in the BMP, \UNNNNNNNN above it. A lone
 // surrogate has no Go counterpart and is rejected (PORTING.md
 // section 3) rather than substituted.
-export function goQuote(s: string): string {
+export function quote(s: string): string {
   assertNoLoneSurrogates(s);
   let out = '"';
   for (const ch of s) {
@@ -32,7 +32,7 @@ export function goQuote(s: string): string {
       case "\t": out += "\\t"; continue;
       case "\v": out += "\\v"; continue;
     }
-    if (goIsPrint(cp)) {
+    if (isPrint(cp)) {
       out += ch;
     } else if (cp < 0x80) {
       out += "\\x" + cp.toString(16).padStart(2, "0");
@@ -65,9 +65,9 @@ function parseInteger(
   base: number,
   signed: boolean,
 ): bigint {
-  const syntaxError = (): GoStdError =>
-    new GoStdError(
-      `strconv.${funcName}: parsing ${goQuote(original)}: invalid syntax`,
+  const syntaxError = (): PortError =>
+    new PortError(
+      `strconv.${funcName}: parsing ${quote(original)}: invalid syntax`,
     );
   let s = original;
   if (s === "") throw syntaxError();
@@ -99,7 +99,7 @@ function parseInteger(
       effectiveBase = 10;
     }
   } else if (base < 2 || base > 36) {
-    throw new GoStdError(`strconv: illegal AppendInt/FormatInt base`);
+    throw new PortError(`strconv: illegal AppendInt/FormatInt base`);
   }
   if (s === "") throw syntaxError();
   let value = 0n;
@@ -122,8 +122,8 @@ function parseInteger(
   const min = signed ? INT64_MIN : 0n;
   const max = signed ? INT64_MAX : UINT64_MAX;
   if (result < min || result > max) {
-    throw new GoStdError(
-      `strconv.${funcName}: parsing ${goQuote(original)}: value out of range`,
+    throw new PortError(
+      `strconv.${funcName}: parsing ${quote(original)}: value out of range`,
     );
   }
   return result;
@@ -131,32 +131,32 @@ function parseInteger(
 
 // strconv.ParseInt(s, base, 64). Default base 10, the form the pilot
 // surface used; underscores are base-0 only, as in Go.
-export function goParseInt64(s: string, base = 10): bigint {
+export function strconvParseInt(s: string, base = 10): bigint {
   return parseInteger("ParseInt", s, base, true);
 }
 
 // strconv.ParseUint(s, base, 64).
-export function goParseUint64(s: string, base = 10): bigint {
+export function parseUint(s: string, base = 10): bigint {
   return parseInteger("ParseUint", s, base, false);
 }
 
 // strconv.Atoi on a 64-bit platform is ParseInt(s, 10, 0) with
 // int = int64; the error names Atoi.
-export function goAtoi(s: string): bigint {
+export function atoi(s: string): bigint {
   try {
-    return goParseInt64(s, 10);
+    return strconvParseInt(s, 10);
   } catch (err) {
-    if (err instanceof GoStdError) {
-      throw new GoStdError(err.message.replace("strconv.ParseInt", "strconv.Atoi"));
+    if (err instanceof PortError) {
+      throw new PortError(err.message.replace("strconv.ParseInt", "strconv.Atoi"));
     }
     throw err;
   }
 }
 
 // strconv.FormatInt(i, base): lowercase digits, sign only for negatives.
-export function goFormatInt64(value: bigint, base = 10): string {
+export function formatInt(value: bigint, base = 10): string {
   if (base < 2 || base > 36) {
-    throw new GoStdError(`strconv: illegal AppendInt/FormatInt base`);
+    throw new PortError(`strconv: illegal AppendInt/FormatInt base`);
   }
   if (value === 0n) return "0";
   const negative = value < 0n;
@@ -171,34 +171,34 @@ export function goFormatInt64(value: bigint, base = 10): string {
 }
 
 // strconv.FormatUint(i, base).
-export function goFormatUint64(value: bigint, base = 10): string {
+export function formatUint(value: bigint, base = 10): string {
   if (value < 0n) {
-    throw new GoStdError(`strconv.FormatUint: negative value ${value}`);
+    throw new PortError(`strconv.FormatUint: negative value ${value}`);
   }
-  return goFormatInt64(value, base);
+  return formatInt(value, base);
 }
 
 // strconv.Itoa.
-export function goItoa(value: bigint): string {
-  return goFormatInt64(value, 10);
+export function itoa(value: bigint): string {
+  return formatInt(value, 10);
 }
 
 // strconv.ParseBool: 1, t, T, TRUE, true, True / 0, f, F, FALSE,
 // false, False. Anything else is a syntax error.
-export function goParseBool(s: string): boolean {
+export function parseBool(s: string): boolean {
   switch (s) {
     case "1": case "t": case "T": case "TRUE": case "true": case "True":
       return true;
     case "0": case "f": case "F": case "FALSE": case "false": case "False":
       return false;
     default:
-      throw new GoStdError(
-        `strconv.ParseBool: parsing ${goQuote(s)}: invalid syntax`,
+      throw new PortError(
+        `strconv.ParseBool: parsing ${quote(s)}: invalid syntax`,
       );
   }
 }
 
 // strconv.FormatBool.
-export function goFormatBool(value: boolean): string {
+export function formatBool(value: boolean): string {
   return value ? "true" : "false";
 }
