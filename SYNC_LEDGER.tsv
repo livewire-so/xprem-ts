@@ -1,0 +1,2 @@
+upstream_sha	decision	reason	pr
+6c8db842db761fffe1c755247623b8df1b59048c	applied	initial pin for the TypeScript port (stage 0)	
