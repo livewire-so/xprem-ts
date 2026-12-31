@@ -60,3 +60,125 @@ export const CommandPalette = ({
         ...(CONTROL_PLANE_ENABLED
           ? [{ label: 'Updates', path: '/updates', icon: HardDriveDownload }]
           : []),
+        { label: 'Channels', path: '/channels', icon: Box },
+        { label: 'Branches', path: '/branches', icon: GitBranch },
+        { label: 'App info', path: '/app-info', icon: Info },
+        ...(CONTROL_PLANE_ENABLED
+          ? [{ label: 'API tokens', path: '/tokens', icon: KeyRound }]
+          : []),
+      ]
+    : [];
+  const serverNavigation: NavigationItem[] = [
+    { label: 'Settings', path: '/settings', icon: Settings },
+    ...(CONTROL_PLANE_ENABLED ? [{ label: 'MCP', path: '/mcp', icon: Bot }] : []),
+    { label: 'My account', path: '/account', icon: CircleUser },
+    ...(CONTROL_PLANE_ENABLED && isAdmin
+      ? [{ label: 'Users', path: '/users', icon: Users }]
+      : []),
+  ];
+
+  const goTo = (path: string) => {
+    onOpenChange(false);
+    navigate(path);
+  };
+
+  return (
+    <CommandDialog open={open} onOpenChange={onOpenChange}>
+      <CommandInput placeholder="Search pages, branches, channels..." />
+      <CommandList className="max-h-[min(420px,60vh)]">
+        <CommandEmpty>No result found.</CommandEmpty>
+
+        {appNavigation.length > 0 && (
+          <CommandGroup heading="Application">
+            {appNavigation.map(item => (
+              <CommandItem
+                key={item.path}
+                value={`page ${item.label}`}
+                onSelect={() => goTo(item.path)}>
+                <item.icon />
+                <span>{item.label}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+
+        {selectedAppId && (channelsQuery.data?.length ?? 0) > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Channels">
+              {channelsQuery.data?.map(channel => (
+                <CommandItem
+                  key={channel.releaseChannelId}
+                  value={`channel ${channel.releaseChannelName}`}
+                  onSelect={() =>
+                    goTo(`/channels/${encodeURIComponent(channel.releaseChannelName)}`)
+                  }>
+                  <Box />
+                  <span className="truncate">{channel.releaseChannelName}</span>
+                  {channel.branchName && (
+                    <span className="ml-auto truncate text-xs text-muted-foreground">
+                      {channel.branchName}
+                    </span>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </>
+        )}
+
+        {selectedAppId && (branchesQuery.data?.length ?? 0) > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Branches">
+              {branchesQuery.data?.map(branch => (
+                <CommandItem
+                  key={branch.branchId}
+                  value={`branch ${branch.branchName}`}
+                  onSelect={() => goTo(`/branches/${encodeURIComponent(branch.branchName)}`)}>
+                  <GitBranch />
+                  <span className="truncate">{branch.branchName}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </>
+        )}
+
+        <CommandSeparator />
+        <CommandGroup heading="Server">
+          {serverNavigation.map(item => (
+            <CommandItem
+              key={item.path}
+              value={`page ${item.label}`}
+              onSelect={() => goTo(item.path)}>
+              <item.icon />
+              <span>{item.label}</span>
+            </CommandItem>
+          ))}
+        </CommandGroup>
+
+        {apps.length > 1 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Applications">
+              {apps.map(app => (
+                <CommandItem
+                  key={app.id}
+                  value={`application ${app.name || app.id}`}
+                  onSelect={() => {
+                    setSelectedAppId(app.id);
+                    goTo(CONTROL_PLANE_ENABLED ? '/updates' : '/branches');
+                  }}>
+                  <FileText />
+                  <span className="truncate">{app.name || app.id}</span>
+                  {app.id === selectedAppId && (
+                    <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </>
+        )}
+      </CommandList>
+    </CommandDialog>
+  );
+};
