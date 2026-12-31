@@ -781,7 +781,7 @@ internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	
 	internal/gostd/encoding_json.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/encoding_json.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/fmt.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-	internal/gostd/fmt.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/fmt.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart; %s invalid UTF-8 []byte renders U+FFFD per byte instead of Go raw byte; pointer addresses expanded; type names lack package prefix	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S2: errorf/%+v/%#v/%w/width/precision/index completed, review fixes c636cc4
 	internal/gostd/math.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/math.ts	ts-only	mit	D0	port-only artifact; NaN payload/sign may be engine-normalized	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
 	internal/gostd/net_netip.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
@@ -797,9 +797,9 @@ internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	
 	internal/gostd/sort.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/sort.ts	ts-only	mit	D0	port-only artifact; sort.Slice index-less becomes value-less; stable order fixed where Go unspecified	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
 	internal/gostd/strconv.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-	internal/gostd/strconv.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/strconv.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart; range errors throw without Go clamped value (no caller needs it)	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S2: strconvParseFloat/formatFloat landed
 	internal/gostd/strings.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-	internal/gostd/strings.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/strings.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S2: split/case mapping/full SimpleFold landed
 	internal/gostd/time.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/time.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/unicode.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart

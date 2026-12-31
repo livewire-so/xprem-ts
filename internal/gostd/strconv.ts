@@ -1,4 +1,4 @@
-// strconv package subset: ParseInt/Atoi/ParseUint, FormatInt/Itoa,
+// strconv package subset: integer, float and bool conversions,
 // and Quote (the fmt %q string form). Error messages keep Go's exact
 // shape (PORTING.md section 5, stdlib message fidelity).
 
@@ -215,4 +215,195 @@ export function parseBool(s: string): boolean {
 // strconv.FormatBool.
 export function formatBool(value: boolean): string {
   return value ? "true" : "false";
+}
+
+// Each digit run permits underscores only between digits. A hex
+// prefix also counts as a digit immediately before the first run.
+const decRun = "[0-9](?:_?[0-9])*";
+const hexRun = "[0-9a-f](?:_?[0-9a-f])*";
+const decimalFloat = new RegExp(
+  `^(${decRun}(?:\\.(?:${decRun})?)?|\\.${decRun})(?:e([+-]?${decRun}))?$`, "i",
+);
+const hexFloat = new RegExp(
+  `^0x(_?${hexRun}(?:\\.(?:${hexRun})?)?|\\.${hexRun})p([+-]?${decRun})$`, "i",
+);
+
+// Round a nonnegative rational to the nearest integer, ties to even.
+function roundEven(n: bigint, d: bigint): bigint {
+  const q = n / d;
+  const twice = (n % d) * 2n;
+  return twice > d || (twice === d && q % 2n !== 0n) ? q + 1n : q;
+}
+
+// Round directly at the target spacing. Going through Number first
+// can move a decimal onto an exact float32 midpoint.
+function scaledFloat(m: bigint, base: bigint, exp: number, bitSize: number): number {
+  const n = exp > 0 ? m * base ** BigInt(exp) : m;
+  const d = exp < 0 ? base ** BigInt(-exp) : 1n;
+  let top = n.toString(2).length - d.toString(2).length;
+  if ((n >> BigInt(top)) < d) top--;
+  // Subnormals keep the spacing of the smallest normal.
+  const shift = bitSize === 32 ? Math.max(top - 23, -149) : Math.max(top - 52, -1074);
+  const significand = shift < 0
+    ? roundEven(n << BigInt(-shift), d)
+    : roundEven(n, d << BigInt(shift));
+  const value = Number(significand) * 2 ** shift;
+  return bitSize === 32 ? Math.fround(value) : value;
+}
+
+// strconv.ParseFloat. Only bitSize 32 selects float32, returned as
+// a number. All other sizes select float64. As with ParseInt, the
+// throw convention carries only the range error. Go also returns
+// signed infinity beside it, which no current caller needs.
+export function strconvParseFloat(s: string, bitSize = 64): number {
+  if (/^nan$/i.test(s)) return NaN;
+  const negative = s[0] === "-";
+  const body = negative || s[0] === "+" ? s.slice(1) : s;
+  if (/^inf(?:inity)?$/i.test(body)) return negative ? -Infinity : Infinity;
+  const hex = /^0x/i.test(body);
+  const match = (hex ? hexFloat : decimalFloat).exec(body);
+  if (!match) {
+    throw new PortError(`strconv.ParseFloat: parsing ${quote(s)}: invalid syntax`);
+  }
+  const mantissa = match[1].replaceAll("_", "");
+  const point = mantissa.indexOf(".");
+  const fraction = point < 0 ? 0 : mantissa.length - point - 1;
+  let digits = mantissa.replace(".", "").replace(/^0+/, "");
+  const width = hex ? 4 : 1;
+  let exp = Number(match[2]?.replaceAll("_", "") ?? 0) - width * fraction;
+  const position = exp + width * digits.length;
+  const rangeError = (): PortError =>
+    new PortError(`strconv.ParseFloat: parsing ${quote(s)}: value out of range`);
+  if (!digits || position < (hex ? -1075 : -324)) return negative ? -0 : 0;
+  if (position > (hex ? 1027 : 309)) throw rangeError();
+
+  // Even the longest binary64 midpoint has at most 768 significant
+  // decimal digits (a 54-bit integer times 5^1075). Beyond that we
+  // only need to know whether the discarded tail was nonzero.
+  if (digits.length > 800) {
+    exp += width * (digits.length - 801);
+    digits = digits.slice(0, 800) + (/[^0]/.test(digits.slice(800)) ? "1" : "0");
+  }
+  const m = BigInt(hex ? "0x" + digits : digits);
+  const value = scaledFloat(m, hex ? 2n : 10n, exp, bitSize);
+  if (!Number.isFinite(value)) throw rangeError();
+  return negative ? -value : value;
+}
+
+// Return m and exp such that |value| = m * 2^exp, keeping the
+// implicit leading bit for normals and the fixed exponent for zero.
+function binaryParts(value: number, bitSize: number): [bigint, number] {
+  const view = new DataView(new ArrayBuffer(8));
+  const single = bitSize === 32;
+  if (single) view.setFloat32(0, value);
+  else view.setFloat64(0, value);
+  const bits = single ? BigInt(view.getUint32(0)) : view.getBigUint64(0);
+  const hidden = single ? 1n << 23n : 1n << 52n;
+  const field = Number(bits / hidden);
+  const fraction = bits % hidden;
+  const min = single ? -149 : -1074;
+  return field === 0 ? [fraction, min] : [hidden + fraction, min + field - 1];
+}
+
+function signedExponent(exp: number, width = 2): string {
+  return (exp < 0 ? "-" : "+") + String(Math.abs(exp)).padStart(width, "0");
+}
+
+function formatHex(m: bigint, exp: number, prec: number): string {
+  const bits = m.toString(2).length - 1;
+  exp = m === 0n ? 0 : exp + bits;
+  const exact = Math.ceil(bits / 4);
+  const places = prec < 0 ? exact : Math.min(prec, exact);
+  const shift = 4 * places - bits;
+  let rounded = shift < 0 ? roundEven(m, 1n << BigInt(-shift)) : m << BigInt(shift);
+  if (rounded === 2n << BigInt(4 * places)) {
+    rounded >>= 1n;
+    exp++;
+  }
+  const digits = rounded.toString(16);
+  const tail = digits.slice(1);
+  const fraction = prec < 0 ? tail.replace(/0+$/, "") : tail.padEnd(prec, "0");
+  return "0x" + digits[0] + (fraction ? "." + fraction : "") + "p" + signedExponent(exp);
+}
+
+// Return decimal digits and the position of the decimal point.
+function decimalParts(
+  value: number, m: bigint, exp: number, bitSize: number, format: string, prec: number,
+): [string, number] {
+  if (m === 0n) return ["0", 1];
+  if (prec < 0 && bitSize === 64) {
+    const [digits, exponent] = value.toExponential().split("e");
+    return [digits.replace(".", ""), Number(exponent) + 1];
+  }
+
+  // Expand the exact binary value before rounding to decimal places.
+  const coefficient = exp < 0 ? m * 5n ** BigInt(-exp) : m << BigInt(exp);
+  const digits = coefficient.toString();
+  const point = digits.length + Math.min(0, exp);
+  if (prec < 0) {
+    // Nine significant digits suffice for float32. At a power of two
+    // the upper rounding interval can be wider, so the next digit up
+    // may round-trip even when the closer lower candidate does not.
+    for (let count = 1; count <= 9 && count < digits.length; count++) {
+      const unit = 10n ** BigInt(digits.length - count);
+      // Go 1.26's shortest float32 path prefers the upper decimal
+      // on a tie at a power of two (e.g. 2^-12).
+      const nearest = m === 1n << 23n
+        ? (coefficient + unit / 2n) / unit
+        : roundEven(coefficient, unit);
+      const scale = point - count;
+      for (const candidate of [nearest, nearest + 1n]) {
+        if (scaledFloat(candidate, 10n, scale, 32) === value) {
+          const result = candidate.toString();
+          return [result, result.length + scale];
+        }
+      }
+    }
+    return [digits, point];
+  }
+  const count = format === "f" ? point + prec : format === "e" ? prec + 1 : Math.max(prec, 1);
+  if (count >= digits.length) return [digits, point];
+  if (count < 0) return ["0", 1];
+  const rounded = roundEven(coefficient, 10n ** BigInt(digits.length - count));
+  if (rounded === 0n) return ["0", 1];
+  const result = rounded.toString();
+  return [result, point + result.length - count];
+}
+
+function formatDecimal(digits: string, point: number, format: string, prec: number): string {
+  const general = format === "g";
+  const threshold = prec < 0 ? 6 : Math.max(prec, 1);
+  const scientific = format === "e" || (general && (point - 1 < -4 || point - 1 >= threshold));
+  digits = digits.replace(/0+$/, "") || "0";
+  const split = scientific ? 1 : point;
+  const integer = split <= 0 ? "0" : digits.slice(0, split).padEnd(split, "0");
+  let fraction = split < 0 ? "0".repeat(-split) + digits : digits.slice(split);
+  if (!general && prec >= 0) fraction = fraction.padEnd(prec, "0");
+  const suffix = scientific ? "e" + signedExponent(point - 1) : "";
+  return integer + (fraction ? "." + fraction : "") + suffix;
+}
+
+// strconv.FormatFloat. Negative precision selects the shortest
+// representation that parses back to the value at the given size.
+export function formatFloat(value: number, format: string, prec: number, bitSize = 64): string {
+  if (bitSize !== 32 && bitSize !== 64) {
+    throw new PortError("strconv: illegal AppendFloat/FormatFloat bitSize");
+  }
+  if (bitSize === 32) value = Math.fround(value);
+  if (Number.isNaN(value)) return "NaN";
+  if (!Number.isFinite(value)) return value < 0 ? "-Inf" : "+Inf";
+  if (format.length !== 1 || !"eEfgGxXb".includes(format)) return "%" + format;
+  const sign = value < 0 || Object.is(value, -0) ? "-" : "";
+  value = Math.abs(value);
+  const [m, exp] = binaryParts(value, bitSize);
+  if (format === "b") return sign + m + "p" + signedExponent(exp, 1);
+  const lower = format.toLowerCase();
+  let result: string;
+  if (lower === "x") {
+    result = formatHex(m, exp, prec);
+  } else {
+    const [digits, point] = decimalParts(value, m, exp, bitSize, lower, prec);
+    result = formatDecimal(digits, point, lower, prec);
+  }
+  return sign + (format === lower ? result : result.toUpperCase());
 }
