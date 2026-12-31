@@ -101,6 +101,24 @@ is a later stage, behind the judge.
   silently dropped cases. Test-only helpers (`test/helpers.go`) are ported
   only as far as ported tests need them. *Verify:* case-count comparison per
   ported test file; judge self-test.
+- **Rule:** Go value-copy semantics are part of the translation. Struct
+  assignment, parameter passing, and return copy every field; a nested
+  value struct is copied with it, while slice/map/pointer fields keep
+  sharing their backing store. TS objects are references, so wherever Go
+  copies a struct and then mutates the copy, the port clones to exactly
+  the depth Go copies — value-struct fields recursively, reference
+  fields shared — and wherever Go shares through a pointer/slice/map,
+  the port must not deep-clone, or mutations Go makes visible disappear.
+  Canonical case: `PresentApp` (`internal/services/app_service.go:209`)
+  takes `config.AppConfig` by value and redacts `app.AccessToken` and
+  the nested `app.Keys` fields on the copy; a shallow TS spread shares
+  the nested `Keys` object, so the same redaction would erase the
+  stored credentials for every later caller. Rebinding a map field on
+  the copy (`app.AdditionalSigningKeys = nil`) is safe in both
+  languages; mutating that map's entries would be shared in both.
+  *Verify:* unit test per copy-then-mutate site (redaction leaves the
+  source app, including nested `Keys`, intact; shared-map mutation
+  stays visible); review of by-value struct parameters.
 
 ## 2. Integers and hashing
 
@@ -167,8 +185,12 @@ is a later stage, behind the judge.
   `BigInt.asIntN(32, …)`/`asUintN(8, …)` etc. when the value can overflow, or
   a checked `number` path that masks with `| 0`/`>>> 0` only where the Go
   width is exactly 32. Go `int`/`uint` are 64-bit on every target platform
-  here; treat them as `int64`/`uint64`. Conversions truncate modulo 2^width
-  (`int8(300) == 44`), including float→int (Go truncates toward zero and the
+  here; treat them as `int64`/`uint64`. Conversions of *variable* values
+  truncate modulo 2^width (for `x := 300`, `int8(x) == 44`); a constant
+  conversion that overflows does not compile at all (`int8(300)` is a
+  compile error, not 44), so a ported constant table must be checked
+  against Go's compile-time range rules, not just wrapped. The same
+  applies to float→int (Go truncates toward zero and the
   result for out-of-range/NaN is implementation-defined — pin the observed
   amd64/arm64 behavior in a golden vector before relying on it).
   *Verify:* `golden` width/conversion table.
@@ -181,11 +203,19 @@ is a later stage, behind the judge.
   config and protocol parsing goes through ported parsers (§14 for config).
   *Verify:* `golden` float table incl. negative halves, subnormals, `1e21`.
 - **Rule:** `time.Duration` is an `int64` nanosecond count. Durations that
-  can exceed ~292 years overflow in Go; durations crossing JSON/config use
-  Go's `ParseDuration`/`String` grammar (`1h30m`, `300ms`, unit required,
-  bare `0` allowed) via a ported parser/formatter, never `Number` seconds
-  silently. Millisecond truncation at JS timer boundaries is explicit.
-  *Verify:* `golden` duration parse/format table; config `differential`.
+  can exceed ~292 years overflow in Go. The two textual forms are not
+  interchangeable: in **JSON** a `Duration` is a plain number of
+  nanoseconds (`encoding/json` has no duration grammar; e.g.
+  `types.Update.CreatedAt` `json:"createdAt"` and
+  `config.AppConfig.CreatedAt` `json:"createTime,omitempty"` emit the
+  raw int64 count, which those fields abuse as a Unix-nanos timestamp —
+  emit the count unchanged, never an RFC 3339 or `1h30m` string). Only
+  **config/env and log text** use Go's `ParseDuration`/`String` grammar
+  (`1h30m`, `300ms`, unit required, bare `0` allowed) via a ported
+  parser/formatter, never `Number` seconds silently. Millisecond
+  truncation at JS timer boundaries is explicit.
+  *Verify:* `golden` duration JSON-number and parse/format tables;
+  config `differential`.
 
 ## 3. Strings and bytes
 
@@ -228,8 +258,14 @@ is a later stage, behind the judge.
   bodies.
 - **Rule:** `regexp` is RE2: no backreferences, no lookahead, leftmost-longest
   is *not* the default (leftmost-first, like JS, for `Compile`), `(?i)` and
-  character classes are Unicode-aware, and `\d`/`\w`/`\s` are ASCII-only
-  (Perl classes), unlike JS with the `u` flag. The 5 production patterns
+  bracket character classes are Unicode-aware, and the Perl classes
+  `\d`/`\w` are ASCII-only — as they also are in JS, with or without the
+  `u` flag (`/\d/u` does not match Arabic-Indic digits, `/\w/u` does not
+  match `é`; only `\p{...}` classes are Unicode in either language).
+  `\s` is the exception that actually differs: RE2 `\s` is
+  `[\t\n\f\r ]`, while JS `\s` additionally matches `\v` and Unicode
+  spaces (NBSP, U+2028, U+3000, …), so a ported `\s` becomes the explicit
+  RE2 set, never JS `\s`. The 5 production patterns
   (config/apps, expoimport history, upload manifest key, log redaction,
   signing-key AWS id) translate pattern-by-pattern with a golden table each;
   do not add the `u` flag by reflex. Replacement strings differ too: Go
@@ -284,8 +320,10 @@ is a later stage, behind the judge.
 - **Rule:** Signed or hashed JSON bodies are produced by a ported encoder
   whose output is byte-identical to Go's, not by `JSON.stringify` on an
   ad-hoc object. Decoding strictness matches the Go call site
-  (`DisallowUnknownFields`, duplicate-key handling — Go keeps the last —
-  number-into-interface as float64 vs `UseNumber`). *Why:* one byte of
+  (`DisallowUnknownFields`, duplicate-key handling per the decoding
+  rule below — last value for scalars, merge for struct/map targets,
+  not a blanket last-wins — number-into-interface as float64
+  vs `UseNumber`). *Why:* one byte of
   difference invalidates signatures; one leniency difference accepts
   payloads Go rejects. *Verify:* `golden` byte equality + `cross-verify`
   signatures; `differential` malformed-payload cases.
@@ -293,9 +331,11 @@ is a later stage, behind the judge.
   Go's decoder (a) matches object keys to fields **case-insensitively**
   as a fallback when no exact tag/name match exists, with exact matches
   winning over folded ones; (b) on **duplicate keys** keeps the last
-  value for scalar fields but **merges** into the same struct/map/slice
+  value for scalar fields but **merges** into the same struct/map
   target across occurrences (a second occurrence of a struct-valued key
-  overwrites only the fields it carries; it does not reset the rest);
+  overwrites only the fields it carries, and map entries from the first
+  occurrence survive; a slice-valued key is instead reset and refilled
+  by the second occurrence);
   (c) leaves absent fields at their pre-populated values when decoding
   into a non-zero struct. A ported decoder (or a per-endpoint field
   mapper) must reproduce all three where the Go call site relies on
@@ -308,12 +348,21 @@ is a later stage, behind the judge.
   fields, exact-vs-folded key collision.
 
 - **Rule:** `json.RawMessage` (13 production uses) is preserved bytes, not a
-  parsed value: it round-trips through Go marshal as the exact bytes stored
-  (compacted only where Go compacts). The TS representation is a branded
-  byte/string type that the ported encoder emits verbatim and decoders do
-  not re-serialize. Empty-but-non-nil RawMessage marshals as `null` in Go —
-  already a judge mutation case; keep it. *Verify:* `golden` RawMessage
-  round-trip incl. whitespace, duplicate keys, empty.
+  parsed value — but Go does not emit it verbatim. On marshal (top-level
+  or embedded in a struct) `encoding/json` compacts it: insignificant
+  whitespace is removed and, when HTML escaping is on (the default),
+  `<`/`>`/`&` inside its strings are escaped as `\u003c` etc., while
+  number literals (`1.0`, `1e2`) and duplicate keys survive compaction
+  unchanged. A nil RawMessage marshals as `null`; an **empty non-nil**
+  RawMessage and an invalid-JSON RawMessage are **marshal errors**, not
+  `null` and not passthrough. The TS representation is a branded
+  byte/string type that the ported encoder compacts and escapes exactly
+  as Go does (fixtures `raw-message-compacted`, `raw-message-nil`,
+  `raw-message-empty-error`, `raw-message-invalid-error` in
+  `scripts/judge/fixtures/go-json.json`) and decoders do not re-serialize
+  into a parsed value. *Verify:* `golden` RawMessage round-trip incl.
+  whitespace, HTML-escapable strings, number literals, duplicate keys,
+  nil, empty, and invalid.
 - **Rule:** Embedded structs flatten, promoted fields conflict by depth, and
   `,string` tags quote numbers/bools. A ported type must reproduce the
   flattened field set and order of the Go struct (including fields promoted
@@ -347,7 +396,11 @@ a `PortError` subclass (or `PortError` itself) in the TS file mirroring the
 Go file that defines it, with `code` equal to the Go sentinel name verbatim
 (`"ErrBlobVerificationUnavailable"`) — codes are never renumbered, translated,
 or namespaced per package, because two packages may define same-named
-sentinels and identity, not the code string, is the check. There is no
+sentinels and identity, not the code string, is the check: `code` is a
+diagnostic label for logs and error rendering, and matching an error by
+its `code` string is forbidden — two same-named sentinels from different
+packages share a code and must not match each other, and a wrapped or
+re-created error carrying the same code is not the sentinel. There is no
 central sentinel registry file; the registry is the set of exported
 sentinels, inventoried by script for the traversal tests below. Throwing a
 non-`Error` value is forbidden. `error.stack` text is not a contract and
@@ -355,8 +408,9 @@ must not be parsed; `error.name` equals the class name.
 
 - **Rule:** Errors are thrown typed `Error` subclasses carrying a stable
   `code` and a `cause` chain. Go sentinel errors (`errors.Is` targets)
-  become exported sentinel instances or codes checked by identity/code —
-  never by message substring. `errors.As` targets become `instanceof`
+  become exported sentinel instances checked by **identity only** (via
+  `errorsIs`, below) — never by `code` string and never by message
+  substring. `errors.As` targets become `instanceof`
   checks on the subclass. Wrapping (`fmt.Errorf("...: %w")`) becomes a new
   error with `cause` set to the wrapped error, preserving the chain.
   *Why:* callers branch on sentinel identity; string matching breaks under
@@ -423,10 +477,23 @@ must not be parsed; `error.name` equals the class name.
 ## 6. Concurrency
 
 - **Rule:** Goroutine → `async` function, but every `await` is a preemption
-  point Go does not have at that spot. Check-then-act sequences that are
-  atomic-enough in Go because they contain no blocking call must not gain an
-  `await` between check and act; if the TS version must await (e.g.
-  WebCrypto), re-validate after the await or hold the same lock Go holds.
+  point Go does not have at that spot. Absence of a blocking call does
+  **not** make a Go check-then-act sequence atomic: goroutines run in
+  parallel and preempt at almost any point, so only Go's actual
+  synchronization (mutex, atomic, channel hand-off, DB constraint/lock)
+  provides atomicity, and the port must identify and reproduce that
+  mechanism rather than assume the sequence was safe. An unsynchronized
+  Go check-then-act is a data race in Go too — record it as such; do not
+  claim parity for its outcomes, and do not silently "fix" it either
+  without a recorded divergence. In TS a purely synchronous section is
+  atomic with respect to other JS tasks on the same event loop, which
+  is *stronger* than Go and may replace a mutex held only around
+  synchronous state (below) — but the section must stay synchronous:
+  never insert an `await` between check and act, and if the TS version
+  must await (e.g. WebCrypto), re-validate after the await or hold the
+  same lock Go holds. Neither language's in-process atomicity extends
+  across processes/instances; where Go relies on the database, the port
+  relies on the database.
   *Why:* this is the single largest source of port-only race conditions.
   *Verify:* `differential` concurrent-request sequences; adversarial review
   of await placement in state-transition code.
@@ -485,11 +552,22 @@ must not be parsed; `error.name` equals the class name.
     call in Go → an explicit async mutex with FIFO waiter order stated;
     `RWMutex` reader parallelism is only reproduced if observable.
   - `sync.Once` (12 files, mostly lazy client/cache singletons) → memoized
-    promise/value. Go semantics differ on failure: if `Do`'s function
-    panics, the Once is still done; a rejected TS promise memoized forever
-    is the equivalent, while retry-on-failure is a divergence to record per
-    site (several sites reset the Once for tests — `once = sync.Once{}` —
-    which becomes an explicit reset hook, test-only).
+    promise/value, with failure semantics reproduced per site, because
+    the obvious mapping is not equivalent. In Go, if `Do`'s function
+    panics, the Once is still done: the panic propagates to that one
+    caller, callers blocked in `Do` return normally, and every later
+    `Do` returns immediately without re-running the function **and
+    without replaying the panic** — later callers observe whatever
+    (possibly half-initialized or zero) state the failed function left.
+    A memoized rejected TS promise instead replays the rejection to
+    every concurrent and future caller, forever. The Go-faithful port
+    memoizes the outcome: first caller gets the throw, later callers
+    proceed with the state as left (and must not be handed a silently
+    re-run initializer). Propagating the cached failure to later
+    callers, or retrying on failure, may be safer but is a divergence
+    to record per site, never the silent default. Several sites reset
+    the Once for tests (`once = sync.Once{}`), which becomes an explicit
+    reset hook, test-only.
   - `WaitGroup` (1 production site) → counted promise join that waits for
     all, including failures, in Go's completion semantics.
   - `atomic` (3 sites: handler pointer swap, counter, bool) → plain field
@@ -653,10 +731,15 @@ must not be parsed; `error.name` equals the class name.
 - **Rule:** WebCrypto imports private keys as `pkcs8` and public keys as
   `spki`. Go deployments may hold PKCS#1 PEM (`RSA PRIVATE KEY`) or PKIX
   (`PUBLIC KEY`); conversion (DER re-wrap) happens once at key load, in
-  `platform/` or key-store code, with the original bytes preserved for
-  fingerprinting. Key fingerprint/identity computation matches Go exactly —
-  it is part of cache keys and rotation logic. *Verify:* `golden` vectors
-  per PEM flavor; `cross-verify`.
+  `platform/` or key-store code. There is no signing-key fingerprint
+  function in MIT code at the pin — key identity is (`appId`, `keyId`)
+  and the secret cache is keyed by secret name — so no fingerprint
+  computation needs porting and none may be invented as a cache key.
+  The one hash-of-key derivation that does exist is the self-signed
+  certificate serial: first 8 bytes of SHA-256 over the public-key PEM
+  string (`internal/services/app_service.go:345`); it needs a golden
+  vector when the crypto package is ported, and none exists yet.
+  *Verify:* `golden` vectors per PEM flavor; `cross-verify`.
 - **Rule:** The signed bytes are the exact transmitted bytes (§4 encoder).
   Pre-signed bodies are bound to body bytes + key version; dynamic variants
   sign at request time. Signing failure is fail-closed: never fall back to
@@ -696,19 +779,47 @@ must not be parsed; `error.name` equals the class name.
   *Verify:* `golden` vectors: PKCS#1/PKCS#8 × correct/swapped/garbage
   labels, EC-in-PKCS#8 rejection; `cross-verify` signatures.
 
-- **Rule:** Beyond RSA: JWT is HS256 only (`internal/crypto/jwt.go`, dashboard
-  session + OAuth access tokens). Verification must pin the algorithm
-  (reject `alg` confusion/`none`), compare HMAC in constant time, and match
-  `golang-jwt` claim validation at each call site (required `exp`, audience
-  check in OAuth, leeway — Go default is zero; a library default of 60s
-  leeway is a security divergence). Numeric-date claims are seconds;
-  fractional `exp` handling matches Go. *Verify:* `golden` token table
-  (expired, wrong aud, alg=none, HS384, fractional exp); `differential`
-  auth cases.
+- **Rule:** Beyond RSA: JWT minting is HS256 only
+  (`internal/crypto/jwt.go:6`, dashboard session + OAuth access tokens),
+  but Go *verification* is not pinned: `DecodeAndExtractJWTToken` is a
+  bare `jwt.ParseWithClaims` with a keyfunc returning the shared secret
+  — no `WithValidMethods`, no `WithExpirationRequired`, no
+  `WithAudience`, no leeway option. What Go therefore accepts, beyond
+  what it mints: any HMAC algorithm (`HS256`/`HS384`/`HS512` — `none`
+  and asymmetric algorithms fail on key type), a token with **no `exp`
+  at all** (`exp`/`nbf`/`iat` are validated only when present), and any
+  `aud` at the library layer. Call sites add back only some of this:
+  OAuth `AuthenticateMCPToken` manually requires exactly the resource
+  audience and a present `exp` (`internal/oauth/token.go:290-296`);
+  dashboard session/refresh validation and the upload-token check
+  require neither `exp` presence nor audience. The port pins `alg` to
+  HS256 and requires `exp` at every verification site, compares HMAC
+  in constant time, and keeps leeway at Go's zero (a library default
+  of 60s leeway is a security divergence). That pinning is an
+  **intentional security divergence from Go, not parity**: it rejects
+  HS384/HS512 and exp-less tokens Go accepts, is recorded in
+  `MAPPING.tsv` and the compatibility table's intentional differences,
+  and is judged under layer ③ (§13), with the layer-① differential
+  cases for those tokens labeled as expected divergences rather than
+  failures. It breaks no token Go mints (HS256 with `exp` everywhere);
+  a mixed deployment only diverges for tokens minted outside Go's
+  minting path with the shared secret. Numeric-date claims are
+  seconds; fractional `exp` handling matches Go. *Verify:* `golden`
+  token table (expired, missing exp, wrong aud, alg=none, HS384,
+  fractional exp) with Go-accepts/TS-rejects rows marked as the
+  recorded divergence; `differential` auth cases.
 - **Rule:** Password hashing is bcrypt at `DefaultCost`
-  (`internal/crypto/password.go`): `$2a$` hashes, 72-byte password
-  truncation, and Go's error on over-long/invalid input are all observable
-  (existing hashes must verify). WebCrypto has no bcrypt; the implementation
+  (`internal/crypto/password.go`): `$2a$` hashes and Go's errors are
+  observable (existing hashes must verify). Generation **rejects**
+  passwords over 72 bytes — `bcrypt.GenerateFromPassword` returns an
+  error, wrapped by `HashPassword` as `failed to hash password: …` —
+  it does not truncate-and-hash, and neither may the port (a truncated
+  hash would silently make distinct long passwords equivalent and
+  would not be the hash Go produces, because Go produces none).
+  Verification of a >72-byte candidate against an existing hash is
+  pinned by a cross-verify vector against Go's actual
+  `CompareHashAndPassword` behavior before implementation, not assumed
+  to truncate. WebCrypto has no bcrypt; the implementation
   is a dependency/platform decision **[do not decide unilaterally]** (gap
   inventory G-14), but whichever is chosen must verify Go-produced hashes
   and produce hashes Go verifies, at a cost that does not stall the event
@@ -774,10 +885,22 @@ and connection layer are ported.
   transaction, never wrap the whole run in one transaction, and
   preserve goose's per-migration transaction default for the rest,
   including its version-table bookkeeping and `WithAllowMissing`
-  out-of-order application. A runner that cannot express this does not
-  run migrations; migrations stay on the Go runner / CI until it can.
+  out-of-order application. The 3 Go migrations register through
+  `init()` in two forms, and the distinction is load-bearing: two use
+  `goose.AddMigrationContext` (transactional), but the asset-mapping
+  backfill (`20260913120000_backfill_update_asset_mapping.go:22`)
+  registers with **`goose.AddMigrationNoTxContext`** — the Go-code
+  equivalent of NO TRANSACTION, because each copied mapping must
+  commit independently so an interrupted boot resumes from the rows
+  still missing one. A ported registration inventory that records only
+  "3 Go migrations" and wraps them uniformly breaks that resume
+  property; the runner must carry the per-migration transactional /
+  no-transaction flag for Go migrations exactly as for SQL ones. A
+  runner that cannot express this does not run migrations; migrations
+  stay on the Go runner / CI until it can.
   *Verify:* `db-contract` apply-from-empty + re-run + out-of-order
-  cases; gate NO TRANSACTION list diff.
+  cases; gate NO TRANSACTION list diff covering both the SQL
+  annotation and `AddMigrationNoTxContext` registrations.
 - **Rule:** The River job-queue schema is **not** part of the app
   migrations. River's tables are created by `rivermigrate` at client
   start (`internal/jobs/client.go:61`), under their own advisory lock,
@@ -985,18 +1108,19 @@ and connection layer are ported.
   deployment**, restrictions configured there (API-key rules, branch
   protection, GeoIP rules) are live policy, not inert rows: if the TS
   deployment detects configured restrictions it cannot enforce, it
-  must either reject the affected requests or, at minimum, record the
-  unenforced restriction explicitly (startup/operator-visible log +
-  divergence ledger entry naming the restriction) — silent
-  non-enforcement on a shared database is a security defect, not a
-  compatibility choice. Any document stating fail-open exceptions
-  (currently `docs/porting/compatibility.md`, "Two fallbacks are
-  intentionally fail-open…") contradicts this rule and is the document
-  that must be corrected; until it is, this section governs and the
-  contradiction is tracked as an open coordinator action, not resolved
-  by implementing the fail-open behavior. A future decision to permit
-  a named fail-open exception must amend this rule first, with the
-  shared-database behavior stated. *Verify:* `differential`
+  must reject the affected requests (or refuse to start serving the
+  affected surface). Logging the restriction, recording it in the
+  divergence ledger, or noting an operator decision may *accompany*
+  a refusal; none of them substitutes for one — a log line does not
+  deny anything, so "recorded but unenforced" is fail-open with
+  paperwork and is forbidden. The same applies to a GeoIP rule whose
+  location input is unavailable: if the rule cannot be evaluated, the
+  governed request is denied, not evaluated as if no restriction
+  existed. Any document stating a fail-open or record-and-allow
+  exception contradicts this rule and is the document that must be
+  corrected; this section governs in the meantime. A future decision
+  to permit a named fail-open exception must amend this rule first,
+  with the shared-database behavior stated. *Verify:* `differential`
   fail-closed cases for restricted API keys and protected branches,
   including fixtures where the restriction rows were written by the Go
   side; judge layer ③ (§13).
@@ -1134,9 +1258,9 @@ choice later proves right.
 | D-11 | bcrypt implementation (dependency vs platform) and edge CPU cost | **[do not decide unilaterally]** (§9, gap G-14). Hash-format compatibility is not negotiable. |
 | D-12 | X.509 certificate minting implementation | **[do not decide unilaterally]** (§9, gap G-15). |
 | D-13 | Sub-millisecond `timestamptz` representation in generated layer (string vs `{seconds, nanos}`) | Decided by the sqlc-generator design at stage 4, per column, against the §8/§10 rule (never truncate silently). |
-| D-14 | PEM flavors in *stored* signing keys | **Unknowable from the repo**; §9 requires DER-dispatch handling all flavors Go accepts, so no decision is needed. Fingerprint inputs are pinned by golden vectors. |
+| D-14 | PEM flavors in *stored* signing keys | **Unknowable from the repo**; §9 requires DER-dispatch handling all flavors Go accepts, so no decision is needed. No fingerprint golden vectors exist — the judge's `signing.json` carries test keys and signature bodies only, and MIT code has no signing-key fingerprint to pin (§9); the certificate-serial derivation gets its vector with the crypto port. |
 | D-15 | Session-scoped SQL inventory | **Resolved** (§10): advisory lock on startup paths only; no LISTEN/NOTIFY/SET/temp/PREPARE in MIT code. |
-| D-16 | `hash/maphash`, map-iteration dependence, reflection | **Resolved by inventory** (gap G-01/G-02/G-16): no maphash, no production reflection outside the MCP SDK's schema inference, 16 map-range candidates triaged in the gap inventory (8 true map ranges, none order-dependent). |
-| D-17 | ee fail-open exceptions | **Resolved**: none; §12 fail-closed governs, compatibility/license docs corrected 2026-12-31. |
+| D-16 | `hash/maphash`, map-iteration dependence, reflection | **Resolved by inventory** (gap G-01/G-02/G-16): no maphash, no production reflection outside the MCP SDK's schema inference, 10 true map ranges triaged in the gap inventory. One is order-observable — stateless `config.ListApps` order reaches the `/api/apps` JSON array unsorted — and is decided there: the port emits bytewise-sorted-by-id order (inside Go's documented unspecified order, recorded as a divergence from any single Go run), and the judge compares that array as a set on the Go side. |
+| D-17 | ee fail-open exceptions | **Policy decided, verification open**: no exceptions; §12 fail-closed governs and the compatibility/license docs state refusal, not record-and-allow (corrected 2026-12-31 after adversarial review found the escape still present). Closure additionally requires the §12 differential fixtures — a restricted API key and a protected branch whose rows were written by the Go side — which the judge seed does not yet contain; until those cases exist and pass, fail-closed is decided but unproven. |
 | D-18 | Redis cache semantics vs local cache (TryLock/Incr/Sadd atomicity, Lua script) and which runtimes may use which | **[do not decide unilaterally]** for the runtime-availability half (gap G-08); semantics per §6/§15 and the gap inventory. |
 | D-19 | Difficulty regrading: D1 contains only 8 MIT production Go files (rest is tests/already-TS), so pilot/fan-out estimates by grade are skewed | Coordinator decision before fan-out; pilot selection documents the workaround (`docs/porting/stage3-pilot-selection.md`). |
