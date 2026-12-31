@@ -56,7 +56,7 @@ function errorWrapKind(err: Error): WrapKind | undefined {
 
 // A typed error struct: an Error subclass other than PortError
 // itself (and the plain Error base).
-function isTypedError(value: unknown): value is Error {
+function isTypedError(value: unknown): boolean {
   return (
     value instanceof Error &&
     value.constructor !== Error &&
