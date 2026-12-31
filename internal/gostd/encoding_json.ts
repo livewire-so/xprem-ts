@@ -2835,7 +2835,7 @@ function decimalMargin(
     const fraction = bits & ((1n << 52n) - 1n);
     mantissa = expField === 0 ? fraction : fraction | (1n << 52n);
     binExp = expField === 0 ? -1074 : expField - 1075;
-    lowerHalf = expField > 1 && fraction === 0;
+    lowerHalf = expField > 1 && fraction === 0n;
   }
   const decShift = Math.max(-scale, 0);
   const binShift = Math.max(2 - binExp, 0);

@@ -8,7 +8,7 @@ repository root.
 ## Totals
 
 - Tracked files at pin: 1092
-- Mapping rows (including port-only artifacts): 1159
+- Mapping rows (including port-only artifacts): 1167
 - Go test files: 239
 - SQL files: 55 (Postgres SQL migrations 49, Go migrations 3, ClickHouse migrations 4, sqlc named queries 176)
 - Environment/config keys inventoried: 110 (defaults in inventory.json)
@@ -75,8 +75,8 @@ repository root.
 | --- | --- | --- |
 | excluded | 268 | 526 |
 | generated | 4 | 7728 |
-| pending | 799 | 185068 |
-| ported | 20 | 2405 |
+| pending | 795 | 183929 |
+| ported | 24 | 3544 |
 | stub | 1 | 82 |
 
 ## Apps

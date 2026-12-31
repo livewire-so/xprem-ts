@@ -36,6 +36,7 @@
     "internal/providers/**/*.ts",
     "internal/branch/**/*.ts",
     "internal/objectstore/**/*.ts",
-    "internal/cdn/**/*.ts"
+    "internal/cdn/**/*.ts",
+    "internal/helpers/**/*.ts"
   ]
 }
