@@ -28,9 +28,9 @@ repository root.
 | Difficulty | Files | LOC |
 | --- | --- | --- |
 | D0 | 505 | 106892 |
-| D1 | 351 | 51097 |
-| D2 | 178 | 29354 |
-| D3 | 58 | 8466 |
+| D1 | 403 | 52712 |
+| D2 | 113 | 22249 |
+| D3 | 71 | 13956 |
 
 ## By top-level directory
 
