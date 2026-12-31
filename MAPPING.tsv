@@ -610,12 +610,12 @@ helm/templates/serviceaccount.yaml	helm/templates/serviceaccount.yaml	pending	mi
 helm/templates/tests/test-connection.yaml	helm/templates/tests/test-connection.yaml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 helm/values.yaml	helm/values.yaml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/assets/assets.go	internal/assets/assets.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/auditlog/auditlog.go	internal/auditlog/auditlog.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/auditlog/auditlog.go	internal/auditlog/auditlog.ts	ported	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/auditlog/catalog_parity_test.go	internal/auditlog/catalog_parity.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/branch/branch.go	internal/branch/branch.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/branch/branch.go	internal/branch/branch.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c ; dependency not landed yet (providers/expo or types)
 internal/branch/branch_test.go	internal/branch/branch.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/branch/empty_pattern_test.go	internal/branch/empty_pattern.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/branch/pattern.go	internal/branch/pattern.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/branch/pattern.go	internal/branch/pattern.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/branch/pattern_test.go	internal/branch/pattern.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/bsdiff/LICENSE	internal/bsdiff/LICENSE	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bsdiff/bsdiff.go	internal/bsdiff/bsdiff.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -679,7 +679,7 @@ internal/cdn/gcs_direct.go	internal/cdn/gcs_direct.ts	pending	mit	D1		6c8db842db
 internal/cdn/generic.go	internal/cdn/generic.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/patch_redirect_test.go	internal/cdn/patch_redirect.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/cdn/s3_direct.go	internal/cdn/s3_direct.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/compression/compression.go	internal/compression/compression.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/compression/compression.go	internal/compression/compression.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 	internal/crypto/bcrypt.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 cross-verify vectors
 	internal/crypto/bcrypt.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 D-11 pure-TS bcrypt, cross-verify both directions
 internal/crypto/crypto.go	internal/crypto/crypto.ts	ported	mit	D3	public-key e=1/even rejected where Go parser accepts; multi-prime RSA rejected	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5; in-port RSA validation, Go-exact PEM selection
@@ -690,7 +690,7 @@ internal/crypto/password_test.go	internal/crypto/password.test.ts	pending	mit	D2
 	internal/crypto/unicode15.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 Go Unicode 15.0 Lu/Ll/Nd ranges for password policy
 	internal/crypto/x509.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 cross-verify vectors
 	internal/crypto/x509.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 D-12 DER encoder, parsed-field and cross-parse verified
-internal/dashboard/dashboard.go	internal/dashboard/dashboard.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/dashboard/dashboard.go	internal/dashboard/dashboard.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/database/clickhouse/clickhouse.go	internal/database/clickhouse/clickhouse.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/clickhouse/clickhouse_test.go	internal/database/clickhouse/clickhouse.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/database/clickhouse/migrations.go	internal/database/clickhouse/migrations.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -838,13 +838,13 @@ internal/handlers/republish_handler.go	internal/handlers/republish_handler.ts	pe
 internal/handlers/rollback_handler.go	internal/handlers/rollback_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/upload_handler.go	internal/handlers/upload_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/uploaded_content.go	internal/handlers/uploaded_content.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/helpers/auth.go	internal/helpers/auth.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/helpers/auth.go	internal/helpers/auth.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c ; dependency not landed yet (providers/expo or types)
 internal/helpers/auth_test.go	internal/helpers/auth.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/helpers/client_ip.go	internal/helpers/client_ip.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/helpers/client_ip.go	internal/helpers/client_ip.ts	ported	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/helpers/client_ip_test.go	internal/helpers/client_ip.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/helpers/string.go	internal/helpers/string.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/helpers/time.go	internal/helpers/time.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/helpers/url.go	internal/helpers/url.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/helpers/string.go	internal/helpers/string.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
+internal/helpers/time.go	internal/helpers/time.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
+internal/helpers/url.go	internal/helpers/url.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/jobs/client.go	internal/jobs/client.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/jobs/status.go	internal/jobs/status.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/jobs/tracker.go	internal/jobs/tracker.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -959,7 +959,7 @@ internal/repository/update_bucket_test.go	internal/repository/update_bucket.test
 internal/repository/update_postgres.go	internal/repository/update_postgres.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/user_postgres.go	internal/repository/user_postgres.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/repository/user_postgres_test.go	internal/repository/user_postgres.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/rollout/bucketing.go	internal/rollout/bucketing.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/rollout/bucketing.go	internal/rollout/bucketing.ts	ported	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/rollout/bucketing_test.go	internal/rollout/bucketing.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/router/access_app.go	internal/router/access_app.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/access_app_test.go	internal/router/access_app.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -981,7 +981,7 @@ internal/router/routes_oauth.go	internal/router/routes_oauth.ts	pending	mit	D3		
 internal/router/routes_publish.go	internal/router/routes_publish.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/router/routes_publish_test.go	internal/router/routes_publish.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/router/wire.go	internal/router/wire.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/secretcache/secretcache.go	internal/secretcache/secretcache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/secretcache/secretcache.go	internal/secretcache/secretcache.ts	ported	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/secretcache/secretcache_test.go	internal/secretcache/secretcache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/services/app_service.go	internal/services/app_service.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/services/app_service_test.go	internal/services/app_service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -1049,9 +1049,9 @@ internal/update/failed_ids_test.go	internal/update/failed_ids.test.ts	pending	mi
 internal/update/identical_test.go	internal/update/identical.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/update/updates.go	internal/update/updates.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/update/verify_test.go	internal/update/verify.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/validation/validation.go	internal/validation/validation.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/validation/validation.go	internal/validation/validation.ts	ported	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/validation/validation_test.go	internal/validation/validation.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/version/version.go	internal/version/version.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/version/version.go	internal/version/version.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 keys/.keep	keys/.keep	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 mcp.json	mcp.json	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 	platform/README.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime

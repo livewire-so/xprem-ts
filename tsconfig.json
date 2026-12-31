@@ -25,6 +25,13 @@
     "config/**/*.ts",
     "internal/cache/**/*.ts",
     "internal/metrics/**/*.ts",
-    "internal/crypto/**/*.ts"
+    "internal/crypto/**/*.ts",
+    "internal/version/**/*.ts",
+    "internal/dashboard/**/*.ts",
+    "internal/compression/**/*.ts",
+    "internal/validation/**/*.ts",
+    "internal/secretcache/**/*.ts",
+    "internal/auditlog/**/*.ts",
+    "internal/rollout/**/*.ts"
   ]
 }
