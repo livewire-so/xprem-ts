@@ -4,7 +4,12 @@
 //   - Seed builds one fully deterministic control-plane state: a fixed app
 //     holding the two fixture signing keys (main + secondary, sealed through
 //     the same keyStore path production uses), a channel mapped to a branch
-//     with branch surfing enabled, a second surfable branch, checked updates
+//     with branch surfing enabled, a second surfable branch, a separate
+//     channel carrying an active channel rollout (fixed rollout-row UUID,
+//     hence a known bucketing salt, with boundary client ids on both sides
+//     of the percentage) and a surf-blocked channel (surfing disabled), so
+//     rollout/surfing cases never disturb the plain production channel,
+//     checked updates
 //     for both platforms on both branches (fixed row ids, UUIDs, timestamps),
 //     content-addressed blobs and update-folder config files with fixed
 //     object timestamps, and API keys with known test-only plaintexts.
@@ -54,15 +59,37 @@ import (
 // Fixed seed identity. AppID/channel/runtime/branch/keyids match the
 // defaults frozen in fixtures/blackbox-cases.json.
 const (
-	AppID          = "00000000-0000-4000-8000-000000000001"
-	OtherAppID     = "00000000-0000-4000-8000-000000000002"
-	ChannelName    = "production"
-	BranchName     = "main"
-	PreviewBranch  = "preview"
-	RuntimeVersion = "1.0.0"
-	MainKeyID      = "main"
-	SecondaryKeyID = "secondary"
-	InstanceID     = "00000000-0000-4000-8000-0000000000aa"
+	AppID       = "00000000-0000-4000-8000-000000000001"
+	OtherAppID  = "00000000-0000-4000-8000-000000000002"
+	ChannelName = "production"
+	// RolloutChannelName is mapped to BranchName and carries the active
+	// channel rollout to PreviewBranch; SurfBlockedChannelName is mapped
+	// to BranchName with branch surfing disabled. Separate channels keep
+	// the production cases (no rollout in play, surfing enabled) intact.
+	RolloutChannelName     = "rollout"
+	SurfBlockedChannelName = "surf-blocked"
+	BranchName             = "main"
+	PreviewBranch          = "preview"
+	RuntimeVersion         = "1.0.0"
+	MainKeyID              = "main"
+	SecondaryKeyID         = "secondary"
+	InstanceID             = "00000000-0000-4000-8000-0000000000aa"
+)
+
+// Active channel rollout on RolloutChannelName: BranchName is the mapped
+// (default) branch, PreviewBranch the rollout branch. The rollout row UUID
+// is the bucketing salt (internal/rollout.Bucket), fixed here so the
+// boundary client ids below are known constants of the fixture, not
+// values a run must search for. Buckets at ChannelRolloutPercentage:
+// RolloutInClientID 0.4999990280... (in, strict <), RolloutOutClientID
+// 0.5000002312... (out); both within 1e-6 of the 50% threshold, so a
+// comparator or salt mistake flips the served branch. An empty client id
+// buckets to 1.0 and is always out.
+const (
+	ChannelRolloutID         = "55555555-5555-4555-8555-555555555555"
+	ChannelRolloutPercentage = 50
+	RolloutInClientID        = "00000000-0000-4000-8000-0000000343bb"
+	RolloutOutClientID       = "00000000-0000-4000-8000-000000122143"
 )
 
 // Test-only API key plaintexts (public fixtures, judge databases only).
@@ -219,13 +246,17 @@ func Engine(pool *pgxpool.Pool) *database.Engine {
 
 // SeedSummary reports what Seed created, for orchestrator assertions.
 type SeedSummary struct {
-	AppID       string           `json:"appId"`
-	OtherAppID  string           `json:"otherAppId"`
-	BranchIDs   map[string]int64 `json:"branchIds"`
-	ChannelID   int64            `json:"channelId"`
-	UpdateIDs   []int64          `json:"updateIds"`
-	BlobHashes  []string         `json:"blobHashes"`
-	BucketFiles int              `json:"bucketFiles"`
+	AppID                    string           `json:"appId"`
+	OtherAppID               string           `json:"otherAppId"`
+	BranchIDs                map[string]int64 `json:"branchIds"`
+	ChannelID                int64            `json:"channelId"`
+	RolloutChannelID         int64            `json:"rolloutChannelId"`
+	SurfBlockedChannelID     int64            `json:"surfBlockedChannelId"`
+	ChannelRolloutID         string           `json:"channelRolloutId"`
+	ChannelRolloutPercentage int              `json:"channelRolloutPercentage"`
+	UpdateIDs                []int64          `json:"updateIds"`
+	BlobHashes               []string         `json:"blobHashes"`
+	BucketFiles              int              `json:"bucketFiles"`
 }
 
 // Seed migrates dbURL and writes the deterministic judge state into it and
@@ -274,6 +305,7 @@ func Seed(ctx context.Context, dbURL, expectDB, bucketDir, signingFixturePath st
 	apps := repository.NewPostgresAppRepository(engine)
 	branches := repository.NewPostgresBranchRepository(engine)
 	channels := repository.NewPostgresChannelRepository(engine)
+	rollouts := repository.NewPostgresRolloutRepository(engine)
 	updates := repository.NewPostgresUpdateRepository(engine)
 	auth := repository.NewPostgresAuthRepository(engine)
 
@@ -333,6 +365,33 @@ func Seed(ctx context.Context, dbURL, expectDB, bucketDir, signingFixturePath st
 	}); err != nil {
 		return nil, fmt.Errorf("enable branch surfing: %w", err)
 	}
+	// Rollout and surf-blocked channels, both mapped to the main branch.
+	// Surfing is disabled explicitly on both (not left to the column
+	// default): on the rollout channel a surf request must not bypass the
+	// percentage draw, and the surf-blocked channel is the refusal case.
+	rolloutChannelID, err := channels.InsertChannel(ctx, AppID, &mainBranchID, RolloutChannelName)
+	if err != nil {
+		return nil, fmt.Errorf("insert rollout channel: %w", err)
+	}
+	surfBlockedChannelID, err := channels.InsertChannel(ctx, AppID, &mainBranchID, SurfBlockedChannelName)
+	if err != nil {
+		return nil, fmt.Errorf("insert surf-blocked channel: %w", err)
+	}
+	for _, name := range []string{RolloutChannelName, SurfBlockedChannelName} {
+		if err := channels.SetBranchSurfing(ctx, AppID, name, types.BranchSurfing{
+			Enabled: false, Pattern: "",
+		}); err != nil {
+			return nil, fmt.Errorf("disable branch surfing on %s: %w", name, err)
+		}
+	}
+	rolloutRows, err := rollouts.CreateChannelRollout(ctx, ChannelRolloutID, AppID,
+		RolloutChannelName, PreviewBranch, ChannelRolloutPercentage)
+	if err != nil {
+		return nil, fmt.Errorf("create channel rollout: %w", err)
+	}
+	if rolloutRows != 1 {
+		return nil, fmt.Errorf("create channel rollout: %d rows, want 1", rolloutRows)
+	}
 
 	seeded := []seededUpdate{
 		{BranchName, types.PlatformIOS, MainIOSUpdateID, SeedTime},
@@ -342,6 +401,8 @@ func Seed(ctx context.Context, dbURL, expectDB, bucketDir, signingFixturePath st
 	}
 	summary := &SeedSummary{
 		AppID: AppID, OtherAppID: OtherAppID, BranchIDs: branchIDs, ChannelID: channelID,
+		RolloutChannelID: rolloutChannelID, SurfBlockedChannelID: surfBlockedChannelID,
+		ChannelRolloutID: ChannelRolloutID, ChannelRolloutPercentage: ChannelRolloutPercentage,
 	}
 	blobContents := map[string][]byte{}
 	blobTypes := map[string]string{}
@@ -419,6 +480,11 @@ func Seed(ctx context.Context, dbURL, expectDB, bucketDir, signingFixturePath st
 		if _, err := pool.Exec(ctx, stmt, SeedTime, AppID, OtherAppID); err != nil {
 			return nil, fmt.Errorf("pin timestamps (%s): %w", stmt, err)
 		}
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE channel_rollouts SET created_at=$1, updated_at=$1 WHERE channel_id=$2`,
+		SeedTime, rolloutChannelID); err != nil {
+		return nil, fmt.Errorf("pin channel rollout timestamps: %w", err)
 	}
 
 	files, err := writeBucket(bucketDir, seeded, blobContents)

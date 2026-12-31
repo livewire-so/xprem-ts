@@ -61,42 +61,56 @@ function makeServer(options = {}) {
     wrongIdentity = false,
     emptyBranchList = false,
     duplicateHeader = null,
+    flipRollout = false,
+    ignoreSurfBlock = false,
   } = options;
-  // The seeded identity the frozen fixture pins (livekit seed constants).
-  const seededManifest = (platform) => JSON.stringify({
-    id: platform === "android" || wrongIdentity
-      ? "22222222-2222-4222-8222-222222222222"
-      : "11111111-1111-4111-8111-111111111111",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    runtimeVersion: "1.0.0",
-    metadata: { branch },
-    assets: [{
-      hash: "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU",
-      key: "588962ead0aaf0068269c5bf0dc7929c",
-      fileExtension: ".png",
-      contentType: "image/png",
-      url: "http://judge.invalid:3000/assets?ext=png&h=" +
-        "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=" + platform,
-    }],
-    launchAsset: wrongIdentity
-      ? { hash: "", key: "", fileExtension: ".bundle", contentType: "",
-          url: "http://judge.invalid:3000/assets?ext=bundle&h=&platform=" + platform }
-      : platform === "android"
-        ? { hash: "QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M",
-            key: "cead1ec10efca84f4835c8af24abf2a9", fileExtension: ".bundle",
-            contentType: "application/javascript",
-            url: "http://judge.invalid:3000/assets?ext=bundle&h=" +
-              "QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M&platform=android" }
-        : { hash: "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4",
-            key: "e58498d27536042c139b0945e2a6d999", fileExtension: ".bundle",
-            contentType: "application/javascript",
-            url: "http://judge.invalid:3000/assets?ext=bundle&h=" +
-              "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios" },
-    extra: {
-      expoClient: { name: "judge-app", slug: "judge-app", runtimeVersion: "1.0.0" },
-      branch,
-    },
-  });
+  // The seeded identity the frozen fixture pins (livekit seed constants):
+  // main and preview updates per platform, preview created an hour later.
+  const SURF_BLOCK_TOKEN = "cHJldmlldwAxNzY3MjI1NjEwMDAwMQ";
+  const seededManifest = (platform, servedBranch = branch, refused = false) => {
+    const preview = servedBranch === "preview";
+    const launch = wrongIdentity
+      ? { hash: "", key: "" }
+      : preview
+        ? { hash: "qJ9Wcg2HP8_5GPMM8YtuuTncL2L9DWcPYmWWWO9MhQo",
+            key: "5fe029c9e096fef65a58135786229944" }
+        : platform === "android"
+          ? { hash: "QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M",
+              key: "cead1ec10efca84f4835c8af24abf2a9" }
+          : { hash: "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4",
+              key: "e58498d27536042c139b0945e2a6d999" };
+    return JSON.stringify({
+      id: wrongIdentity || platform === "android"
+        ? "22222222-2222-4222-8222-222222222222"
+        : preview
+          ? "33333333-3333-4333-8333-333333333333"
+          : "11111111-1111-4111-8111-111111111111",
+      createdAt: preview ? "2026-01-01T01:00:00.000Z" : "2026-01-01T00:00:00.000Z",
+      runtimeVersion: "1.0.0",
+      metadata: { branch: servedBranch },
+      assets: [{
+        hash: "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU",
+        key: "588962ead0aaf0068269c5bf0dc7929c",
+        fileExtension: ".png",
+        contentType: "image/png",
+        url: "http://judge.invalid:3000/assets?ext=png&h=" +
+          "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=" + platform,
+      }],
+      launchAsset: {
+        hash: launch.hash,
+        key: launch.key,
+        fileExtension: ".bundle",
+        contentType: wrongIdentity ? "" : "application/javascript",
+        url: "http://judge.invalid:3000/assets?ext=bundle&h=" +
+          launch.hash + "&platform=" + platform,
+      },
+      extra: {
+        expoClient: { name: "judge-app", slug: "judge-app", runtimeVersion: "1.0.0" },
+        branch: servedBranch,
+        ...(refused ? { branchSurfingRefused: "preview" } : {}),
+      },
+    });
+  };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const textError = (status, message, extraHeaders = {}) => {
@@ -116,6 +130,10 @@ function makeServer(options = {}) {
       if (!req.headers["expo-channel-name"]) return textError(400, "No channel name provided");
       if (req.headers["expo-platform"] === "blackberry") {
         return textError(400, 'Invalid platform. Expected "ios" or "android".');
+      }
+      if (req.headers["expo-channel-name"] === "surf-blocked") {
+        return textError(404, "Branch surfing is not enabled for this channel",
+          { "xprem-branch-surfing": "off" });
       }
       res.writeHead(200, {
         "content-type": "application/json",
@@ -155,6 +173,27 @@ function makeServer(options = {}) {
       if (req.headers["expo-channel-name"] === "no-such-channel") {
         return textError(404, "No branch mapping found", csp);
       }
+      // Channel resolution the seed contract pins: the rollout channel
+      // splits on the boundary client ids (salt = fixed rollout row UUID,
+      // 50%), the surf-blocked channel never honours a surf request, and
+      // on production a surf to preview is refused when the device echoes
+      // the block token or reports the preview update as failed.
+      let servedBranch = branch;
+      let surfRefused = false;
+      const channelName = req.headers["expo-channel-name"];
+      if (channelName === "rollout") {
+        const inBucket =
+          req.headers["eas-client-id"] === "00000000-0000-4000-8000-0000000343bb";
+        if (inBucket !== flipRollout) servedBranch = "preview";
+      } else if (channelName !== "surf-blocked" &&
+          req.headers["xprem-branch"] === "preview") {
+        const blocked = !ignoreSurfBlock &&
+          (req.headers["xprem-surf-blocked"] === SURF_BLOCK_TOKEN ||
+            (req.headers["expo-recent-failed-update-ids"] ?? "")
+              .includes("33333333-3333-4333-8333-333333333333"));
+        if (blocked) surfRefused = true;
+        else servedBranch = "preview";
+      }
       const isDirective = runtime !== "1.0.0";
       if (isDirective && protocol === "0") {
         // Live Go behavior (verified 2026-12-31): http.Error sets
@@ -167,7 +206,7 @@ function makeServer(options = {}) {
       const partName = isDirective ? "directive" : "manifest";
       const partBody = isDirective
         ? (directiveNull ? "null" : '{"type":"noUpdateAvailable"}')
-        : (manifestNull ? "null" : seededManifest(platform));
+        : (manifestNull ? "null" : seededManifest(platform, servedBranch, surfRefused));
       const boundary = "----judge" + randomBytes(12).toString("hex");
       const eol = lfFraming ? "\n" : "\r\n";
       const partHeaders = [
@@ -205,7 +244,13 @@ function makeServer(options = {}) {
         "expo-protocol-version": protocol,
       };
       if (!omitSfv) headers["expo-sfv-version"] = "0";
-      if (!isDirective) headers["expo-manifest-filters"] = 'branch="' + branch + '"';
+      if (!isDirective) {
+        headers["expo-manifest-filters"] = 'branch="' + servedBranch + '"';
+      }
+      if (surfRefused) {
+        headers["expo-server-defined-headers"] =
+          'xprem-surf-blocked="' + SURF_BLOCK_TOKEN + '"';
+      }
       if (extraResponseHeader) headers["x-unexpected-app-header"] = "1";
       if (duplicateHeader === "two") headers["x-d4"] = ["a", "b"];
       if (duplicateHeader === "one") headers["x-d4"] = "a, b";
@@ -273,6 +318,8 @@ try {
     ["both collapse the duplicate part content-type", { collapseDuplicatePartHeader: true }],
     ["both add an unexpected part header", { extraPartHeader: true }],
     ["both answer manifest with HTTP 500", { manifestStatus: 500 }],
+    ["both flip the channel-rollout boundary", { flipRollout: true }],
+    ["both ignore the surf-block verdict", { ignoreSurfBlock: true }],
   ]) {
     const x = await spawn(options);
     const y = await spawn(options);
@@ -532,7 +579,7 @@ try {
 
   // Execution-boundary contract: the exported runner itself must reject
   // programmatic coverage loss, not only the raw-file validator. The
-  // health-check swap below once passed 24/24 through runBlackbox.
+  // health-check swap below once passed the whole sequence through runBlackbox.
   const hcLoaded = cases.find((testCase) => testCase.id === "hc");
   const allHealthChecks = cases.map((testCase) => ({
     ...structuredClone(hcLoaded), id: testCase.id,
