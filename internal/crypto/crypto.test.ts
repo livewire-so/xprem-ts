@@ -1,0 +1,415 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { base64StdDecode, base64StdEncode } from "../gostd/encoding_base64.ts";
+import { utf8Bytes } from "../gostd/strings.ts";
+import { errorsIs } from "../types/errors.ts";
+import {
+  convertSHA256HashToUUID,
+  createHash,
+  errKeyPairMismatch,
+  generateAPIKey,
+  generateRSAKeyPair,
+  generateSelfSignedCodeSigningCertificateFromPEM,
+  getBase64UrlEncoding,
+  hashPlaintextAPIKey,
+  parseRSAPrivateKeyPEM,
+  parseRSAPublicKeyPEM,
+  pemDecode,
+  pemEncode,
+  sealAESGCM,
+  signRSASHA256,
+  unsealAESGCM,
+} from "./crypto.ts";
+import { parseCertificate } from "./x509.ts";
+
+// Go-generated key pair and signature (deterministic PKCS#1 v1.5),
+// the cross-verify golden for signRSASHA256.
+const goPublicKeyPEM =
+  "-----BEGIN PUBLIC KEY-----\n" +
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmOb7n9ODf0ySLKBf1LOv\n" +
+  "uirP/uDIndVWgNUU/8lwW94cw0sd5nph93v9Ig/nCgsZboaM18EFZcbm4GX8ytxO\n" +
+  "jyTgWF8lOdY3NPCxAO/qQ46CO7aYNOO7qheAdGOxEkVwrGJHXh6WLvr6uDFR/n7f\n" +
+  "nqk21CAlyt9iRF1OTLL/WU60sEZdJCwQTP1u9j9HRYu5cZANuX5V8IkdIa9CYQLK\n" +
+  "MGGnME2OA7RxT2dngW2kx8PmSQrRLmyqsiBKSALDkqI7tWQzA4eYXzEJY0vGAgyc\n" +
+  "fFwuaWajvs33AbwKNJx1qt0mCe7kXDkQreqpqYzkkG99OHs8Y9odJh8hZoxyDCza\n" +
+  "8QIDAQAB\n" +
+  "-----END PUBLIC KEY-----\n";
+
+const goPrivateKeyPEM =
+  "-----BEGIN RSA PRIVATE KEY-----\n" +
+  "MIIEowIBAAKCAQEAmOb7n9ODf0ySLKBf1LOvuirP/uDIndVWgNUU/8lwW94cw0sd\n" +
+  "5nph93v9Ig/nCgsZboaM18EFZcbm4GX8ytxOjyTgWF8lOdY3NPCxAO/qQ46CO7aY\n" +
+  "NOO7qheAdGOxEkVwrGJHXh6WLvr6uDFR/n7fnqk21CAlyt9iRF1OTLL/WU60sEZd\n" +
+  "JCwQTP1u9j9HRYu5cZANuX5V8IkdIa9CYQLKMGGnME2OA7RxT2dngW2kx8PmSQrR\n" +
+  "LmyqsiBKSALDkqI7tWQzA4eYXzEJY0vGAgycfFwuaWajvs33AbwKNJx1qt0mCe7k\n" +
+  "XDkQreqpqYzkkG99OHs8Y9odJh8hZoxyDCza8QIDAQABAoIBAAwopg7GF5laYe9Z\n" +
+  "i3VTGqC/wc1/W4Stj9Tr3OEgSCaOCZSAFy8aQUsYWX9Ja3JxgoK3AWEw0LiQshBb\n" +
+  "G9iX30ljwdFVM5UfU0GK+FBeQ68+mF2ePglKqMQ0XTskKFMPIZAbupgh74hp3eEi\n" +
+  "zuXhee/YfestaUPyMpLEJrNTspmL2LkcD0V0dsh8R2JsSnP57GEGluGIuYOwjVjh\n" +
+  "3OvlHzWEH3d8HhuPTFGO9gPDl9KivUClQeIY7EyxxkeYbQI9pnITYs7maxDBTao5\n" +
+  "rhcTGKdNsDtBGtqvqnW+iHAkfFaD6wmuXiX3tYAeKSTaAsKrBiHG5LrNeepMYist\n" +
+  "sCYI5bcCgYEAwGc57Ib6RBTwHIijoJXwCXmmyz1NV2ruLao6V59wExwhL80Mb3/K\n" +
+  "GjvzQwdsiAuTbDZMAn+tazDZtRnyLvEhPkWBllkpjpGSdkfFeCrgyCMcrFppbTWu\n" +
+  "/DWdJ+1uTGJSBDrNWv+kxJfgz689LN9uVc3g9usbsGmtCEkQNo/89EMCgYEAy3FE\n" +
+  "BwZ57ADihLgkack09J58YpSTSQUS6hdKML4VU2dNESjFND49gogUmKn3gS27bJ6S\n" +
+  "LbEjlchA6Q/3pV+S++1/r4n1zYWWmKHhm0sp+ehMq8pl6Vm3mE/XjLLcGovzdwGu\n" +
+  "rD8WpPTfhRgYq7Jj+RRXyMP22votc5hYxlFf+rsCgYEAkXo7qOUSPAIc32ZNWnGk\n" +
+  "cnWiMRAj95IpjyukO3aZVkmxqiP/YBsepCFqOOdXH7KpAGw5orYJWQAxzKZWoTm/\n" +
+  "agdCCX1XV64oMPjpjYfWOF2cI5GlH2c07QxYzMTQ3j6FRx9zAHhFjEROPpqAxfoW\n" +
+  "whgOHoT8hbIRnC8qbCcJG2MCgYBfxZ6EwCO9Wl1IpXde5X2ser+LmO4NPfo9gWFH\n" +
+  "uPRJIyRAo7TSd0p1nKI1jC4b/e9xnuSp5e4eoPsNvJqUm32SY6fsd0Hj0rOmfu66\n" +
+  "MJQ+NYGCjfGT/MxVQ6Dxd3HufVvL9lrIc5qxZSWkfkd+7Kfrpgv9U2Nuir/C30FL\n" +
+  "ext36QKBgGoK+NmVLoOafoSF47eV2A9BtZSedwFcSLMArXurj5Q0ixWxS3sg9oy9\n" +
+  "izzP34Sfwg2Zg/TupLzFp8nKxE+HafCEeJzfQywCAdCRFBGtghNk9r/BRgTfLMjl\n" +
+  "BQtLJ4gbtpiJbGo2EmSuxOrcRPnljlW6LybGvOWvEWxFaBIK4Qt2\n" +
+  "-----END RSA PRIVATE KEY-----\n";
+
+const goSignature =
+  "MAIAhNV+Ytp97F1BTeO9Wpi9/VhzSW6UoOqYxWV41vPXUWzX5BENxO/pyCF0UPN2SRIuV/Zd+K1lOwyZimYpyPBzhwl9sI670+8gy9F9iyCQfJrNYQxCTf1vuJwIW3l+Qr21nxt3ctr/d3X3KVtq1PBpE78oJS34gIJUUhKa/TqYlBdZ9BBzbolNOT63LVjVTRHBMOwlvNfANNBdULxAutfFG/TrJmxs6RZyyi81DY2ettA1E6YF/BjVxl1GFSgr8XFF53l3hMw0UTiPVkbYlIO9w4lS29R9Vl1NgFPL6g+fOuqMxNThiHff67Rdvf1sm24ePpEQ2Nv3r53z1WWRUA==";
+
+const ecPrivateKeyPEM =
+  "-----BEGIN PRIVATE KEY-----\n" +
+  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSyyJsTXPFzqciexC\n" +
+  "S/1eqh5xoUSaDMJ5x5HMs/6t+iKhRANCAARtP7vWGPjb1wHe2YQr+k4JiCMjAp4T\n" +
+  "qdMukZsWbJaattu+ooL/qB5hmqhrdKrQsLQA/6oiAa+47QMydPL9hfNl\n" +
+  "-----END PRIVATE KEY-----\n";
+
+const ecPublicKeyPEM =
+  "-----BEGIN PUBLIC KEY-----\n" +
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbT+71hj429cB3tmEK/pOCYgjIwKe\n" +
+  "E6nTLpGbFmyWmrbbvqKC/6geYZqoa3Sq0LC0AP+qIgGvuO0DMnTy/YXzZQ==\n" +
+  "-----END PUBLIC KEY-----\n";
+
+test("createHash golden vectors and errors (Go TestCreateHash)", () => {
+  const data = utf8Bytes("test data");
+  const cases: Array<[string, string, string]> = [
+    ["sha256", "hex", "916f0027a575074ce72a331777c3478d6513f786a591bd892da1a577bf2335f9"],
+    ["sha256", "base64", "kW8AJ6V1B0znKjMXd8NHjWUT94alkb2JLaGld78jNfk="],
+    [
+      "sha512",
+      "hex",
+      "0e1e21ecf105ec853d24d728867ad70613c21663a4693074b2a3619c1bd39d66" +
+        "b588c33723bb466c72424e80e3ca63c249078ab347bab9428500e7ee43059d0d",
+    ],
+    ["sha512", "base64", "Dh4h7PEF7IU9JNcohnrXBhPCFmOkaTB0sqNhnBvTnWa1iMM3I7tGbHJCToDjymPCSQeKs0e6uUKFAOfuQwWdDQ=="],
+    ["md5", "hex", "eb733a00c0c9d336e65691a37ab54293"],
+    ["md5", "base64", "63M6AMDJ0zbmVpGjerVCkw=="],
+  ];
+  for (const [algorithm, encoding, expected] of cases) {
+    assert.equal(createHash(data, algorithm, encoding), expected, `${algorithm}/${encoding}`);
+  }
+  assert.throws(() => createHash(data, "sha1", "hex"), {
+    message: "unsupported hashing algorithm: sha1",
+  });
+  assert.throws(() => createHash(data, "sha256", "binary"), {
+    message: "unsupported encoding: binary",
+  });
+});
+
+test("convertSHA256HashToUUID (Go tests, incl. version/variant sweep)", () => {
+  assert.equal(
+    convertSHA256HashToUUID("1234567890abcdef1234567890abcdef12345678"),
+    "12345678-90ab-8def-9234-567890abcdef",
+  );
+  assert.equal(convertSHA256HashToUUID("short"), "");
+  assert.equal(convertSHA256HashToUUID("zz34567890abcdef1234567890abcdef12345678"), "");
+  assert.equal(
+    convertSHA256HashToUUID("1234567890ABCDEF1234567890ABCDEF12345678"),
+    "12345678-90ab-8def-9234-567890abcdef",
+  );
+  const hexDigits = "0123456789abcdef";
+  for (const version of hexDigits) {
+    for (let variantIndex = 0; variantIndex < 16; variantIndex++) {
+      const variant = hexDigits[variantIndex];
+      const input = `1234567890ab${version}def${variant}234567890abcdef12345678`;
+      const result = convertSHA256HashToUUID(input);
+      assert.equal(result[14], "8", input);
+      assert.equal(result[19], hexDigits[(variantIndex & 0x3) | 0x8], input);
+      assert.equal(result.slice(0, 14), "12345678-90ab-", input);
+      assert.equal(result.slice(15, 18), "def", input);
+      assert.equal(result.slice(20), "234-567890abcdef", input);
+    }
+  }
+});
+
+test("getBase64UrlEncoding (Go TestGetBase64URLEncoding)", () => {
+  const input = base64StdEncode(utf8Bytes("test data"));
+  assert.equal(getBase64UrlEncoding(input), "dGVzdCBkYXRh");
+  assert.equal(getBase64UrlEncoding("ab+/cd=="), "ab-_cd");
+  assert.equal(getBase64UrlEncoding(""), "");
+});
+
+test("signRSASHA256 matches the Go signature byte-for-byte", async () => {
+  const signature = await signRSASHA256(utf8Bytes("test data"), goPrivateKeyPEM);
+  assert.equal(signature, goSignature);
+  // Binary body: arbitrary bytes, not a string (PORTING.md section 9).
+  const binary = new Uint8Array([0x00, 0xff, 0xfe, 0x80, 0x61]);
+  const binarySignature = await signRSASHA256(binary, goPrivateKeyPEM);
+  const publicKey = await parseRSAPublicKeyPEM(goPublicKeyPEM);
+  const verified = await crypto.subtle.verify(
+    { name: "RSASSA-PKCS1-v1_5" },
+    publicKey.cryptoKey,
+    base64StdDecode(binarySignature) as BufferSource,
+    binary as BufferSource,
+  );
+  assert.equal(verified, true);
+});
+
+test("PEM label never gates parsing; leading text rules match Go", async () => {
+  const data = utf8Bytes("test data");
+  // PKCS#1 body under swapped and garbage labels signs identically.
+  for (const label of ["PRIVATE KEY", "WAT"]) {
+    const relabeled = goPrivateKeyPEM.split("RSA PRIVATE KEY").join(label);
+    assert.equal(await signRSASHA256(data, relabeled), goSignature, label);
+  }
+  // Leading non-PEM text lines are skipped (Go pem.Decode).
+  assert.equal(
+    await signRSASHA256(data, `hello\n${goPrivateKeyPEM}`),
+    goSignature,
+  );
+  assert.equal(
+    await signRSASHA256(data, ` \n${goPrivateKeyPEM}`),
+    goSignature,
+  );
+  // Leading whitespace on the BEGIN line: Go finds no block.
+  await assert.rejects(signRSASHA256(data, `  ${goPrivateKeyPEM}`), {
+    message: "invalid private key PEM format",
+  });
+  // CRLF line endings parse.
+  assert.equal(
+    await signRSASHA256(data, goPrivateKeyPEM.split("\n").join("\r\n")),
+    goSignature,
+  );
+  // Headers after BEGIN are accepted and ignored for dispatch.
+  const withHeaders = goPrivateKeyPEM.replace(
+    "-----BEGIN RSA PRIVATE KEY-----\n",
+    "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\n",
+  );
+  assert.equal(await signRSASHA256(data, withHeaders), goSignature);
+  // Invalid base64 body and missing END are not PEM.
+  await assert.rejects(
+    signRSASHA256(data, "-----BEGIN PRIVATE KEY-----\ninvalid!\n-----END PRIVATE KEY-----"),
+    { message: "invalid private key PEM format" },
+  );
+  await assert.rejects(signRSASHA256(data, "not a key"), {
+    message: "invalid private key PEM format",
+  });
+});
+
+test("EC keys are rejected as non-RSA under correct labels", async () => {
+  await assert.rejects(parseRSAPrivateKeyPEM(ecPrivateKeyPEM), {
+    message: "key is not an RSA private key",
+  });
+  await assert.rejects(parseRSAPublicKeyPEM(ecPublicKeyPEM), {
+    message: "key is not an RSA public key",
+  });
+  await assert.rejects(signRSASHA256(utf8Bytes("x"), ecPrivateKeyPEM), {
+    message: "key is not an RSA private key",
+  });
+});
+
+test("parseRSAKeysPEM (Go TestParseRSAKeysPEM)", async () => {
+  const [publicPEM, privatePEM] = await generateRSAKeyPair();
+  assert.ok(publicPEM.startsWith("-----BEGIN PUBLIC KEY-----\n"));
+  assert.ok(privatePEM.startsWith("-----BEGIN RSA PRIVATE KEY-----\n"));
+  const publicKey = await parseRSAPublicKeyPEM(publicPEM);
+  const privateKey = await parseRSAPrivateKeyPEM(privatePEM);
+  assert.equal(privateKey.publicKey.equal(publicKey), true);
+  assert.equal(publicKey.exponent, 65537n);
+
+  for (const [name, value] of [
+    ["private key", privatePEM],
+    ["not PEM", "not a key"],
+    ["base64-wrapped PEM", base64StdEncode(utf8Bytes(publicPEM))],
+  ] as const) {
+    await assert.rejects(parseRSAPublicKeyPEM(value), Error, name);
+  }
+  for (const [name, value] of [
+    ["public key", publicPEM],
+    ["not PEM", "not a key"],
+    ["base64-wrapped PEM", base64StdEncode(utf8Bytes(privatePEM))],
+  ] as const) {
+    await assert.rejects(parseRSAPrivateKeyPEM(value), Error, name);
+  }
+  // Generated pair signs and verifies.
+  const signature = await signRSASHA256(utf8Bytes("round trip"), privatePEM);
+  const verified = await crypto.subtle.verify(
+    { name: "RSASSA-PKCS1-v1_5" },
+    publicKey.cryptoKey,
+    base64StdDecode(signature) as BufferSource,
+    utf8Bytes("round trip") as BufferSource,
+  );
+  assert.equal(verified, true);
+});
+
+test("seal/unseal AES-GCM (Go tests + Go-sealed cross vector)", async () => {
+  const masterKey = utf8Bytes("0123456789abcdef0123456789abcdef");
+  const aad = utf8Bytes("app-1|private");
+  const plaintext = utf8Bytes(
+    "-----BEGIN RSA PRIVATE KEY-----\nsecret\n-----END RSA PRIVATE KEY-----",
+  );
+  const sealed = await sealAESGCM(plaintext, masterKey, aad);
+  assert.deepEqual(await unsealAESGCM(sealed, masterKey, aad), plaintext);
+
+  // Go-sealed blob (SealAESGCM "secret", same master/aad) opens here.
+  assert.deepEqual(
+    await unsealAESGCM("abF+/5Ymf3k7fEqNYTLF0VJ01ymlhpxBtGLUaDqhaTAdqA==", masterKey, aad),
+    utf8Bytes("secret"),
+  );
+
+  const sealedSecret = await sealAESGCM(utf8Bytes("app one private key"), masterKey, aad);
+  for (const wrongAad of [utf8Bytes("app-2|private"), utf8Bytes("app-1|public"), null]) {
+    await assert.rejects(unsealAESGCM(sealedSecret, masterKey, wrongAad));
+  }
+  const sealedNil = await sealAESGCM(utf8Bytes("unbound"), masterKey, null);
+  assert.deepEqual(await unsealAESGCM(sealedNil, masterKey, null), utf8Bytes("unbound"));
+  // Empty aad is equivalent to null, as Go nil vs empty slice.
+  assert.deepEqual(
+    await unsealAESGCM(sealedNil, masterKey, new Uint8Array(0)),
+    utf8Bytes("unbound"),
+  );
+  await assert.rejects(
+    unsealAESGCM(
+      sealedSecret,
+      utf8Bytes("fedcba9876543210fedcba9876543210"),
+      aad,
+    ),
+  );
+
+  // Exact Go error messages.
+  const raw = base64StdDecode(sealedSecret);
+  raw[raw.length - 1] ^= 1;
+  await assert.rejects(unsealAESGCM(base64StdEncode(raw), masterKey, aad), {
+    message:
+      "failed to decrypt (key may be invalid, data was tampered with, or " +
+      "the blob belongs to another context): cipher: message authentication failed",
+  });
+  await assert.rejects(unsealAESGCM("!!!", masterKey, null), {
+    message: "failed to decode base64 ciphertext: illegal base64 data at input byte 0",
+  });
+  await assert.rejects(
+    unsealAESGCM(base64StdEncode(new Uint8Array([1, 2, 3])), masterKey, null),
+    { message: "ciphertext too short" },
+  );
+  await assert.rejects(sealAESGCM(plaintext, new Uint8Array(31), aad), {
+    message: "master key must be exactly 32 bytes for AES-256",
+  });
+  await assert.rejects(unsealAESGCM(sealed, new Uint8Array(33), aad), {
+    message: "master key must be exactly 32 bytes for AES-256",
+  });
+
+  // Injected nonce: deterministic sealing for the judge fixture.
+  const fixedNonce = () => new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const first = await sealAESGCM(utf8Bytes("secret"), masterKey, aad, fixedNonce);
+  const second = await sealAESGCM(utf8Bytes("secret"), masterKey, aad, fixedNonce);
+  assert.equal(first, second);
+  assert.deepEqual(base64StdDecode(first).subarray(0, 12), fixedNonce());
+});
+
+test("self-signed certificate from PEM (Go matching-pair test)", async () => {
+  const notBeforeNs = BigInt(Date.UTC(2026, 0, 2, 3, 4, 5)) * 1_000_000n;
+  const certificatePEM = await generateSelfSignedCodeSigningCertificateFromPEM(
+    goPublicKeyPEM,
+    goPrivateKeyPEM,
+    "app",
+    1n,
+    notBeforeNs,
+  );
+  assert.ok(certificatePEM.startsWith("-----BEGIN CERTIFICATE-----\n"));
+  const block = pemDecode(certificatePEM);
+  assert.ok(block !== null);
+  const cert = parseCertificate(block.bytes);
+  assert.equal(cert.subjectCommonName, "app");
+  assert.equal(cert.serialNumber, 1n);
+  assert.equal(cert.notBeforeNs, notBeforeNs);
+  assert.equal(cert.notAfterNs, BigInt(Date.UTC(2036, 0, 2, 3, 4, 5)) * 1_000_000n);
+  const publicKey = await parseRSAPublicKeyPEM(goPublicKeyPEM);
+  const verified = await crypto.subtle.verify(
+    { name: "RSASSA-PKCS1-v1_5" },
+    publicKey.cryptoKey,
+    cert.signature as BufferSource,
+    cert.rawTbsCertificate as BufferSource,
+  );
+  assert.equal(verified, true);
+
+  // Mismatched pair: sentinel identity, not message matching.
+  const [otherPublicPEM] = await generateRSAKeyPair();
+  await assert.rejects(
+    generateSelfSignedCodeSigningCertificateFromPEM(
+      otherPublicPEM,
+      goPrivateKeyPEM,
+      "app",
+      1n,
+      notBeforeNs,
+    ),
+    (err: unknown) => errorsIs(err, errKeyPairMismatch),
+  );
+  // Serial bounds wrap with Go's prefix.
+  await assert.rejects(
+    generateSelfSignedCodeSigningCertificateFromPEM(
+      goPublicKeyPEM,
+      goPrivateKeyPEM,
+      "app",
+      0n,
+      notBeforeNs,
+    ),
+    {
+      message:
+        "failed to sign and create x509 certificate: x509: serial number must be positive",
+    },
+  );
+  // AddDate normalization: 2024-02-29 + 10 years = 2034-03-01.
+  const leapPEM = await generateSelfSignedCodeSigningCertificateFromPEM(
+    goPublicKeyPEM,
+    goPrivateKeyPEM,
+    "app",
+    2n,
+    BigInt(Date.UTC(2024, 1, 29, 12, 0, 0)) * 1_000_000n,
+  );
+  const leapBlock = pemDecode(leapPEM);
+  assert.ok(leapBlock !== null);
+  assert.equal(
+    parseCertificate(leapBlock.bytes).notAfterNs,
+    BigInt(Date.UTC(2034, 2, 1, 12, 0, 0)) * 1_000_000n,
+  );
+});
+
+test("generateAPIKey and hashPlaintextAPIKey", () => {
+  const key = generateAPIKey((length) =>
+    Uint8Array.from({ length }, (_, i) => i),
+  );
+  assert.equal(key, "eoo_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+  assert.match(generateAPIKey(), /^eoo_[0-9a-f]{64}$/);
+  const hash = hashPlaintextAPIKey(key);
+  // Go HashPlaintextAPIKey golden for the same key.
+  assert.equal(
+    hash,
+    "1a9e45e3c95708169a06549b8e96676115b1a441189ba73f3a2f4959a1498348",
+  );
+  assert.notEqual(hashPlaintextAPIKey(`${key}x`), hash);
+  assert.throws(() => hashPlaintextAPIKey("\ud800"), TypeError);
+});
+
+test("pemEncode/pemDecode round-trip with headers and 64-column wrap", () => {
+  const bytes = new Uint8Array(100);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i;
+  const encoded = pemEncode({
+    type: "WAT",
+    headers: { "X-Test": "1", "A-Test": "2" },
+    bytes,
+  });
+  const lines = encoded.split("\n");
+  assert.equal(lines[0], "-----BEGIN WAT-----");
+  assert.equal(lines[1], "A-Test: 2");
+  assert.equal(lines[2], "X-Test: 1");
+  assert.equal(lines[3], "");
+  for (const line of lines.slice(4, -2)) assert.ok(line.length <= 64);
+  const decoded = pemDecode(encoded);
+  assert.ok(decoded !== null);
+  assert.equal(decoded.type, "WAT");
+  assert.deepEqual(decoded.headers, { "A-Test": "2", "X-Test": "1" });
+  assert.deepEqual(decoded.bytes, bytes);
+  assert.equal(pemDecode("no pem here"), null);
+  assert.equal(pemDecode(""), null);
+});
