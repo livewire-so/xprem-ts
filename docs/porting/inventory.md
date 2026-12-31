@@ -75,7 +75,8 @@ repository root.
 | --- | --- | --- |
 | excluded | 268 | 526 |
 | generated | 4 | 7728 |
-| pending | 819 | 187473 |
+| pending | 815 | 186361 |
+| ported | 4 | 1112 |
 | stub | 1 | 82 |
 
 ## Apps
