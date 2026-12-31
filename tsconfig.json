@@ -34,6 +34,8 @@
     "internal/auditlog/**/*.ts",
     "internal/rollout/**/*.ts",
     "internal/providers/**/*.ts",
-    "internal/branch/**/*.ts"
+    "internal/branch/**/*.ts",
+    "internal/objectstore/**/*.ts",
+    "internal/cdn/**/*.ts"
   ]
 }
