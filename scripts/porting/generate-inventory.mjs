@@ -115,6 +115,11 @@ const TS_ONLY = [
   "internal/bsdiff/bzip2.test.ts",
   "internal/bucketmigration/bucketmigration.test.ts",
   "internal/bucketmigrations/migrations.test.ts",
+  "scripts/porting/generate-pgdb.mjs",
+  "scripts/porting/generate-pgdb.test.mjs",
+  "internal/database/postgres/pgdb/runtime.ts",
+  "internal/database/postgres/pgdb/runtime.test.ts",
+  "internal/database/postgres/pgdb/queries.ts",
 ];
 
 function tsOnlyNotes(path) {
