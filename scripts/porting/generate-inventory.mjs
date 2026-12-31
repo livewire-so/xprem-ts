@@ -120,6 +120,7 @@ const TS_ONLY = [
   "internal/database/postgres/pgdb/runtime.ts",
   "internal/database/postgres/pgdb/runtime.test.ts",
   "internal/database/postgres/pgdb/queries.ts",
+  "internal/repository/test_helpers.ts",
 ];
 
 function tsOnlyNotes(path) {
