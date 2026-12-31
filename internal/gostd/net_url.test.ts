@@ -5,6 +5,7 @@ import {
   parseUrl,
   pathEscape,
   pathUnescape,
+  parseQuery,
   queryEscape,
   queryUnescape,
 } from "./net_url.ts";
@@ -131,4 +132,66 @@ test("host percent-decodes; decoded structural char rejected", () => {
   );
   // IPv6 zone escape stays encoded in Host, as Go keeps it.
   assert.equal(parseUrl("http://[fe80::1%25eth0]/").host, "[fe80::1%25eth0]");
+});
+
+// Golden vectors from Go url.ParseQuery (run against the Go
+// toolchain, not derived by hand).
+test("parseQuery collects repeated keys and bare keys", () => {
+  const cases: Array<[string, Array<[string, string[]]>]> = [
+    ["", []],
+    ["a=1&b=2", [["a", ["1"]], ["b", ["2"]]]],
+    ["a=1&a=2&a=3", [["a", ["1", "2", "3"]]]],
+    ["a", [["a", [""]]]],
+    ["a=", [["a", [""]]]],
+    ["=v", [["", ["v"]]]],
+    ["a=b=c", [["a", ["b=c"]]]],
+    ["a=1&&b=2", [["a", ["1"]], ["b", ["2"]]]],
+    ["&", []],
+    ["a=1&", [["a", ["1"]]]],
+    ["a=hello+world", [["a", ["hello world"]]]],
+    ["a=%2B", [["a", ["+"]]]],
+    ["a=%41+%42", [["a", ["A B"]]]],
+    ["a=1%3Bb=2", [["a", ["1;b=2"]]]],
+    ["k=%e2%82%ac", [["k", ["€"]]]],
+    ["%3D=v", [["=", ["v"]]]],
+  ];
+  for (const [query, expected] of cases) {
+    const { values, error } = parseQuery(query);
+    assert.equal(error, null, query);
+    assert.deepEqual([...values], expected, query);
+  }
+});
+
+test("parseQuery keeps valid pairs beside the error, as Go does", () => {
+  const cases: Array<[string, Array<[string, string[]]>, string]> = [
+    ["a=%zz", [], 'invalid URL escape "%zz"'],
+    ["%zz=1", [], 'invalid URL escape "%zz"'],
+    ["a=%2", [], 'invalid URL escape "%2"'],
+    ["a=%", [], 'invalid URL escape "%"'],
+    ["a=1;b=2", [], "invalid semicolon separator in query"],
+    [";", [], "invalid semicolon separator in query"],
+    ["a;b=1", [], "invalid semicolon separator in query"],
+    [
+      "x=1&y=%zz&z=3",
+      [["x", ["1"]], ["z", ["3"]]],
+      'invalid URL escape "%zz"',
+    ],
+    ["x=%zz&y=2", [["y", ["2"]]], 'invalid URL escape "%zz"'],
+    [
+      "a=1;b=2&c=3",
+      [["c", ["3"]]],
+      "invalid semicolon separator in query",
+    ],
+    ["a=1&a=%zz", [["a", ["1"]]], 'invalid URL escape "%zz"'],
+    // A semicolon error replaces an earlier escape error; a later
+    // escape error does not replace an earlier one.
+    ["a=%zz;b=1", [], "invalid semicolon separator in query"],
+    ["a;b=1&c=%zz", [], "invalid semicolon separator in query"],
+    ["a=%zz&b=%yy", [], 'invalid URL escape "%zz"'],
+  ];
+  for (const [query, expected, message] of cases) {
+    const { values, error } = parseQuery(query);
+    assert.deepEqual([...values], expected, query);
+    assert.equal(error?.message, message, query);
+  }
 });

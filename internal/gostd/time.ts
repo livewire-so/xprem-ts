@@ -9,6 +9,7 @@
 
 import { PortError } from "../types/errors.ts";
 import { quote } from "./strconv.ts";
+import { utf8Bytes } from "./strings.ts";
 
 // time.Time{} zero value: January 1, year 1, 00:00:00 UTC, as
 // nanoseconds since the Unix epoch.
@@ -205,4 +206,164 @@ export function parseRFC3339Nano(s: string): bigint {
   const nanos =
     frac === undefined ? 0n : BigInt(frac.slice(0, 9).padEnd(9, "0"));
   return seconds * NANOS_PER_SECOND + nanos;
+}
+
+// time.Duration is a nanosecond count (bigint here, as everywhere in
+// this file). Duration.String: the largest unit is hours (no days);
+// below one second it switches to ms/µs/ns with a trimmed fraction;
+// zero is "0s". The µ is U+00B5, as Go prints.
+export function formatDuration(durationNanos: bigint): string {
+  if (durationNanos === 0n) return "0s";
+  const sign = durationNanos < 0n ? "-" : "";
+  const ns = durationNanos < 0n ? -durationNanos : durationNanos;
+  if (ns < 1000n) return sign + ns + "ns";
+  if (ns < 1000000n) return sign + durationDecimal(ns, 3) + "µs";
+  if (ns < NANOS_PER_SECOND) return sign + durationDecimal(ns, 6) + "ms";
+  const hours = ns / 3600000000000n;
+  const minutes = (ns / 60000000000n) % 60n;
+  const seconds = ns % 60000000000n;
+  return (
+    sign +
+    (hours > 0n ? hours + "h" : "") +
+    (hours > 0n || minutes > 0n ? minutes + "m" : "") +
+    durationDecimal(seconds, 9) +
+    "s"
+  );
+}
+
+function durationDecimal(ns: bigint, places: number): string {
+  const digits = String(ns).padStart(places + 1, "0");
+  const fraction = digits.slice(-places).replace(/0+$/, "");
+  return (
+    digits.slice(0, -places) + (fraction === "" ? "" : "." + fraction)
+  );
+}
+
+const DURATION_UNITS = new Map<string, bigint>([
+  ["ns", 1n],
+  ["us", 1000n],
+  ["µs", 1000n], // U+00B5 micro sign
+  ["μs", 1000n], // U+03BC Greek mu
+  ["ms", 1000000n],
+  ["s", NANOS_PER_SECOND],
+  ["m", 60000000000n],
+  ["h", 3600000000000n],
+]);
+
+// The time package quotes durations in errors with its own quoter,
+// not strconv.Quote: bytes outside printable ASCII become \xNN per
+// UTF-8 byte (so µ is "\xc2\xb5"), '"' and '\\' are escaped, and
+// 0x7f stays literal.
+function quoteDuration(s: string): string {
+  let out = '"';
+  for (const b of utf8Bytes(s)) {
+    if (b === 0x22 || b === 0x5c) {
+      out += "\\" + String.fromCharCode(b);
+    } else if (b >= 0x20 && b <= 0x7f) {
+      out += String.fromCharCode(b);
+    } else {
+      out += "\\x" + b.toString(16).padStart(2, "0");
+    }
+  }
+  return out + '"';
+}
+
+// time.ParseDuration: a sequence of decimal numbers, each with an
+// optional fraction and a unit suffix (ns/us/µs/μs/ms/s/m/h), an
+// optional leading sign, and the special case "0" (also signed)
+// needing no unit. Overflow past the int64 duration bounds - the
+// negative bound admits 2^63 - is an "invalid duration" error, as
+// in Go. The fraction is Go's leadingFraction: a uint64 accumulator
+// that stops growing (and stops scaling) once it would overflow,
+// consuming but ignoring the remaining digits, then one float64
+// multiply. So a long run of 9s rounds the way Go rounds it, and a
+// fraction with hundreds of digits neither overflows to Infinity
+// nor loses the leading digits Go keeps.
+export function parseDuration(s: string): bigint {
+  const orig = s;
+  const invalid = (): PortError =>
+    new PortError(`time: invalid duration ${quoteDuration(orig)}`);
+  let neg = false;
+  if (s.startsWith("-") || s.startsWith("+")) {
+    neg = s.startsWith("-");
+    s = s.slice(1);
+  }
+  if (s === "" || s === "0") {
+    if (s === "0") return 0n;
+    throw invalid();
+  }
+  const limit = neg ? 2n ** 63n : DURATION_MAX;
+  let total = 0n;
+  while (s !== "") {
+    if (!/[0-9.]/.test(s[0])) throw invalid();
+    let i = 0;
+    let value = 0n;
+    while (i < s.length && s[i] >= "0" && s[i] <= "9") {
+      value = value * 10n + BigInt(s[i]);
+      // Go's leadingInt overflows above 2^63 before the unit is
+      // even read, so this error precedes an unknown-unit error.
+      if (value > 2n ** 63n) throw invalid();
+      i++;
+    }
+    const pre = i > 0;
+    let fraction = 0n;
+    let scale = 1;
+    let post = false;
+    if (s[i] === ".") {
+      i++;
+      const fracStart = i;
+      // leadingFraction's overflow guard: once the accumulator is
+      // past (2^63-1)/10, or the next digit would push it past
+      // 2^63, accumulation and scaling stop for good; the rest of
+      // the digits are consumed and ignored.
+      let overflow = false;
+      while (i < s.length && s[i] >= "0" && s[i] <= "9") {
+        if (!overflow) {
+          if (fraction > (2n ** 63n - 1n) / 10n) {
+            overflow = true;
+          } else {
+            const next = fraction * 10n + BigInt(s[i]);
+            if (next > 2n ** 63n) {
+              overflow = true;
+            } else {
+              fraction = next;
+              scale *= 10;
+            }
+          }
+        }
+        i++;
+      }
+      post = i > fracStart;
+    }
+    if (!pre && !post) throw invalid();
+    const unitStart = i;
+    while (i < s.length && !/[0-9.]/.test(s[i])) i++;
+    if (i === unitStart) {
+      throw new PortError(
+        `time: missing unit in duration ${quoteDuration(orig)}`,
+      );
+    }
+    const unitName = s.slice(unitStart, i);
+    const unit = DURATION_UNITS.get(unitName);
+    if (unit === undefined) {
+      throw new PortError(
+        `time: unknown unit ${quoteDuration(unitName)} ` +
+          `in duration ${quoteDuration(orig)}`,
+      );
+    }
+    s = s.slice(i);
+    if (value > limit / unit) throw invalid();
+    let segment = value * unit;
+    if (fraction > 0n) {
+      // float64(f) * (float64(unit) / scale), truncated to uint64.
+      // The guard above bounds fraction to 2^63 and scale to 1e19,
+      // so this is always finite.
+      segment += BigInt(
+        Math.trunc(Number(fraction) * (Number(unit) / scale)),
+      );
+    }
+    total += segment;
+    if (total > limit) throw invalid();
+  }
+  return neg ? -total : total;
 }

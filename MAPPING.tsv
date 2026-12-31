@@ -775,7 +775,7 @@ internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	
 	internal/gostd/crypto_sha512.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/crypto_sha512.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: D-9 incremental SHA-512
 	internal/gostd/encoding_base64.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-	internal/gostd/encoding_base64.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/encoding_base64.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S3b: truncated/padding error offsets Go-exact
 	internal/gostd/encoding_hex.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/encoding_hex.ts	ts-only	mit	D0	port-only artifact; hex decode throws and discards Go partial bytes	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
 	internal/gostd/encoding_json.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
@@ -787,7 +787,7 @@ internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	
 	internal/gostd/net_netip.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/net_netip.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: Addr/Prefix parse/format/predicates; error text golden-scoped
 	internal/gostd/net_url.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-	internal/gostd/net_url.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/net_url.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S3b: parseQuery landed, pair return preserves partial values plus error
 	internal/gostd/path.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/path.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 POSIX path surface
 	internal/gostd/path_filepath.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
@@ -801,7 +801,7 @@ internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	
 	internal/gostd/strings.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/strings.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S2: split/case mapping/full SimpleFold landed
 	internal/gostd/time.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-	internal/gostd/time.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/time.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S3b: parseDuration/formatDuration landed
 	internal/gostd/unicode.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/unicode.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 internal/handlers/assets_handler.go	internal/handlers/assets_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
