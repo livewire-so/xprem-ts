@@ -1,0 +1,421 @@
+// Node entry point skeleton (stage 4). Mirrors the startup shape of
+// cmd/api/main.go: load environment, bind the port before running
+// migrations so /hc answers from the first probe, swap in the real
+// router when initialization completes, then block serving. Unlike
+// Go, which has no signal handling, SIGTERM/SIGINT drain gracefully
+// (D-8, docs/porting/stage4-freeze.md section 7): stop accepting,
+// /ready flips to 503, in-flight handlers get the fixed 25-second
+// deadline, a second signal exits immediately, no new env keys. The
+// divergence is recorded in MAPPING.tsv and the compatibility table.
+//
+// What is wired: env loading with the Go capture order, PORT /
+// BIND_TO_ADDRESS handling with Go defaults and failure messages, the
+// boot probe handler and atomic swap (cmd/api/boot.ts), and the
+// node:http adapter. What is not wired yet: config validation,
+// metrics init, bucket migrations, dependency construction, and the
+// router. Until stage 5 wires those through the composition root
+// below, the process stays in the Go boot state (/hc 200, /ready 503
+// with Retry-After: 15) rather than claiming readiness it has not
+// earned. See docs/porting/stage4-slice.md for the evidence level.
+
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { isIP } from "node:net";
+import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
+import { systemClock } from "../../internal/types/clock.ts";
+import type { Clock } from "../../internal/types/clock.ts";
+import {
+  createApp,
+  DRAIN_DEADLINE_MS,
+  pendingCompositionRoot,
+} from "./boot.ts";
+import type { App, CompositionRoot, RequestContext } from "./boot.ts";
+
+// Go log default flags: local date/time prefix on every line.
+function logLine(message: string): void {
+  const now = new Date();
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  const prefix =
+    `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ` +
+    `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  console.log(`${prefix} ${message}`);
+}
+
+function fatal(message: string): never {
+  logLine(message);
+  process.exit(1);
+}
+
+export interface LoadedEnv {
+  port: string;
+  bindAddress: string;
+  // Environment as captured before .env loading. Go computes its
+  // defaults table (including the BASE_URL default) at package
+  // initialization, before godotenv.Load() runs in main, so a
+  // .env-only PORT must not move the captured BASE_URL default
+  // (PORTING.md section 14). The config port consumes this snapshot
+  // through its explicit init; module evaluation must not read env.
+  preDotenvEnv: Record<string, string | undefined>;
+}
+
+// loadEnv mirrors config.LoadConfig's environment step plus the
+// GetPort/GetBindAddress reads main performs. Full config validation
+// (storage mode, BASE_URL, JWT_SECRET, numeric keys) belongs to the
+// config package port and is not duplicated here.
+// TODO(port): call config init with preDotenvEnv, then LoadConfig
+// validation, in Go init order (gap G-22)
+export function loadEnv(): LoadedEnv {
+  const preDotenvEnv = { ...process.env };
+  try {
+    process.loadEnvFile();
+    // godotenv never overrides real environment variables; restore
+    // every pre-existing value so the same holds here regardless of
+    // loader semantics.
+    for (const [key, value] of Object.entries(preDotenvEnv)) {
+      if (value !== undefined) {
+        process.env[key] = value;
+      }
+    }
+  } catch {
+    logLine(
+      "No .env file found, continuing with runtime environment variables.",
+    );
+  }
+
+  const port = process.env.PORT ? process.env.PORT : "3000";
+  const bindAddress = process.env.BIND_TO_ADDRESS
+    ? process.env.BIND_TO_ADDRESS
+    : "0.0.0.0";
+  if (isIP(bindAddress) === 0) {
+    fatal("Invalid BIND_TO_ADDRESS set; must be a valid IP");
+  }
+  return { port, bindAddress, preDotenvEnv };
+}
+
+// Composition root placeholder. Stage 5 replaces the body with the
+// Go sequence in package dependency order: config init and metrics,
+// bucket migrations under their lock, dependency construction
+// (database, object store, cache, key store, services), router
+// construction, and the cleanup Go defers. The injected clock is the
+// section 8 contract; mirrored code receives it from here, never
+// reads a clock source directly.
+// TODO(port): wire migrations, dependencies, and router (gap G-22)
+function initDependencies(
+  env: LoadedEnv,
+  clock: Clock,
+): Promise<CompositionRoot> {
+  void env;
+  void clock;
+  return pendingCompositionRoot();
+}
+
+// The frozen RequestContext for one node:http request
+// (stage4-freeze.md section 6): req.url is the raw request target
+// exactly as it arrived (origin-form, absolute-form, or "*"),
+// the socket peer in Go RemoteAddr form, and the HTTP version in
+// Go Proto form. Passing these beside the Request is what keeps
+// URL normalization in the Request constructor from changing
+// routing/probe decisions (PORTING.md section 11).
+function requestContext(req: IncomingMessage): RequestContext {
+  const remote = req.socket.remoteAddress;
+  const port = req.socket.remotePort;
+  let peerAddress: string | null = null;
+  if (remote !== undefined && port !== undefined) {
+    peerAddress =
+      isIP(remote) === 6 ? `[${remote}]:${port}` : `${remote}:${port}`;
+  }
+  return {
+    rawTarget: req.url ?? null,
+    peerAddress,
+    httpVersion: `HTTP/${req.httpVersion}`,
+  };
+}
+
+function toRequest(
+  req: IncomingMessage,
+  bindAddress: string,
+  signal: AbortSignal,
+): Request {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (Array.isArray(value)) {
+      for (const entry of value) headers.append(name, entry);
+    } else if (value !== undefined) {
+      headers.set(name, value);
+    }
+  }
+  const method = req.method ?? "GET";
+  // The Request URL is a carrier for method/headers/body only; the
+  // raw target travels in RequestContext and decides routing. The
+  // carrier still has to parse: an IPv6 bind address needs brackets,
+  // absolute-form targets are already absolute, and OPTIONS * has
+  // no path at all. A malformed percent-escape in the target is
+  // Go's pre-routing 400, raised here as a throw the dispatcher
+  // converts (see startServer).
+  const target = req.url ?? "/";
+  if (/%(?![0-9a-fA-F]{2})/.test(target)) {
+    throw new Error(`invalid URL escape in request target ${target}`);
+  }
+  const host = isIP(bindAddress) === 6 ? `[${bindAddress}]` : bindAddress;
+  let url: string;
+  if (/^https?:\/\//i.test(target)) {
+    url = target;
+  } else if (target === "*") {
+    url = `http://${host}/`;
+  } else if (target.startsWith("/")) {
+    url = `http://${host}${target}`;
+  } else {
+    url = `http://${host}/${target}`;
+  }
+  if (method === "GET" || method === "HEAD") {
+    return new Request(url, { method, headers, signal });
+  }
+  // Stream the body through; buffering whole uploads at the entry
+  // point would break the bounded-memory rule (PORTING.md section 15).
+  const body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+  const init = { method, headers, body, duplex: "half", signal };
+  return new Request(url, init as unknown as RequestInit);
+}
+
+async function writeResponse(
+  res: ServerResponse,
+  response: Response,
+): Promise<void> {
+  res.statusCode = response.status;
+  const setCookies = response.headers.getSetCookie();
+  response.headers.forEach((value, name) => {
+    if (name !== "set-cookie") {
+      res.setHeader(name, value);
+    }
+  });
+  if (setCookies.length > 0) {
+    res.setHeader("set-cookie", setCookies);
+  }
+  if (response.body === null) {
+    res.end();
+    return;
+  }
+  const stream = Readable.fromWeb(
+    response.body as ReadableStream<Uint8Array>,
+  );
+  stream.on("error", () => res.destroy());
+  stream.pipe(res);
+}
+
+export interface StartedServer {
+  server: Server;
+  app: App;
+  address: string;
+  // Graceful shutdown (D-8): flip /ready to the boot 503 shape, stop
+  // accepting, let in-flight handlers run to completion up to the
+  // drain deadline, then abort remaining request scopes, destroy
+  // their sockets, and run composition-root cleanup inside whatever
+  // of the deadline remains. Idempotent; resolves by the deadline
+  // even if a handler or cleanup hangs. Wired to SIGTERM/SIGINT when
+  // this file is the process entry point (below); importing
+  // startServer installs no signal handlers.
+  close: () => Promise<void>;
+}
+
+export function startServer(options?: {
+  env?: LoadedEnv;
+  clock?: Clock;
+  init?: (env: LoadedEnv, clock: Clock) => Promise<CompositionRoot>;
+  // Test seam only; production uses the fixed D-8 deadline. Not an
+  // env key, by decision.
+  drainDeadlineMs?: number;
+}): StartedServer {
+  const env = options?.env ?? loadEnv();
+  const clock = options?.clock ?? systemClock;
+  const init = options?.init ?? initDependencies;
+  const app = createApp(() => init(env, clock));
+
+  // In-flight tracking for the D-8 drain: a request counts from
+  // dispatch until its response socket closes, and its AbortSignal
+  // is the request scope the deadline aborts (PORTING.md section 7).
+  let inFlight = 0;
+  const requestScopes = new Set<AbortController>();
+  let drainWaiters: Array<() => void> = [];
+  const notifyDrainWaiters = (): void => {
+    if (inFlight === 0) {
+      const waiters = drainWaiters;
+      drainWaiters = [];
+      for (const wake of waiters) wake();
+    }
+  };
+
+  const server = createServer((req, res) => {
+    const scope = new AbortController();
+    requestScopes.add(scope);
+    inFlight++;
+    let settled = false;
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        // Client disconnect aborts the request scope, as Go's
+        // request context cancellation does.
+        scope.abort();
+      }
+      if (!settled) {
+        settled = true;
+        inFlight--;
+        requestScopes.delete(scope);
+        notifyDrainWaiters();
+      }
+    });
+    // Conversion and dispatch are both inside the try: toRequest
+    // throws synchronously on a malformed target (Go answers 400
+    // before routing) and a handler may throw synchronously before
+    // returning its promise (500). Neither may escape the server
+    // callback or hang the socket.
+    let dispatched: Promise<Response>;
+    try {
+      dispatched = app.fetch(
+        toRequest(req, env.bindAddress, scope.signal),
+        requestContext(req),
+      );
+    } catch {
+      res.statusCode = 400;
+      res.end("400 Bad Request\n");
+      return;
+    }
+    dispatched
+      .then((response) => writeResponse(res, response))
+      .catch(() => {
+        // The Go logging middleware recovers handler panics; that
+        // recovery boundary ports with the middleware. Until then a
+        // handler throw must still not hang the socket.
+        if (!res.headersSent) {
+          res.statusCode = 500;
+        }
+        res.end();
+      });
+  });
+  // Go http.Server timeouts: ReadHeaderTimeout 10s, IdleTimeout
+  // 120s, and no ReadTimeout/WriteTimeout. headersTimeout is the
+  // header-read deadline; keepAliveTimeout is the idle wait for the
+  // next request. Node's requestTimeout defaults to 300s for the
+  // whole request, which Go does not impose (a slow upload body is
+  // bounded by the body-limit middleware, not the server), so it is
+  // disabled to match; server.timeout (socket inactivity) already
+  // defaults to 0, Go's no-WriteTimeout shape.
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 120_000;
+  server.requestTimeout = 0;
+
+  const address = `${env.bindAddress}:${env.port}`;
+  server.on("error", (err) => {
+    fatal(`Server failed to start: ${err.message}`);
+  });
+  // Bind before initialization completes so /hc answers from the
+  // first probe; listen only fails the process on bind error, the
+  // equivalent of Go's log.Fatalf around ListenAndServe.
+  server.listen(Number(env.port), env.bindAddress);
+  logLine(`Server is running on ${address}`);
+
+  app.ready.then(
+    () => logLine("✅ Server is ready to serve traffic."),
+    (err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      if (app.isDraining()) {
+        // Init failure racing a drain: the drain owns the exit
+        // (code 0, D-8); a fatal here would race it. Log and let
+        // shutdown finish; there is no root to clean up.
+        logLine(`Initialization failed during drain: ${message}`);
+        return;
+      }
+      // Go: migration failure is log.Fatalf, exit 1, and the lock
+      // release lets a crash-looping pod retry on every boot.
+      fatal(`🚨 [BUCKET] ${message}`);
+    },
+  );
+
+  let closePromise: Promise<void> | null = null;
+  const close = (): Promise<void> => {
+    if (closePromise !== null) return closePromise;
+    const deadlineMs = options?.drainDeadlineMs ?? DRAIN_DEADLINE_MS;
+    const deadlineAt = Date.now() + deadlineMs;
+    const remainingMs = (): number => Math.max(0, deadlineAt - Date.now());
+    closePromise = (async () => {
+      // /ready flips first, then the listener stops accepting; the
+      // two together drop the pod from rotation without cutting
+      // in-flight work (D-8).
+      app.beginDrain();
+      const listenerClosed = new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+      // Idle keep-alive sockets are not in-flight work; without
+      // this they hold the listener open until keepAliveTimeout.
+      server.closeIdleConnections();
+      if (inFlight > 0) {
+        await Promise.race([
+          new Promise<void>((resolve) => drainWaiters.push(resolve)),
+          new Promise<void>((resolve) =>
+            setTimeout(resolve, remainingMs()),
+          ),
+        ]);
+      }
+      if (inFlight > 0) {
+        // Deadline reached with work still running: abort the
+        // request scopes and destroy the sockets so the listener
+        // can finish closing. Detached scopes are not cancelled at
+        // drain start, only bounded by this same deadline (D-8).
+        for (const scope of requestScopes) scope.abort();
+        server.closeAllConnections();
+      }
+      server.closeIdleConnections();
+      await Promise.race([
+        listenerClosed,
+        new Promise<void>((resolve) => setTimeout(resolve, remainingMs())),
+      ]);
+      // Composition-root cleanup gets whatever of the deadline is
+      // left; a hung cleanup does not extend the drain.
+      await Promise.race([
+        app.shutdown(),
+        new Promise<void>((resolve) => setTimeout(resolve, remainingMs())),
+      ]);
+    })();
+    return closePromise;
+  };
+
+  return { server, app, address, close };
+}
+
+const invokedPath = process.argv[1];
+if (
+  invokedPath !== undefined &&
+  import.meta.url === pathToFileURL(invokedPath).href
+) {
+  const started = startServer();
+  // D-8 signal wiring: first SIGTERM/SIGINT drains and exits 0, a
+  // second exits immediately, also with code 0 (frozen in
+  // stage4-freeze.md section 7; Go's default SIGTERM death is 143,
+  // part of the recorded D-8 divergence). One log line at drain start, one at
+  // exit (through the same log wrapper as every other line; the
+  // section 14 redaction wrapper ports with the logging middleware).
+  let signals = 0;
+  const onSignal = (signal: string): void => {
+    signals++;
+    if (signals > 1) {
+      logLine(`Received second ${signal}, exiting immediately.`);
+      process.exit(0);
+    }
+    logLine(
+      `Received ${signal}, draining connections ` +
+        `(deadline ${DRAIN_DEADLINE_MS / 1000}s).`,
+    );
+    started.close().then(
+      () => {
+        logLine("Shutdown complete.");
+        process.exit(0);
+      },
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        logLine(`Shutdown failed: ${message}`);
+        process.exit(1);
+      },
+    );
+  };
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+  process.on("SIGINT", () => onSignal("SIGINT"));
+}

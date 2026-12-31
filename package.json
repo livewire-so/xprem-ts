@@ -1,0 +1,14 @@
+{
+  "name": "xprem-ts",
+  "private": true,
+  "scripts": {
+    "test:gostd": "node --test internal/gostd/*.test.ts",
+    "test:entry": "node --test cmd/api/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  }
+}

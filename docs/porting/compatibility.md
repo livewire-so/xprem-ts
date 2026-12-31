@@ -111,8 +111,22 @@ documentation.
   and requires `exp` at every site, while Go's bare `ParseWithClaims`
   accepts HS384/HS512 and exp-less tokens at sites that do not check
   manually (PORTING.md section 9). No token Go mints is affected.
+- Graceful shutdown on the Node/Bun entry points (D-8,
+  `stage4-freeze.md` section 7): Go has no signal handling and
+  SIGTERM kills without drain; the port stops accepting, flips
+  `/ready` to 503, drains in-flight handlers up to a fixed 25-second
+  deadline, and exits 0 (second signal exits immediately, also
+  code 0; no new env keys). Edge entry points invent no signal
+  handling. Bun additionally cannot reproduce the Go pre-dotenv
+  env-capture order (it loads `.env` before user code), and entry
+  points without a raw request target (Bun/Workers/Vercel/Supabase
+  Edge) judge probes/routing on the platform-normalized path
+  (stage4-freeze.md section 6).
 - Job execution host per runtime (cron triggers, pg_cron, in-process
-  scheduler) behind identical job definitions.
+  scheduler) behind identical job definitions. During mixed Go/TS
+  operation, periodic-job firing is owned by one side only (Go
+  leader or TS schedulers); TS-only operation enforces
+  single-fire by unique-key insert (D-10).
 - Observability implementation (no Observe/ClickHouse writes).
 - Runtime-specific code isolated in `platform/<runtime>/` and thin entry
   points under `cmd/api/`; mirrored code uses web-standard APIs only.
