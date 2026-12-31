@@ -1019,11 +1019,32 @@ export class Client {
     this.log("🛠️  [JOBS] River job client started");
   }
 
+  // startEnqueueOnly is the edge-host shape (D-10): request paths
+  // enqueue, execution happens when the platform cron invokes
+  // pollOnce as the external runner. No poll loop is started — an
+  // edge isolate cannot hold one — but enqueue is enabled exactly
+  // as after start, and pollOnce cycles run the registered workers.
+  startEnqueueOnly(ctx: AbortSignal): void {
+    if (ctx.aborted) {
+      throw errorf("failed to start the river client: %w", contextError(ctx));
+    }
+    if (this.initialized) {
+      throw errorf(
+        "failed to start the river client: %w",
+        new PortError("client already started"),
+      );
+    }
+    this.initialized = true;
+    this.workParent = ctx;
+    this.stopController = new AbortController();
+    this.log("🛠️  [JOBS] River job client started (enqueue-only)");
+  }
+
   // Go passes a 30s wait deadline to Stop with SoftStopTimeout unset.
   // Expiring the wait logs the deadline and leaves the drain in progress.
   // The Start signal is separate and can still interrupt work.
   async stop(): Promise<void> {
-    if (this.loopDone === null) return;
+    if (!this.initialized) return;
     this.stopController?.abort();
     this.stopDrain ??= this.drain();
     let timer: ReturnType<typeof setTimeout> | undefined;

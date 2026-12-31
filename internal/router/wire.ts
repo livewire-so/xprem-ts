@@ -4,19 +4,25 @@
 // Go's order from injected infrastructure: repositories, bucket
 // stores, cache and the jobs client. Repository/store/cache
 // resolution itself (database vs stateless selection, bucket/CDN
-// resolution, migrations, worker registration) belongs to the
-// platform shards and cmd/api; this file is the graph those parts
-// plug into, and it refuses to boot when a required part is missing
-// rather than inventing one.
+// resolution, migrations) belongs to cmd/api; this file is the
+// graph those parts plug into, and it refuses to boot when a
+// required part is missing rather than inventing one. Worker
+// registration happens here, where the services exist (Go wire.go);
+// starting the jobs client is the composition root's, after this
+// returns and before readiness.
 //
 // The ee-backed parts (licensing, SSO, RBAC, audit, identity,
 // observe, symbolication, API-key restrictions, branch protection,
 // GeoIP) get fail-closed clean-room stubs by default (PORTING.md
 // section 12): their routes stay registered and answer an explicit
 // not-supported refusal, never an allow. A deployment with a real
-// implementation injects it through overrides. MCP/OAuth construction
-// likewise arrives through overrides until its batch lands; without
-// them the routes stay unregistered, as in Go stateless mode.
+// implementation injects it through overrides. OAuth/MCP are MIT
+// and constructed here when the composition root supplies the
+// OAuth repositories (DB mode, as in Go); their RBAC decision
+// inputs stay null, so gated tools and app visibility fail closed
+// until a real RBAC implementation is injected. Without the OAuth
+// repositories the routes stay unregistered, as in Go stateless
+// mode.
 
 import { legacyFallbackAppId } from "../../config/apps.ts";
 import {
@@ -24,7 +30,9 @@ import {
   configLogger,
   getEnv,
 } from "../../config/config.ts";
+import type { SourcemapStore } from "../bucket/sourcemaps.ts";
 import type { Cache } from "../cache/cache.ts";
+import { registerWorker as registerExpoImportWorker } from "../expoimport/history.ts";
 import { newService as newExpoImportService } from "../expoimport/service.ts";
 import { bindHandleAssets } from "../handlers/assets_handler.ts";
 import { newBranchListHandler } from "../handlers/branch_list_handler.ts";
@@ -91,7 +99,12 @@ import {
   type UploadHandler,
 } from "../handlers/upload_handler.ts";
 import type { Client as JobsClient } from "../jobs/client.ts";
-import type { McpHandler } from "../mcp/handler.ts";
+import { newMcpHandler, type McpHandler } from "../mcp/handler.ts";
+import { newMcpService } from "../mcp/service.ts";
+import {
+  configurator as mcptoolsConfigurator,
+  Deps as McptoolsDeps,
+} from "../mcptools/register.ts";
 import {
   httpError,
   newRequestScope,
@@ -99,8 +112,16 @@ import {
   type MiddlewareFunc,
   type RequestScope,
 } from "../middleware/http.ts";
-import type { OAuthHandler } from "../oauth/handler.ts";
-import type { OAuthService } from "../oauth/service.ts";
+import {
+  newOAuthHandler,
+  type OAuthHandler,
+} from "../oauth/handler.ts";
+import {
+  newOAuthService,
+  type ClientRepository as OAuthClientRepository,
+  type CodeRepository as OAuthCodeRepository,
+  type OAuthService,
+} from "../oauth/service.ts";
 import { newLimiter, type Limiter } from "../ratelimit/ratelimit.ts";
 import {
   newAppService,
@@ -118,6 +139,7 @@ import {
 } from "../services/branch_service.ts";
 import {
   newBsDiffService,
+  registerBsDiffWorker,
   type BundlePatchRepository,
 } from "../services/bsdiff_service.ts";
 import {
@@ -412,6 +434,17 @@ export interface InitDependenciesDeps {
   refreshTokenRepo?: RefreshTokenRepository | null;
   rolloutRepo?: RolloutRepository | null;
   bundlePatchRepo?: BundlePatchRepository | null;
+  // DB mode only (Go: oauthClientRepo != nil gates OAuth + MCP
+  // construction). Both or neither; one alone refuses to boot
+  // rather than registering half an OAuth surface.
+  oauthClientRepo?: OAuthClientRepository | null;
+  oauthCodeRepo?: OAuthCodeRepository | null;
+  // Null unless UPLOAD_SOURCEMAPS is on (bucket.OpenSourcemapStore);
+  // the composition root opens it and refuses the CDN-shared shape
+  // before this graph is built, as Go wire.go does. The indexer is
+  // the ee symbolication seam and stays null here: maps are stored,
+  // indexing is not scheduled.
+  sourcemapStore?: SourcemapStore | null;
   blobStore: BlobStore;
   updateStore: UpdateStore;
   patchStore: PatchStore;
@@ -543,6 +576,18 @@ export function initDependencies(
     deps.updateRepo,
     deploymentService,
   );
+  if (deps.sourcemapStore) {
+    deploymentService.setSourcemapStore(deps.sourcemapStore);
+  }
+  // Go registers the MIT workers before starting the jobs client;
+  // registration is here because the services are, starting is the
+  // composition root's (async, cleanup-owned). The ee workers
+  // (symbolication, error-groups sweep) have no clean-room
+  // implementation and are not registered.
+  if (jobsClient !== null) {
+    registerExpoImportWorker(jobsClient.workers(), expoImportService);
+    registerBsDiffWorker(jobsClient.workers(), bsDiffService);
+  }
 
   // Shared across handlers; with Redis configured, also across
   // replicas. Without JWT_SECRET the limiter cannot hash subjects,
@@ -554,6 +599,49 @@ export function initDependencies(
   } catch {
     configLogger().printf(
       "ratelimit: JWT_SECRET is not set; credential routes refuse until it is configured",
+    );
+  }
+
+  // OAuth + MCP (MIT), DB mode only. The RBAC decision inputs
+  // (visibleApps, canUseSomewhere, authorize, describePermissions)
+  // are ee and stay null: gated tools are hidden and app-scoped
+  // tools refuse, never allow. Overrides still win over both.
+  let oauthService: OAuthService | null = null;
+  let oauthHandler: OAuthHandler | null = null;
+  let mcpHandler: McpHandler | null = null;
+  const oauthClientRepo = deps.oauthClientRepo ?? null;
+  const oauthCodeRepo = deps.oauthCodeRepo ?? null;
+  if ((oauthClientRepo === null) !== (oauthCodeRepo === null)) {
+    throw new PortError(
+      "router: InitDependencies oauthClientRepo and oauthCodeRepo must be supplied together",
+    );
+  }
+  if (oauthClientRepo !== null && oauthCodeRepo !== null) {
+    oauthService = newOAuthService(
+      oauthClientRepo,
+      oauthCodeRepo,
+      deps.refreshTokenRepo ?? null,
+      userRepo,
+    );
+    oauthHandler = newOAuthHandler(oauthService, rateLimiter);
+    mcpHandler = newMcpHandler(
+      newMcpService(
+        mcptoolsConfigurator(
+          new McptoolsDeps({
+            apps: appService,
+            branches: branchService,
+            channels: channelService,
+            updateFeed: updateService,
+            updateRollouts: rolloutService,
+            bundlePatches: bsDiffService,
+            certificates: appService,
+            branchWriter: branchService,
+            channelWriter: channelService,
+            deployments: deploymentService,
+            ssoEnabled: deps.ssoEnabled ?? null,
+          }),
+        ),
+      ),
     );
   }
 
@@ -610,9 +698,9 @@ export function initDependencies(
     }),
     rollbackHandler: newRollbackHandler(deploymentService),
     rolloutHandler: newRolloutHandler(rolloutService, updateService),
-    mcpHandler: null,
-    oauthHandler: null,
-    oauthService: null,
+    mcpHandler,
+    oauthHandler,
+    oauthService,
     settingsHandler: newSettingsHandler(
       appService,
       deps.ssoEnabled ?? null,
