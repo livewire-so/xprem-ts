@@ -47,6 +47,10 @@
     "internal/bucketmigrations/**/*.ts",
     "internal/database/**/*.ts",
     "internal/repository/**/*.ts",
-    "internal/services/**/*.ts"
+    "internal/services/**/*.ts",
+    "internal/oauth/**/*.ts",
+    "internal/jobs/**/*.ts",
+    "internal/mcp/**/*.ts",
+    "internal/expoimport/**/*.ts"
   ]
 }
