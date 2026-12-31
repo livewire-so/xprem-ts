@@ -20,26 +20,48 @@ Date: 2026-12-31. Base: stage 1 merged at `f61ac5c`. Upstream pin:
   measurement plan. Finding: only 8 production D1 Go files exist, so the
   sample exhausts the population; re-grading (D-19) is required before
   fan-out.
-- Stage-1 gates 1-3 closed with live evidence (below); gate 4 designed
-  and locally measured, explicitly still open.
+- Stage-1 gates 1-3 have local live evidence (below) but are **not
+  yet closed**: first CI execution is still pending, and the stage-2
+  re-review (below) found material false passes that a second fix
+  round addresses. Gate closure is claimed only after those fixes
+  re-run green locally and the first CI run passes. Gate 4 is
+  designed and locally measured, explicitly still open (D-9
+  unresolved).
 
-## Gate evidence (2026-12-31, local; CI first run pending this PR)
+## Gate evidence (2026-12-31, local measurements; CI first run pending)
+
+All figures in this section are local runs on 2026-12-31, not CI
+results. The CI jobs are wired but have not executed yet; nothing
+here is a CI-verified claim.
 
 1. Seeded Go-vs-Go black-box: two independent databases/buckets, fixed
    timestamps/URL, fixture keys `main`+`secondary`, isolated caches;
    24/24 cases, two fresh cycles with identical per-case fingerprints
    (status + headers + framing-normalized body). Every absolute
    expectation matched the live server; the 204 `Content-Type` was
-   tightened from live evidence. CI `live-judge` job builds the oracle
-   from a separate checkout of the upstream pin.
+   tightened from live evidence. The CI `live-judge` job is wired;
+   its first execution is pending, so this gate is not closed yet.
 2. Stateful sequences: rollout promotion failure rolls back (channel and
-   per-update, both platform rows, order-independent fault injection);
-   transient publish-verification failure retains staged uploads, stays
-   invisible on the real manifest-serving path, retry publishes;
-   unauthorized publish matrix 5 routes x 5 credential kinds = 25
-   attempts, zero DB/object diff each. Negative controls are real
-   mutations and go red.
-3. Postgres contract: 53/53 locally (PG 16.4 + PgBouncer 1.22) —
+   per-update, both platform rows, order-independent fault injection).
+   Transient publish failure is exercised at two distinct points and
+   the two must not be conflated: (a) a staged-acceptance failure
+   (`AcceptUploads` cannot copy the staged `expoConfig.json` into
+   place) retains every staged upload byte-identical — the one
+   accepted object (`metadata.json`) and a possible
+   `runtime_versions.updated_at` touch are pinned exactly, state is
+   not untouched — and (b) the deployment service's
+   verification-failure branch, where a transient verification error
+   (`ErrExpoConfigUnreadable` classification) retains the staged
+   upload. In both cases the update stays invisible on the real
+   manifest-serving read path (`GetLatestUpdateForClient`, cached
+   and uncached), a premature-check mutation proves that invisibility
+   assertion can go red, and retry after recovery publishes.
+   Unauthorized publish matrix 5 routes x 5 credential kinds = 25
+   attempts, each individually bracketed, zero DB/object diff each.
+   Negative controls are real mutations and go red.
+3. Postgres contract: 53/53 in the round-1 local run (PG 16.4 +
+   PgBouncer 1.22; round-2 harness additions must re-run green
+   locally and in the first CI run before closure is claimed) —
    migration apply/replay, catalog snapshot (incl. index validity,
    triggers, functions, sequences), seeded upgrade with intermediate
    assertions, production `SetEngine` backfill actually executed,
@@ -47,15 +69,27 @@ Date: 2026-12-31. Base: stage 1 merged at `f61ac5c`. Upstream pin:
    parameterized type round-trips, transaction-pooler smoke with
    verified `pool_mode=transaction` and forced backend reassignment.
    Measured upstream defect: concurrent migrators deadlock (blocking
-   advisory lock vs `CREATE INDEX CONCURRENTLY`), resolved only by the
-   5-minute lock timeout; single-migrator enforcement is load-bearing.
-   Supavisor/Hyperdrive deployed smokes remain runtime-stage work.
-4. Edge streaming: bounded-memory strategy decided (pure-TS incremental
-   SHA-256+MD5 single pass on edge, native `createHash` on Node/Bun,
-   128 KiB slices, periodic yield, abort always rejects). Local:
-   64 MiB streamed at <=2.4 MiB peak-RSS delta vs 66 MiB buffered,
-   abort latency 646 ms -> 14 ms after slicing. Real HTTP-to-storage
-   proof per deployed edge runtime remains open (6 items listed in
+   advisory lock vs `CREATE INDEX CONCURRENTLY`). The harness proves
+   the deadlock by blocker graph and then *simulates* the 5-minute
+   lock timeout by terminating the waiter's backend — it does not
+   observe the real five-minute timeout firing. Both race outcomes
+   are asserted: the deadlock branch and the successful-concurrent-
+   completion branch each verify the exact applied version set and
+   resulting schema afterwards. Single-migrator enforcement is
+   load-bearing. Supavisor/Hyperdrive deployed smokes remain
+   runtime-stage work.
+4. Edge streaming: bounded-memory strategy **proposed and locally
+   measured, not decided** — PORTING.md D-9 remains unresolved
+   (do-not-decide-unilaterally; pilot streaming proof still owed).
+   The measured candidate is pure-TS incremental SHA-256+MD5 single
+   pass on edge, native `createHash` on Node/Bun, 128 KiB slices,
+   periodic yield, abort always rejects. Local measurement
+   (2026-12-31): 64 MiB streamed at <=2.4 MiB peak-RSS delta vs
+   66 MiB buffered, abort latency 646 ms -> 14 ms after slicing.
+   The RSS figure is a historical local measurement, **not an
+   enforced bound** — no test asserts a memory ceiling. Real
+   HTTP-to-storage proof per deployed edge runtime remains open
+   (6 items listed in
    `docs/porting/spikes/streaming-bounded-memory.md`).
 
 ## Adversarial review
@@ -65,27 +99,54 @@ do-not-merge with 30 findings, including reproduced false passes in the
 protocol judge (JSON null bypass, non-canonical signature base64,
 unpinned seeded identity, fixture coverage loss, header/digest
 normalization holes), authorization assertions, stateful sequences, and
-the Postgres harness. All must-fix and should-fix findings were fixed
-in three parallel shards, each fix verified by re-running the original
-mutation to red. Review cost: 348,817 tokens.
+the Postgres harness. A first fix round in three parallel shards
+addressed them. Review cost: 348,817 tokens.
+
+An adversarial **re-review** of that fix round (Astra, high) again
+returned **do-not-merge**: of the original findings 15 closed,
+13 partially closed, 1 not closed, plus new findings (clean-room
+oracle build still consuming excluded source, stateful mutation
+isolation, database-ownership target verification, a transient-
+verification regression the acceptance-failure case does not reach,
+the successful-concurrency branch skipping version verification,
+execution-time fixture-integrity bypass, null authorized UUID,
+SQL-normalization hang/literal collision, fail-closed evidence
+gaps). A **second fix round** in parallel shards addresses the
+re-review findings; this document's gate claims were corrected to
+match what is actually proven (local evidence, CI first run
+pending, D-9 unresolved). Re-review cost: 206,041 tokens.
+Mutation verification is limited to the committed self-tests and
+the controls actually re-run; not every original review mutation
+was re-executed, and the Postgres mutation controls are not
+committed as a suite, so no "every mutation verified" claim is
+made.
 
 ## Effort measurements (pilot-gate input)
 
-- Wall clock: ~2 h for three parallel implementation shards
+- Wall clock: ~82 min for three parallel implementation shards
   (19:28-20:50 KST approx.), plus one review-fix round in three
-  parallel shards (~35 min).
-- Codex: one xhigh adversarial review, 348,817 tokens. Weekly quota
+  parallel shards (~35 min) and a second fix round after the
+  re-review.
+- Codex: one xhigh adversarial review, 348,817 tokens, plus one
+  high adversarial re-review, 206,041 tokens (554,858 total).
+  Weekly quota
   percentage still not readable from the TUI; implementation stayed on
-  Muse, Codex used only for the D4 review.
-- Rework: 30 review findings (19 must-fix), all addressed; notable
+  Muse, Codex used only for the D4 reviews.
+- Rework: 30 review findings (19 must-fix) in round 1; the
+  re-review left 13 partially closed and 1 not closed, addressed
+  in round 2 — closure is established by the re-run evidence and
+  first CI run, not asserted here. Notable
   discoveries were the concurrent-migrator deadlock and the
   CPU-bound-hash abort starvation, both now pinned by tests.
 
 ## Stage-3 readiness
 
 Pilot selection and measurement plan are fixed. Preconditions recorded
-in the selection doc: seed extension for rollout/surf-block integration
+in the selection doc: stage-1 gates 1-3 actually closed (second
+fix round re-run green locally + first CI execution green),
+seed extension for rollout/surf-block integration
 cases, D-19 difficulty re-grading before fan-out, and the unresolved
 decision items (driver choice, advisory-lock replacement, router
-implementation, River replacement, bcrypt, x509 issuance, Redis runtime
+implementation, bounded-memory edge hashing D-9, River replacement,
+bcrypt, x509 issuance, Redis runtime
 availability, graceful shutdown) stay open until their stage.

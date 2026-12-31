@@ -259,18 +259,28 @@ is a later stage, behind the judge.
 - **Rule:** `regexp` is RE2: no backreferences, no lookahead, leftmost-longest
   is *not* the default (leftmost-first, like JS, for `Compile`), `(?i)` and
   bracket character classes are Unicode-aware, and the Perl classes
-  `\d`/`\w` are ASCII-only — as they also are in JS, with or without the
-  `u` flag (`/\d/u` does not match Arabic-Indic digits, `/\w/u` does not
-  match `é`; only `\p{...}` classes are Unicode in either language).
-  `\s` is the exception that actually differs: RE2 `\s` is
+  `\d`/`\w` are ASCII-only in RE2. In JS they are ASCII-only too —
+  **except** `\w` under both the `i` and `u` flags together: Unicode
+  simple case folding then admits the two non-ASCII code points that
+  fold into ASCII word characters, U+212A KELVIN SIGN (folds to `k`)
+  and U+017F LATIN SMALL LETTER LONG S (folds to `s`), so
+  `/\w/iu` matches both while `/\w/u`, `/\w/i`, and `/\w/` match
+  neither (verified locally 2026-12-31). `/\d/` gains nothing from
+  either flag (no non-ASCII digit folds to an ASCII one), and `é`
+  matches `\w` under no flag combination; only `\p{...}` classes are
+  Unicode in either language.
+  `\s` differs outright: RE2 `\s` is
   `[\t\n\f\r ]`, while JS `\s` additionally matches `\v` and Unicode
   spaces (NBSP, U+2028, U+3000, …), so a ported `\s` becomes the explicit
   RE2 set, never JS `\s`. The 5 production patterns
   (config/apps, expoimport history, upload manifest key, log redaction,
   signing-key AWS id) translate pattern-by-pattern with a golden table each;
-  do not add the `u` flag by reflex. Replacement strings differ too: Go
+  do not add the `u` flag by reflex, and never combine `i`+`u` on a
+  pattern containing `\w` without the Kelvin/long-s rows below.
+  Replacement strings differ too: Go
   `$1`/`${name}` vs JS `$&`/`$$` rules. *Verify:* `golden` per pattern incl.
-  non-ASCII digits/letters; `lint` inventory of regex literals in ported code.
+  non-ASCII digits/letters and U+212A/U+017F against any `\w`;
+  `lint` inventory of regex literals in ported code.
 - **Rule:** URL escaping has three different Go functions and they are not
   interchangeable: `url.QueryEscape` (space→`+`), `url.PathEscape`
   (space→`%20`, segment mode), and `url.URL.String()` re-encoding of parsed
@@ -321,7 +331,8 @@ is a later stage, behind the judge.
   whose output is byte-identical to Go's, not by `JSON.stringify` on an
   ad-hoc object. Decoding strictness matches the Go call site
   (`DisallowUnknownFields`, duplicate-key handling per the decoding
-  rule below — last value for scalars, merge for struct/map targets,
+  rule below — last value for scalars except JSON `null`, which is a
+  no-op on non-pointer targets, merge for struct/map targets,
   not a blanket last-wins — number-into-interface as float64
   vs `UseNumber`). *Why:* one byte of
   difference invalidates signatures; one leniency difference accepts
@@ -334,18 +345,46 @@ is a later stage, behind the judge.
   value for scalar fields but **merges** into the same struct/map
   target across occurrences (a second occurrence of a struct-valued key
   overwrites only the fields it carries, and map entries from the first
-  occurrence survive; a slice-valued key is instead reset and refilled
-  by the second occurrence);
+  occurrence survive; a slice-valued key has its length reset and is
+  refilled by the second occurrence — but see (e), the refill reuses
+  the backing array);
   (c) leaves absent fields at their pre-populated values when decoding
-  into a non-zero struct. A ported decoder (or a per-endpoint field
-  mapper) must reproduce all three where the Go call site relies on
+  into a non-zero struct;
+  (d) treats JSON **`null` as a no-op on non-pointer targets**: `null`
+  into a string/number/bool (or struct) field leaves the current value
+  untouched, so `{"a":1,"a":null}` decodes `a` as 1, not 0, and a
+  `null` member does not clear a pre-populated field. `null` only
+  writes where the target can hold nil — pointer, slice, map,
+  interface, `[]byte` — and there it sets nil, clearing any earlier
+  duplicate or pre-populated value. (A type implementing
+  `UnmarshalJSON` is instead *called* with `null`; none exists in MIT
+  production code at the pin, re-check at sync.) A decoder that maps
+  `null` to a zero value or `undefined` silently diverges on exactly
+  the duplicate-key and pre-populated cases above;
+  (e) **reuses slice backing storage**: decoding a JSON array into a
+  slice resets its length and refills element by element *in place*
+  up to the existing capacity, so existing elements are decoded into,
+  not replaced. For struct (or map) elements, fields/entries the new
+  element does not carry **survive from the previous contents** — this
+  applies both to a pre-populated slice passed to the decoder and to
+  the second occurrence of a duplicate slice-valued key, whose
+  elements merge into the first occurrence's elements field-wise.
+  Scalar elements are overwritten (subject to the `null` no-op in
+  (d)); elements beyond the new length are dropped by the length
+  reset, and growth past capacity allocates fresh zero elements.
+  A ported decoder (or a per-endpoint field
+  mapper) must reproduce all five where the Go call site relies on
   them; `JSON.parse` silently implements none of them (last-wins whole
-  value, case-sensitive). Where strictness is a security boundary
+  value, case-sensitive, `null` overwrites, fresh arrays). Where
+  strictness is a security boundary
   (auth, signing inputs), record whether Go's leniency is preserved or
   deliberately diverged — never drift into either by accident.
   *Verify:* `golden`/`differential` decode table: case-variant keys,
   duplicate scalar keys, duplicate struct-valued keys with disjoint
-  fields, exact-vs-folded key collision.
+  fields, exact-vs-folded key collision, `null` after a value and
+  into pre-populated scalar vs pointer/slice/map fields, duplicate
+  slice-valued keys whose struct elements carry disjoint fields,
+  decode into a pre-populated slice of structs.
 
 - **Rule:** `json.RawMessage` (13 production uses) is preserved bytes, not a
   parsed value — but Go does not emit it verbatim. On marshal (top-level
@@ -787,7 +826,11 @@ must not be parsed; `error.name` equals the class name.
   `WithAudience`, no leeway option. What Go therefore accepts, beyond
   what it mints: any HMAC algorithm (`HS256`/`HS384`/`HS512` — `none`
   and asymmetric algorithms fail on key type), a token with **no `exp`
-  at all** (`exp`/`nbf`/`iat` are validated only when present), and any
+  at all** (`exp`/`nbf` are validated only when present; `iat` is not
+  validated at all on this path — the pinned jwt v5.3.1 validator
+  checks `iat` only when its `verifyIat` option is enabled, and the
+  `ParseWithClaims` call here does not enable it, so a future-dated
+  `iat` is accepted), and any
   `aud` at the library layer. Call sites add back only some of this:
   OAuth `AuthenticateMCPToken` manually requires exactly the resource
   audience and a present `exp` (`internal/oauth/token.go:290-296`);
@@ -804,9 +847,14 @@ must not be parsed; `error.name` equals the class name.
   failures. It breaks no token Go mints (HS256 with `exp` everywhere);
   a mixed deployment only diverges for tokens minted outside Go's
   minting path with the shared secret. Numeric-date claims are
-  seconds; fractional `exp` handling matches Go. *Verify:* `golden`
+  seconds; fractional `exp` handling matches Go. `iat` stays
+  unvalidated in the port for parity: a TS JWT library that validates
+  `iat` by default must have that check disabled, or the extra
+  rejection recorded as a further divergence — it must not slip in
+  unrecorded. *Verify:* `golden`
   token table (expired, missing exp, wrong aud, alg=none, HS384,
-  fractional exp) with Go-accepts/TS-rejects rows marked as the
+  fractional exp, future `iat` accepted) with Go-accepts/TS-rejects
+  rows marked as the
   recorded divergence; `differential` auth cases.
 - **Rule:** Password hashing is bcrypt at `DefaultCost`
   (`internal/crypto/password.go`): `$2a$` hashes and Go's errors are
@@ -899,8 +947,16 @@ and connection layer are ported.
   runner that cannot express this does not run migrations; migrations
   stay on the Go runner / CI until it can.
   *Verify:* `db-contract` apply-from-empty + re-run + out-of-order
-  cases; gate NO TRANSACTION list diff covering both the SQL
-  annotation and `AddMigrationNoTxContext` registrations.
+  cases; NO TRANSACTION inventory diff. Coverage today is partial and
+  must not be overstated: `scripts/porting/check-db-contract.mjs`
+  inventories only the 8 SQL `-- +goose NO TRANSACTION` annotations.
+  It does **not** yet inventory the Go registrations. Required
+  extension before any TS runner runs migrations (and before this
+  rule counts as gate-verified): the checker must also inventory
+  every `goose.AddMigrationContext` / `goose.AddMigrationNoTxContext`
+  registration (file, version, transactional vs no-transaction flag)
+  against the pin, so the full no-transaction set — 8 SQL + 1 Go
+  registration at the pin — is diffed, not just the SQL half.
 - **Rule:** The River job-queue schema is **not** part of the app
   migrations. River's tables are created by `rivermigrate` at client
   start (`internal/jobs/client.go:61`), under their own advisory lock,

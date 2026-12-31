@@ -57,19 +57,25 @@ An independent xhigh review reproduced false passes in the first judge
 version (absolute assertions absent, three wrong JSON fixtures, multipart
 normalization too permissive, key selection undetectable, fixture
 shrinkage undetectable, DB gate bypass via non-14-digit migration names,
-fail-open authorization contradiction). All of those are fixed above and
-covered by new mutations/self-tests. Review cost: 205,976 tokens.
+fail-open authorization contradiction). Those were addressed in a fix
+round covered by new mutations/self-tests. Review cost: 205,976 tokens.
+Note: the stage-2 adversarial re-review later found further false
+passes in the gate harnesses built on this judge (see
+`docs/porting/stage2.md`); the gate items below are therefore stated
+as local evidence with closure pending, not as closed.
 
 ## Remaining stage-1 gate items (block stage 2 fan-out, not this merge)
 
-1. ~~Seeded Go-vs-Go black-box run in CI~~ — **closed 2026-12-31.**
+1. Seeded Go-vs-Go black-box run — **local evidence 2026-12-31;
+   closure pending first CI execution and the stage-2 re-review
+   second fix round.**
    `scripts/judge/live.mjs` (+ Go `seed/`/`livekit/`) seeds two independent
    databases and local buckets deterministically (fixed ids/UUIDs/row and
    object timestamps, fixture signing keys `main` + `secondary` sealed via
    the production key-store path, fixed public `BASE_URL`, per-process
    caches, telemetry/device check-in disabled), proves the seeds identical
-   (DB rows modulo seed-volatile sealed-key ciphertexts and the first-admin
-   user id/hash; bucket objects exactly), boots two Go servers and runs the
+   (bucket objects exactly; DB rows modulo the complete
+   seed-normalization exclusion list below), boots two Go servers and runs the
    frozen 24-case sequence, then repeats from fresh state requiring
    identical per-case results (verdict, HTTP status, boundary-normalized
    body digest). Local evidence (Go 1.26.0, Postgres 16.4): 24/24 both
@@ -81,10 +87,29 @@ covered by new mutations/self-tests. Review cost: 205,976 tokens.
    the 204 case now pins `Content-Type: text/plain; charset=utf-8`, set by
    `http.Error` before `WriteHeader(204)` and kept by net/http while the
    body is suppressed. Wired into CI as the `live-judge` job
-   (Postgres 16-alpine service); the port replaces one Go instance when it
-   exists. Limits: local bucket storage only.
-2. ~~Stateful judge sequences with negative controls~~ — **closed
-   2026-12-31.** DB rows and bucket objects compared per step.
+   (Postgres 16-alpine service), **not yet executed in CI**; the port
+   replaces one Go instance when it exists. Limits: local bucket
+   storage only; all evidence above is a local run.
+   Seed-normalization exclusions (complete list — every other value
+   in every table is compared exactly; excluded values are replaced
+   by shape-checked markers, so the value itself is not compared):
+   (i) sealed signing keys in `apps` (main + additional keys) are
+   compared by SHA-256 of the *decrypted* PEM, not by ciphertext;
+   (ii) `users` rows: `id`, `password_hash`, `created_at`,
+   `updated_at`, `last_connected_at` (email, admin/enabled flags and
+   session version compare exactly); (iii) `server_instance` rows
+   created at boot: `id`, `instance_id`, `created_at`, `updated_at`,
+   `last_seen_at`, `heartbeat_at`; (iv) River bookkeeping tables
+   (`river_leader`, `river_migration`, `river_queue`, `river_job`,
+   `river_notification`): `created_at`, `updated_at`, `elected_at`,
+   `expires_at`, `paused_at`, `scheduled_at`, `attempted_at`,
+   `finalized_at`, and `leader_id` (names, versions, lines, metadata
+   and pause state compare exactly). The same normalization applies
+   to the post-boot snapshot comparison.
+2. Stateful judge sequences with negative controls — **local
+   evidence 2026-12-31; closure pending first CI execution and the
+   stage-2 re-review second fix round.** DB rows and bucket objects
+   compared per step.
    (a) Rollout promotion failure rolls back (`scripts/judge/stateful/`):
    trigger fails the rollout-row delete after the channel repoint executed
    inside the promotion transaction; state byte-identical afterwards, then
@@ -92,39 +117,65 @@ covered by new mutations/self-tests. Review cost: 205,976 tokens.
    rollout tables change). Per-update rollout finish judged the same way
    across both platform rows. Negative control: simulated partial
    promotion is detected by the same comparison.
-   (b) Transient publish-verification failure: unreadable `expoConfig.json`
-   classifies `ErrExpoConfigUnreadable`; upload and row untouched, update
-   invisible (`GetLatestUpdate` still returns the previous one), retry
-   after recovery publishes it.
-   (c) Unauthorized publish, zero side effects (`live.mjs`): 9 attempts
-   across `requestUploadUrl`/`markUpdateAsUploaded`/`rollback`/`republish`/
-   `uploadLocalFile` with no/wrong/revoked/cross-app credentials all answer
-   401 with zero DB-row (all public tables) and zero bucket-object change;
-   valid key + garbage upload token answers 403 (guard cannot resolve a
-   branch from the token — observed live, not the handler's 400) and
-   changes only the key's `last_used_at` auth touch. Authorized control
-   publishes end-to-end and becomes the served manifest, proving the
-   snapshot comparison can go red. Limits: one transient sentinel
-   exercised (`ErrExpoConfigUnreadable`); telemetry/device check-in writes
-   disabled and out of scope.
-3. ~~Postgres-backed verification in CI~~ **Done 2026-12-31**
-   (`scripts/porting/postgres-contract/`, CI
-   `.github/workflows/postgres-contract.yml`): apply + replay, catalog
+   (b) Transient publish failure, exercised at two distinct points:
+   a staged-acceptance failure (a directory where the accepted
+   `expoConfig.json` belongs, so `AcceptUploads` cannot copy the
+   staged file into place) and the deployment service's
+   verification-failure branch (unreadable `expoConfig.json`
+   classifies `ErrExpoConfigUnreadable`). In the acceptance case
+   state is not untouched:
+   exactly one accepted object (`metadata.json`) appears in the
+   bucket and `runtime_versions.updated_at` may move; both are
+   pinned exactly, every staged upload is retained byte-identical,
+   and the update stays invisible through the real manifest-serving
+   read path (`GetLatestUpdateForClient` over the cached rollout
+   envelope, checked cached and after cache clear — not the separate
+   repository `GetLatestUpdate`). A premature-check mutation proves
+   the invisibility assertion can go red; retry after recovery
+   publishes the same staged upload and invalidates the cached
+   envelope.
+   (c) Unauthorized publish, zero side effects (`live.mjs`): 25
+   attempts — 5 routes (`requestUploadUrl`/`markUpdateAsUploaded`/
+   `rollback`/`republish`/`uploadLocalFile`) x 5 bad credential
+   kinds (none, wrong, revoked, other app's key, valid key on the
+   other app's path), each attempt individually bracketed by its own
+   snapshot — all answer 401 with zero DB-row (all public tables)
+   and zero bucket-object change; valid key + garbage upload token
+   answers 403 (guard cannot resolve a branch from the token —
+   observed live, not the handler's 400) and changes only the key's
+   own `last_used_at` auth touch, checked field by field.
+   Authorized control publishes end-to-end and becomes the served
+   manifest, proving the snapshot comparison can go red. Limits: one
+   transient sentinel exercised (`ErrExpoConfigUnreadable`);
+   telemetry/device check-in writes disabled and out of scope.
+3. Postgres-backed verification — **local evidence 2026-12-31;
+   closure pending first CI execution and the stage-2 re-review
+   second fix round** (`scripts/porting/postgres-contract/`, CI
+   `.github/workflows/postgres-contract.yml` wired but not yet run):
+   apply + replay, catalog
    snapshot, seeded upgrade, rollback, lock contention, driver type
-   round-trips, transaction-pooler checks — 53/53 locally on PG 16.4 +
-   PgBouncer 1.22 after D4-review strengthening (exact applied sets,
+   round-trips, transaction-pooler checks — 53/53 in the round-1
+   local run on PG 16.4 +
+   PgBouncer 1.22 after D4-review strengthening (exact applied sets
+   asserted after both concurrent-migration race outcomes,
    blocker-graph deadlock proof, compelled pooler backend
-   reassignment, exclusive DB ownership; mutation controls red). Measured upstream defect: concurrent migrators
-   deadlock (blocking advisory lock vs CREATE INDEX CONCURRENTLY),
-   resolved only by the 5-minute lock timeout; see
+   reassignment, ownership-checked disposable databases; mutation
+   controls run locally and red — they are not committed as a
+   suite, and not every review mutation was re-executed).
+   Measured upstream defect: concurrent migrators
+   deadlock (blocking advisory lock vs CREATE INDEX CONCURRENTLY);
+   the harness simulates the 5-minute lock timeout by terminating
+   the waiter's backend rather than observing it fire; see
    `docs/porting/spikes/db-connection.md` §7. Supavisor/Hyperdrive
    deployed smokes remain runtime-stage verification.
 4. Edge streaming proof: bounded-memory hashing strategy **designed and
-   locally measured 2026-12-31** (`docs/porting/spikes/streaming-bounded-memory.md`,
+   locally measured 2026-12-31, not decided** (PORTING.md D-9
+   unresolved) (`docs/porting/spikes/streaming-bounded-memory.md`,
    `scripts/porting/spike-bounded-hash.mjs`: pure-TS incremental
    SHA-256+MD5, 11/11 checks incl. pre-aborted/stalled abort
-   rejection and bounded abort latency on a 12 MiB chunk; RSS delta
-   is corroboration, the bound is structural). Real HTTP-to-storage path with slow consumers,
+   rejection and bounded abort latency on a 12 MiB chunk; the RSS
+   delta is a historical local measurement, not an enforced bound —
+   no test asserts a memory ceiling). Real HTTP-to-storage path with slow consumers,
    cancellation, and peak-memory measurement per deployed edge runtime
    is still unproven. Edge feasibility stays explicitly unresolved
    until then.
