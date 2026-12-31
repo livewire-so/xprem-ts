@@ -179,3 +179,195 @@ test("Errorf wraps %w operands as causes", () => {
   assert.equal(sprintf("%#v", wrapped),
     '&fmt.wrapError{msg:"wrap: boom", err:&errors.errorString{s:"boom"}}');
 });
+
+// Golden vectors below are measured against Go's fmt (tools/go/bin/go)
+// for the stage5 S2 adversarial-review findings.
+
+test("verbs recurse into composite elements, keys, and fields", () => {
+  assert.equal(sprintf("%s", ["a", "b"]), "[a b]");
+  assert.equal(sprintf("%d", [1, 2]), "[1 2]");
+  assert.equal(sprintf("%q", ["a", "b"]), '["a" "b"]');
+  assert.equal(sprintf("%z", { a: 1 }), "map[%!z(string=a):%!z(int=1)]");
+  assert.equal(sprintf("%s", { a: "x" }), "map[a:x]");
+  assert.equal(sprintf("%d", { a: 1 }), "map[%!d(string=a):1]");
+  assert.equal(sprintf("%q", { a: "x" }), 'map["a":"x"]');
+  const p = new Point(1, 2, "a");
+  assert.equal(sprintf("%s", p), "{%!s(int=1) %!s(int=2) a}");
+  assert.equal(sprintf("%d", p), "{1 2 %!d(string=a)}");
+  assert.equal(sprintf("%q", p), "{'\\x01' '\\x02' \"a\"}");
+  assert.equal(sprintf("%s", [1, 2]), "[%!s(int=1) %!s(int=2)]");
+  assert.equal(sprintf("%d", ["a", "b"]), "[%!d(string=a) %!d(string=b)]");
+  assert.equal(sprintf("%q", [97, 98]), "['a' 'b']");
+  assert.equal(sprintf("%z", [1, 2]), "[%!z(int=1) %!z(int=2)]");
+  assert.equal(sprintf("%s", [["a"], ["b", "c"]]), "[[a] [b c]]");
+  assert.equal(sprintf("%d", new Uint8Array([1, 2])), "[1 2]");
+  assert.equal(sprintf("%z", new Uint8Array([1, 2])),
+    "[%!z(uint8=1) %!z(uint8=2)]");
+  assert.equal(sprintf("%q", [new Uint8Array([0x68, 0x69])]), '["hi"]');
+  assert.equal(sprintf("%5s", ["a", "bb"]), "[    a    bb]");
+  assert.equal(sprintf("%.1s", ["abc", "de"]), "[a d]");
+  assert.equal(sprintf("%+d", [1, -2]), "[+1 -2]");
+  assert.equal(sprintf("%#q", ["a", "b"]), "[`a` `b`]");
+  assert.equal(sprintf("%s", [new Error("boom")]), "[boom]");
+  assert.equal(sprintf("%q", [new Error("boom")]), '["boom"]');
+  assert.equal(sprintf("%s", [null, "a"]), "[<nil> a]");
+  assert.equal(sprintf("%d", [null, 1]), "[<nil> 1]");
+  assert.equal(sprintf("%q", [null]), "[<nil>]");
+  assert.equal(sprintf("%5s", [null]), "[<nil>]");
+  assert.equal(sprintf("%d", new Error("boom")), "&{%!d(string=boom)}");
+  assert.equal(sprintf("%z", [new Error("boom")]),
+    "[%!z(*errors.errorString=&{boom})]");
+});
+
+test("% .[n]verb grammar: precision index positions", () => {
+  assert.equal(sprintf("%.[2]d", 10, 20), "20");
+  assert.equal(sprintf("%.[1]d|%d", 10, 20, 30), "10|20");
+  assert.equal(sprintf("%5.[2]d|%d", 10, 42, 9), "   42|9");
+  assert.equal(sprintf("%[2].3d|%d", 10, 20, 30), "%!d(BADINDEX)|20");
+  assert.equal(sprintf("%[1].[2]*s", "hello", 2), "%!s(BADINDEX)");
+  assert.equal(sprintf("%[3].*d|%d", 10, 2, 42, 7), "%!d(BADINDEX)|7");
+  assert.equal(sprintf("%[1].*s|%s", "hello", 2, "x"),
+    "%!(BADPREC)%!s(BADINDEX)|%!s(int=2)");
+  assert.equal(sprintf("%.*[2]d", 3, 42), "042");
+  assert.equal(sprintf("%[2]*.[3]d|%d", 42, 5, 7, 9), "    7|9");
+  assert.equal(sprintf("%.[2]*s|%s", "hello", 2, "x"), "x|%!s(MISSING)");
+  assert.equal(sprintf("%.[2]*[1]s|%s", "hello", 2, "x"), "he|%!s(int=2)");
+  assert.equal(sprintf("%.[9]d|%d", 10, 20), "%!d(BADINDEX)|10");
+  assert.equal(sprintf("%[9]*d|%d|%d", 10, 20, 30), "%!d(BADINDEX)|20|30");
+  assert.equal(sprintf("%.[2]5d|%d", 10, 20, 30), "00020|30");
+});
+
+test("%q of an error quotes its message", () => {
+  assert.equal(sprintf("%q", new Error("boom")), '"boom"');
+  assert.equal(sprintf("%#q", new Error("boom")), "`boom`");
+  assert.equal(sprintf("%.2q", new Error("boom")), '"bo"');
+  assert.equal(sprintf("%+q", new Error("héllo")), '"h\\u00e9llo"');
+  assert.equal(sprintf("%5q", new Error("hi")), ' "hi"');
+  assert.equal(sprintf("%#q", new Error("a`b")), '"a`b"');
+});
+
+test("%q of []byte escapes invalid UTF-8 as \\xNN", () => {
+  const invalid = new Uint8Array([0xff, 0xfe, 0x61]);
+  assert.equal(sprintf("%q", invalid), '"\\xff\\xfea"');
+  assert.equal(sprintf("%.2q", invalid), '"\\xff\\xfe"');
+  assert.equal(sprintf("%.1q", invalid), '"\\xff"');
+  assert.equal(sprintf("%#q", new Uint8Array([0xff, 0x61])), '"\\xffa"');
+  const eacute = new TextEncoder().encode("éllo");
+  assert.equal(sprintf("%.1q", eacute), '"é"');
+  assert.equal(sprintf("%.2q", eacute), '"él"');
+  assert.equal(sprintf("%+q", new TextEncoder().encode("hé")), '"h\\u00e9"');
+  assert.equal(sprintf("%q", new Uint8Array([0x00, 0x1f, 0x7f])),
+    '"\\x00\\x1f\\x7f"');
+});
+
+test("map keys sort bytewise over UTF-8", () => {
+  const m = { "\u{10000}": 1, "\ue000": 2, z: 3 };
+  assert.equal(sprintf("%v", m), "map[z:3 \ue000:2 \u{10000}:1]");
+  assert.equal(sprintf("%#v", { "\u{10000}": 1, "\ue000": 2 }),
+    'map[string]int{"\\ue000":2, "\u{10000}":1}');
+});
+
+test("%#v width and precision reach map keys and []byte elements", () => {
+  assert.equal(sprintf("%#8v", { a: 1 }), 'map[string]int{     "a":       1}');
+  assert.equal(sprintf("%#.3v", { hello: 42 }), 'map[string]int{"hel":042}');
+  assert.equal(sprintf("%#5v", new Uint8Array([1, 255])),
+    "[]byte{  0x1,  0xff}");
+  assert.equal(sprintf("%#.3v", new Uint8Array([1, 255])),
+    "[]byte{0x001, 0x0ff}");
+  assert.equal(sprintf("%#08v", new Uint8Array([1, 255])),
+    "[]byte{0x00000001, 0x000000ff}");
+  assert.equal(sprintf("%#08.3v", new Uint8Array([1, 255])),
+    "[]byte{   0x001,    0x0ff}");
+  assert.equal(sprintf("%#.0v", new Uint8Array([0, 1])), "[]byte{, 0x1}");
+  assert.equal(sprintf("%#10v", new Error("boom")),
+    '&errors.errorString{s:    "boom"}');
+  assert.equal(sprintf("%#.2v", new Error("boom")),
+    '&errors.errorString{s:"bo"}');
+  // A nested []byte is []uint8 in Go's %#v, the alias is top-level only.
+  assert.equal(sprintf("%#v", [new Uint8Array([1, 2])]),
+    "[][]uint8{[]uint8{0x1, 0x2}}");
+});
+
+class PathError extends PortError {
+  path: string;
+  code2: number;
+  constructor(path: string, code2: number) {
+    super("my: " + path);
+    this.path = path;
+    this.code2 = code2;
+  }
+}
+
+test("EXTRA nil, %T inference matches %#v, wrap and typed error names", () => {
+  assert.equal(sprintf("%d", 1, null), "1%!(EXTRA <nil>)");
+  assert.equal(sprintf("x", null, null), "x%!(EXTRA <nil>, <nil>)");
+  assert.equal(sprintf("x", [1, 2]), "x%!(EXTRA []int=[1 2])");
+  assert.equal(sprintf("%T", [1, 2]), "[]int");
+  assert.equal(sprintf("%T", []), "[]interface {}");
+  assert.equal(sprintf("%T", { a: 1 }), "map[string]int");
+  assert.equal(sprintf("%T", {}), "map[string]interface {}");
+  assert.equal(sprintf("%T", [[1]]), "[][]int");
+  assert.equal(sprintf("%T", [{ a: 1 }]), "[]map[string]int");
+  assert.equal(sprintf("%T", { a: [1] }), "map[string][]int");
+  assert.equal(sprintf("%T", [new Uint8Array([1])]), "[][]uint8");
+  assert.equal(sprintf("%T", [1, "a"]), "[]interface {}");
+  const wrapped = errorf("w: %w", new Error("boom"));
+  assert.equal(sprintf("%T", wrapped), "*fmt.wrapError");
+  const multi = errorf("%w %w", new Error("a"), new Error("b"));
+  assert.equal(sprintf("%T", multi), "*fmt.wrapErrors");
+  assert.equal(sprintf("%#v", multi),
+    '&fmt.wrapErrors{msg:"a b", errs:[]error{' +
+      '&errors.errorString{s:"a"}, &errors.errorString{s:"b"}}}');
+  const badWrap = errorf("bad %w", "x");
+  assert.equal(sprintf("%T", badWrap), "*fmt.wrapError");
+  assert.equal(sprintf("%#v", badWrap),
+    '&fmt.wrapError{msg:"bad %!w(string=x)", err:error(nil)}');
+  const typed = new PathError("p", 3);
+  assert.equal(sprintf("%T", typed), "*PathError");
+  assert.equal(sprintf("%#v", typed), '&PathError{path:"p", code2:3}');
+  assert.equal(sprintf("%v", typed), "my: p");
+  assert.equal(sprintf("%d", typed), "&{%!d(string=p) 3}");
+});
+
+test("%[n]% leaves the next implicit operand at args[n-1]", () => {
+  assert.equal(sprintf("%[2]%|%d", 10, 20, 30), "%|20");
+  assert.equal(sprintf("%[1]%|%d", 10, 20), "%|10");
+  assert.equal(sprintf("%[3]%|%d", 10, 20, 30, 40), "%|30");
+  assert.equal(sprintf("%[9]%|%d", 10, 20), "%|10");
+  assert.equal(sprintf("%d|%[9]%|%d", 10, 20, 30), "10|%|20");
+  assert.equal(sprintf("%[2]%", 10, 20, 30), "%");
+});
+
+test("bad-verb and sharp/plus/space flag handling", () => {
+  assert.equal(sprintf("%+s", 42), "%!s(int=+42)");
+  assert.equal(sprintf("%+z", 1.5), "%!z(float64=+1.5)");
+  assert.equal(sprintf("%#d", "hi"), "%!d(string=hi)");
+  assert.equal(sprintf("%#z", "hi"), "%!z(string=hi)");
+  assert.equal(sprintf("%#s", 42), "%!s(int=42)");
+  assert.equal(sprintf("%#08.3v", 42), "     042");
+  assert.equal(sprintf("%#08v", 42), "00000042");
+  assert.equal(sprintf("%#08v", "hi"), '0000"hi"');
+  assert.equal(sprintf("%# v", 42), " 42");
+  assert.equal(sprintf("%# v", "hi"), '"hi"');
+  assert.equal(sprintf("%# v", [1, 2]), "[]int{ 1,  2}");
+  assert.equal(sprintf("%+v", 42), "42");
+  assert.equal(sprintf("%8w", new Error("boom")),
+    "%!w(*errors.errorString=&{    boom})");
+  assert.equal(sprintf("%-8w", new Error("boom")),
+    "%!w(*errors.errorString=&{boom    })");
+  assert.equal(sprintf("%#w", new Error("boom")),
+    '%!w(*errors.errorString=&errors.errorString{s:"boom"})');
+  assert.equal(sprintf("%+w", new Error("boom")),
+    "%!w(*errors.errorString=&{s:boom})");
+  assert.equal(sprintf("%#w", "x"), '%!w(string="x")');
+  assert.equal(errorf("%8w", new Error("boom")).message, "    boom");
+  const sharpWrap = errorf("%#w", new Error("boom"));
+  assert.equal(sharpWrap.message,
+    '&%!w(errors.errorString=errors.errorString{s:"boom"})');
+  assert.equal(errorsIs(sharpWrap, sharpWrap.causes[0]), true);
+  assert.equal(sprintf("%T", sharpWrap), "*fmt.wrapError");
+  assert.equal(errorf("%#8w", new Error("boom")).message,
+    '&%!w(errors.errorString=errors.errorString{s:  "boom"})');
+  assert.equal(errorf("%#+w", new PathError("p", 3)).message,
+    '&%!w(PathError=PathError{path:"p", code2:3})');
+});
