@@ -49,6 +49,12 @@ export function isDashboardOrigin(origin: string): boolean {
   if (parsed.scheme === "" || parsed.host === "") {
     return false;
   }
+  // Only http(s) origins are browsers calling the dashboard; a
+  // file:// or extension origin naming localhost is not the dev
+  // server and gets no credentialed CORS grant.
+  if (parsed.scheme !== "http" && parsed.scheme !== "https") {
+    return false;
+  }
   const hostname = urlHostname(parsed.host);
   if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") {
     return true;

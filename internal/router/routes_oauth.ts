@@ -8,6 +8,8 @@
 // oauth package.
 
 import { newDashboardOnlyMiddleware } from "../middleware/auth_middleware.ts";
+import { newBodyLimitMiddleware } from "../middleware/body_limit_middleware.ts";
+import { newReadDeadlineMiddleware } from "../middleware/read_deadline_middleware.ts";
 import type {
   Handler,
   RequestScope,
@@ -22,6 +24,20 @@ export interface OAuthHandler {
   tokenHandler: Handler;
   authorizeHandler: Handler;
   consentHandler: Handler;
+}
+
+// Unauthenticated credential endpoints (dynamic registration, token
+// exchange) get a body bound and an arrival deadline, as /auth/*
+// does; Go bounds neither here, so this is a deliberate hardening
+// divergence. 256 KiB covers a registration document carrying a
+// JWKS; the authorize navigation is a GET and stays unbounded.
+export const maxOAuthBody = 256n << 10n;
+export const oauthReadDeadlineNs = 10n * 1_000_000_000n;
+
+function boundedCredentialHandler(handler: Handler): Handler {
+  return newReadDeadlineMiddleware(oauthReadDeadlineNs)(
+    newBodyLimitMiddleware(maxOAuthBody)(withCors(handler)),
+  );
 }
 
 export function withCors(handler: Handler): Handler {
@@ -75,11 +91,11 @@ export function registerOAuthRoutes(
     withCors(h.authorizationServerMetadataHandler),
   ).methods("GET", "OPTIONS");
 
-  r.handleFunc("/oauth/register", withCors(h.registerHandler)).methods(
-    "POST",
-    "OPTIONS",
-  );
-  r.handleFunc("/oauth/token", withCors(h.tokenHandler)).methods(
+  r.handleFunc(
+    "/oauth/register",
+    boundedCredentialHandler(h.registerHandler),
+  ).methods("POST", "OPTIONS");
+  r.handleFunc("/oauth/token", boundedCredentialHandler(h.tokenHandler)).methods(
     "POST",
     "OPTIONS",
   );

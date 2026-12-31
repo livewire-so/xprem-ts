@@ -90,3 +90,21 @@ test("no body passes through", async () => {
   );
   assert.equal(response.status, 204);
 });
+
+test("wrapped request drops the stale Content-Length", async () => {
+  let seen: string | null = "unset";
+  const next: Handler = async (request) => {
+    seen = request.headers.get("Content-Length");
+    await new Response(request.body).text();
+    return new Response(null, { status: 200 });
+  };
+  await newBodyLimitMiddleware(100n)(next)(
+    new Request("http://test/api/me", {
+      method: "POST",
+      body: "12345",
+      headers: { "Content-Length": "5" },
+    }),
+    newRequestScope({ path: "/api/me" }),
+  );
+  assert.equal(seen, null);
+});

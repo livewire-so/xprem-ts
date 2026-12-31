@@ -39,6 +39,12 @@ export function stripPrefix(prefix: string, next: Handler): Handler {
     request: Request,
     scope: RequestScope,
   ): Promise<Response> => {
+    // Boundary check: the mount routes already keep /prefixfoo out,
+    // but the strip itself must not turn /prefixfoo into /foo if it
+    // is ever reached another way.
+    if (scope.path !== prefix && !scope.path.startsWith(prefix + "/")) {
+      return httpNotFound();
+    }
     let p = trimPrefix(scope.path, prefix);
     if (p === scope.path) {
       return httpNotFound();

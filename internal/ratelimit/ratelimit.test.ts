@@ -275,18 +275,108 @@ test("an empty subject is not counted", async () => {
   );
 });
 
-test("an unreadable counter allows the request", async () => {
+test("an unreadable counter refuses the request", async () => {
+  // Hardening divergence from Go: a present-but-unparseable counter
+  // is corruption/tampering, not an outage, so it fails closed. A
+  // cache that cannot be reached at all still fails open (below).
   const limiter = newTestLimiter(1, 1);
   await limiter.cache.set(
     limiter.key(scopeLoginAccount, "axel@example.com"),
     "not-a-number",
     60,
   );
+  const decision = await limiter.checkLogin(
+    "axel@example.com",
+    addr("198.51.100.1"),
+  );
+  assert.equal(decision.allowed, false);
+  assert.equal(decision.retryAfterSeconds(), 900);
+});
+
+test("an unreachable cache allows the request", async () => {
+  const limiter = newTestLimiter(1, 1);
+  limiter.cache = {
+    ...limiter.cache,
+    async get() {
+      throw new Error("connection refused");
+    },
+  } as typeof limiter.cache;
   assert.equal(
     (await limiter.checkLogin("axel@example.com", addr("198.51.100.1")))
       .allowed,
     true,
   );
+});
+
+test("reserve admits exactly the limit under concurrency", async () => {
+  const limiter = newTestLimiter(10, 1000);
+  const ip = addr("198.51.100.1");
+  const decisions = await Promise.all(
+    Array.from({ length: 50 }, () =>
+      limiter.reserveLogin("axel@example.com", ip),
+    ),
+  );
+  assert.equal(decisions.filter((d) => d.allowed).length, 10);
+  assert.equal(decisions.filter((d) => !d.allowed).length, 40);
+});
+
+test("reserve over a corrupted counter refuses", async () => {
+  const limiter = newTestLimiter(10, 1000);
+  await limiter.cache.set(
+    limiter.key(scopeLoginAccount, "axel@example.com"),
+    "not-a-number",
+    60,
+  );
+  assert.equal(
+    (await limiter.reserveLogin("axel@example.com", addr("198.51.100.1")))
+      .allowed,
+    false,
+  );
+});
+
+test("ip spellings share one counter", async () => {
+  const limiter = newTestLimiter(100, 2);
+  await limiter.recordLoginFailure("a@example.com", addr("203.0.113.9"));
+  await limiter.recordLoginFailure(
+    "b@example.com",
+    addr("::ffff:203.0.113.9"),
+  );
+  assert.equal(
+    (await limiter.checkLogin("c@example.com", addr("203.0.113.9"))).allowed,
+    false,
+  );
+  const zoned = newTestLimiter(100, 1);
+  await zoned.recordLoginFailure("a@example.com", addr("fe80::1%eth0"));
+  assert.equal(
+    (await zoned.checkLogin("b@example.com", addr("fe80::1"))).allowed,
+    false,
+  );
+});
+
+test("an empty secret refuses to construct", () => {
+  setupConfig();
+  assert.throws(
+    () =>
+      new Limiter({
+        cache: new LocalCache({ version: "test" }),
+        secret: new Uint8Array(0),
+        windowNs: defaultWindowNs,
+        perAccount: 10,
+        perIp: 50,
+      }),
+    /empty HMAC secret/,
+  );
+});
+
+test("a failed reset does not fail the success", async () => {
+  const limiter = newTestLimiter(2, 100);
+  limiter.cache = {
+    ...limiter.cache,
+    async delete() {
+      throw new Error("connection refused");
+    },
+  } as typeof limiter.cache;
+  await limiter.recordLoginSuccess("axel@example.com");
 });
 
 test("new reads the defaults", () => {

@@ -148,3 +148,33 @@ test("admin middleware refuses member and anonymous, admits admin", async () => 
   );
   assert.equal(admin.status, 201);
 });
+
+test("empty bearer token is refused before the session service", async () => {
+  for (const header of ["Bearer ", "Bearer", "Basic abc"]) {
+    const { response, scope } = await runAuth((headers) => {
+      headers.set("Authorization", header);
+    });
+    assert.equal(response.status, 401, header);
+    assert.equal(scope, null, header);
+  }
+});
+
+test("cli credential for another app is refused", async () => {
+  const wrongApp: CliAuthService = {
+    async authenticateCliCredential() {
+      return { appId: "other-app", keyId: 0n, keyName: "" };
+    },
+  };
+  const response = await newAuthMiddleware(dashboardAuth, wrongApp)(
+    async () => new Response(null, { status: 200 }),
+  )(
+    new Request("http://test/api/apps/app-1/branches", {
+      headers: { "Use-Cli-Auth": "true", Authorization: "Bearer x" },
+    }),
+    newRequestScope({
+      path: "/api/apps/app-1/branches",
+      vars: { APP_ID: "app-1" },
+    }),
+  );
+  assert.equal(response.status, 401);
+});

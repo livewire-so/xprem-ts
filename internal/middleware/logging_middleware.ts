@@ -18,7 +18,6 @@ import {
   isConfigInitialized,
 } from "../../config/config.ts";
 import { formatDuration } from "../gostd/time.ts";
-import { equalFold } from "../gostd/strings.ts";
 import { systemClock } from "../types/clock.ts";
 import {
   httpError,
@@ -56,6 +55,98 @@ const clientIpHeaders: ReadonlySet<string> = new Set([
   "x-vercel-forwarded-for",
 ]);
 
+// Secret-bearing headers, always redacted. Go redacts the first three;
+// the rest are a deliberate hardening divergence: expo-session is the
+// CLI session secret helpers.GetAuth accepts, Cookie carries whatever
+// session a browser or proxy attached, and the API-key / auth-token
+// spellings are the same credential under other names. A header name
+// that merely contains a secret marker is redacted too -- log readers
+// lose a debugging field, never a credential.
+const secretHeaders: ReadonlySet<string> = new Set([
+  "authorization",
+  "x-expo-access-token",
+  "local-upload-token",
+  "expo-session",
+  "cookie",
+  "proxy-authorization",
+  "x-api-key",
+  "api-key",
+  "x-auth-token",
+  "x-access-token",
+  "x-session-token",
+  "x-csrf-token",
+  "x-xsrf-token",
+]);
+
+function isSecretHeader(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (secretHeaders.has(lower)) return true;
+  return (
+    lower.includes("token") ||
+    lower.includes("secret") ||
+    lower.includes("password") ||
+    lower.includes("credential") ||
+    lower.endsWith("-session") ||
+    lower === "session"
+  );
+}
+
+// Secret query parameters, masked wherever a raw target or query is
+// logged. The OAuth callback carries code/state, SSO and magic-link
+// flows carry token-shaped values, and a signed URL carries its
+// signature in the query; Go logs all of them verbatim, which puts
+// live credentials in the request log. Masking is a deliberate
+// hardening divergence: parameter names and the rest of the query
+// stay visible for debugging.
+const secretQueryParams: ReadonlySet<string> = new Set([
+  "code",
+  "state",
+  "token",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "client_secret",
+  "password",
+  "secret",
+  "signature",
+  "sig",
+  "api_key",
+  "apikey",
+  "auth",
+  "session",
+  "code_verifier",
+]);
+
+export function redactQueryString(rawQuery: string): string {
+  if (rawQuery === "") return rawQuery;
+  return rawQuery
+    .split("&")
+    .map((pair) => {
+      const eq = pair.indexOf("=");
+      const rawName = eq >= 0 ? pair.slice(0, eq) : pair;
+      let name = rawName;
+      try {
+        name = decodeURIComponent(rawName.replaceAll("+", " "));
+      } catch {
+        // An undecodable name is compared raw; it cannot spell a
+        // known secret parameter without decoding.
+      }
+      if (secretQueryParams.has(name.toLowerCase())) {
+        return rawName + "=REDACTED";
+      }
+      return pair;
+    })
+    .join("&");
+}
+
+// redactRequestUri masks the query half of a raw request target
+// (origin-form or absolute-form), leaving the path readable.
+export function redactRequestUri(uri: string): string {
+  const q = uri.indexOf("?");
+  if (q < 0) return uri;
+  return uri.slice(0, q + 1) + redactQueryString(uri.slice(q + 1));
+}
+
 // redactHeaders returns Go's http.Header map shape (canonical key -> values)
 // with credentials always redacted and client-IP headers redacted when
 // HIDE_IP_ADDRESS_IN_LOGS is on. Fetch Headers folds repeated lines with
@@ -70,11 +161,7 @@ export function redactHeaders(
   const redacted = new Map<string, string[]>();
   headers.forEach((value, key) => {
     const canonical = canonicalHeaderKey(key);
-    if (
-      equalFold(key, "Authorization") ||
-      equalFold(key, "X-Expo-Access-Token") ||
-      equalFold(key, "local-upload-token")
-    ) {
+    if (isSecretHeader(key)) {
       redacted.set(canonical, ["REDACTED"]);
     } else if (hideClientIp && clientIpHeaders.has(key.toLowerCase())) {
       redacted.set(canonical, ["REDACTED"]);
@@ -127,8 +214,11 @@ export function loggingMiddleware(next: Handler): Handler {
     const logger = scope.logger ?? configLogger();
     const clock = scope.clock ?? systemClock;
     const safeHeaders = redactHeaders(request.headers);
-    const requestUri = scope.rawTarget ?? scope.path +
-      (scope.rawQuery === "" ? "" : "?" + scope.rawQuery);
+    const requestUri = redactRequestUri(
+      scope.rawTarget ??
+        scope.path + (scope.rawQuery === "" ? "" : "?" + scope.rawQuery),
+    );
+    const safeQuery = redactQueryString(scope.rawQuery);
 
     // Telemetry ingestion fires on every app-background of every device;
     // logging each batch would drown the request log. Panic recovery
@@ -141,7 +231,7 @@ export function loggingMiddleware(next: Handler): Handler {
         "Started %s %s with query: %s and headers: %v",
         request.method,
         requestUri,
-        scope.rawQuery,
+        safeQuery,
         formatHeaderMap(safeHeaders),
       );
     }
@@ -153,7 +243,7 @@ export function loggingMiddleware(next: Handler): Handler {
         "Panic recovered during %s %s\nQuery: %s\nHeaders: %v\nError: %v\nStack Trace:\n%s",
         request.method,
         requestUri,
-        scope.rawQuery,
+        safeQuery,
         formatHeaderMap(safeHeaders),
         err instanceof Error ? err.message : String(err),
         err instanceof Error && err.stack ? err.stack : "",

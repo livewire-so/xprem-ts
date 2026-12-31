@@ -111,3 +111,74 @@ test("oauth middleware database outage is a bare 500", async () => {
   assert.equal(body.includes("connection refused"), false);
   assert.equal(body, "could not verify the account against the database\n");
 });
+
+test("oauth middleware refuses an expired token from the verifier", async () => {
+  const service: OAuthService = {
+    scopeMcp: "mcp",
+    resourceMetadataUrl: () => "https://ota.example.com/.well-known/x",
+    async authenticateMcpToken() {
+      return {
+        principal: {
+          userId: "user-1",
+          email: "a@b.c",
+          isAdmin: false,
+          sessionVersion: 0,
+        },
+        // Expired in 2001; the middleware must not trust the
+        // verifier to have checked.
+        expiresAtNs: 1_000_000_000_000_000_000n,
+      };
+    },
+  };
+  const response = await newOAuthMiddleware(service)(
+    async () => new Response(null, { status: 200 }),
+  )(
+    new Request("http://test/mcp", {
+      method: "POST",
+      headers: { Authorization: "Bearer stale-token" },
+    }),
+    newRequestScope({ path: "/mcp" }),
+  );
+  assert.equal(response.status, 401);
+  assert.equal(
+    (response.headers.get("WWW-Authenticate") ?? "").includes(
+      "invalid_token",
+    ),
+    true,
+  );
+});
+
+test("oauth middleware refuses an under-scoped token", async () => {
+  const service: OAuthService = {
+    scopeMcp: "mcp",
+    resourceMetadataUrl: () => "https://ota.example.com/.well-known/x",
+    async authenticateMcpToken() {
+      return {
+        principal: {
+          userId: "user-1",
+          email: "a@b.c",
+          isAdmin: false,
+          sessionVersion: 0,
+        },
+        expiresAtNs: 1_900_000_000_000_000_000n,
+        scopes: ["profile"],
+      };
+    },
+  };
+  const response = await newOAuthMiddleware(service)(
+    async () => new Response(null, { status: 200 }),
+  )(
+    new Request("http://test/mcp", {
+      method: "POST",
+      headers: { Authorization: "Bearer narrow-token" },
+    }),
+    newRequestScope({ path: "/mcp" }),
+  );
+  assert.equal(response.status, 403);
+  assert.equal(
+    (response.headers.get("WWW-Authenticate") ?? "").includes(
+      "insufficient_scope",
+    ),
+    true,
+  );
+});

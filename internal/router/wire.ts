@@ -32,6 +32,7 @@ import {
 import { PortError } from "../types/errors.ts";
 import {
   FailClosedRbacService,
+  type AppVisibilitySeam,
   type CliAccessPolicy,
   type RbacService,
 } from "./access_app.ts";
@@ -245,7 +246,10 @@ export interface AppContainer {
   observeExplorerHandler: ObserveExplorerHandler;
   observeErrorsHandler: ObserveErrorsHandler;
   identityHandler: IdentityHandler;
-  // ee/geoip.GetMiddleware: null when no geo middleware is configured.
+  // ee/geoip.GetMiddleware. The fail-closed default is installed
+  // whenever no real middleware is injected and decides per request
+  // from the environment, so this is null only if a caller builds
+  // the container by hand.
   geoMiddleware: MiddlewareFunc | null;
   // ee/observe middleware seams for the ingest subrouter.
   observeMiddleware: ObserveMiddlewareSeams;
@@ -283,19 +287,40 @@ export const failClosedApiKeyAccess: CliAccessPolicy = {
   },
 };
 
-// Fail-closed GeoIP middleware: when geo location is configured
-// (TRUST_GEOIP_HEADERS / MAXMIND_ACCOUNT_ID, the env names the MIT server
-// config catalog exposes) the rule cannot be evaluated here, so the
-// governed request is denied; unconfigured, there is no middleware, as in
-// Go where GetMiddleware returns nil.
+// geoConfigured reports whether the operator configured GeoIP in any
+// spelling. Detection is conservative on purpose: TRUST_GEOIP_HEADERS
+// counts as configured unless it is an explicit false spelling
+// (0/f/F/false/False/FALSE, strconv.ParseBool's false set), so
+// "True", "1", "yes" or a typo all count -- an operator who set the
+// variable meant to enable it, and reading only "true" would silently
+// drop the restriction. Either MAXMIND_* variable set counts too
+// (the catalog requires both together; one alone is a half-finished
+// configuration, not an absence of intent).
+export function geoConfigured(
+  getenv: (key: string) => string,
+): boolean {
+  const trust = getenv("TRUST_GEOIP_HEADERS").trim();
+  if (
+    trust !== "" &&
+    !["0", "f", "F", "false", "False", "FALSE"].includes(trust)
+  ) {
+    return true;
+  }
+  return (
+    getenv("MAXMIND_ACCOUNT_ID").trim() !== "" ||
+    getenv("MAXMIND_LICENSE_KEY").trim() !== ""
+  );
+}
+
+// Fail-closed GeoIP middleware: when geo location is configured the
+// rule cannot be evaluated here, so the governed request is denied;
+// unconfigured, requests pass, as in Go where GetMiddleware returns
+// nil and no middleware is installed.
 export function failClosedGeoMiddleware(): MiddlewareFunc {
   return (next: Handler): Handler =>
     async (request: Request, scope: RequestScope): Promise<Response> => {
       const getenv = scope.getenv ?? getEnv;
-      if (
-        getenv("TRUST_GEOIP_HEADERS") === "true" ||
-        getenv("MAXMIND_ACCOUNT_ID") !== ""
-      ) {
+      if (geoConfigured(getenv)) {
         return httpError(
           "GeoIP restrictions cannot be verified in this deployment",
           403,
@@ -348,6 +373,11 @@ const requiredMitParts = [
 
 export interface InitDependenciesDeps extends Partial<AppContainer> {
   cleanup?: () => Promise<void>;
+  // Evidence for the fail-closed RBAC stub's app-visibility decision
+  // (stateless/single-tenant deployments). Ignored when a real
+  // rbacService is injected. Without it, AnyViewer routes refuse
+  // dashboard principals: see FailClosedRbacService.
+  appVisibility?: AppVisibilitySeam;
 }
 
 // InitDependencies assembles the container. See the file header for what
@@ -355,7 +385,9 @@ export interface InitDependenciesDeps extends Partial<AppContainer> {
 export function initDependencies(
   deps: InitDependenciesDeps,
 ): [AppContainer, () => Promise<void>] {
-  const missing = requiredMitParts.filter((part) => deps[part] === undefined);
+  const missing = requiredMitParts.filter(
+    (part) => deps[part] === undefined || deps[part] === null,
+  );
   if (missing.length > 0) {
     throw new PortError(
       "router: InitDependencies missing injected parts (handlers/services " +
@@ -407,7 +439,9 @@ export function initDependencies(
         "getGrantSummaryHandler",
         "getMyPermissionsHandler",
       ]),
-    rbacService: deps.rbacService ?? new FailClosedRbacService(),
+    rbacService:
+      deps.rbacService ??
+      new FailClosedRbacService({ appVisibility: deps.appVisibility }),
     rollbackHandler: deps.rollbackHandler as RollbackHandler,
     rolloutHandler: deps.rolloutHandler as RolloutHandler,
     mcpHandler: deps.mcpHandler ?? null,
@@ -482,8 +516,14 @@ export function initDependencies(
         "deleteSchemaKeyHandler",
         "updateHealthHandler",
       ]),
+    // An explicitly null geoMiddleware is not an opt-out: the
+    // fail-closed middleware is installed anyway and decides per
+    // request from the environment, because "no middleware" plus a
+    // configured restriction is exactly the fail-open shape. When
+    // nothing is configured it passes every request, which is the
+    // Go nil-middleware behavior.
     geoMiddleware:
-      deps.geoMiddleware === undefined
+      deps.geoMiddleware === undefined || deps.geoMiddleware === null
         ? failClosedGeoMiddleware()
         : deps.geoMiddleware,
     observeMiddleware: deps.observeMiddleware ?? {

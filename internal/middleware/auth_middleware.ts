@@ -66,6 +66,12 @@ export function newAuthMiddleware(
         } catch (err) {
           return renderCliAuthError(err);
         }
+        // The credential must be for the app it was authenticated
+        // against; a service answering with another app's credential
+        // is refused here rather than trusted downstream.
+        if (credential.appId !== appId) {
+          return httpError("Error validating auth", 401);
+        }
         return next(request, withScope(scope, { cliAuth: credential }));
       }
       // Go helpers.GetBearerToken never errors (see helpers/auth.ts); the
@@ -76,6 +82,14 @@ export function newAuthMiddleware(
       const authHeader = request.headers.get("Authorization") ?? "";
       if (authHeader === "") {
         return httpError("No Authorization header provided", 401);
+      }
+      if (bearerToken === "") {
+        // "Bearer " with nothing after it, or a non-Bearer scheme:
+        // refuse here instead of handing an empty token to the
+        // session service. Go's equivalent branch is the dead
+        // GetBearerToken error above; this makes it reachable as a
+        // deliberate hardening divergence.
+        return httpError("Invalid Authorization header format", 401);
       }
       let principal: DashboardPrincipal;
       try {

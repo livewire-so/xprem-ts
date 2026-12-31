@@ -17,8 +17,17 @@
 // nil-limiter standalone functions below. The HMAC subject key is computed
 // synchronously with the gostd SHA-256 (D-9), so no cache lookup awaits a
 // hash.
+//
+// Hardening divergences from the Go original, deliberate and recorded
+// here: reserve* methods atomically increment-and-judge so concurrent
+// attempts cannot all pass a check-then-record gap; an unreadable
+// counter value fails closed instead of open; IP subjects are
+// normalized (4-in-6 unmapped, zone stripped) so one address cannot
+// split its counter across spellings; reset failures are swallowed
+// like record failures; an empty HMAC secret refuses to construct.
 
 import { getEnv } from "../../config/config.ts";
+import { PortError } from "../types/errors.ts";
 import type { Cache } from "../cache/cache.ts";
 import { bytesToHex, sha256 } from "../gostd/crypto_sha256.ts";
 import type { Addr } from "../gostd/net_netip.ts";
@@ -60,6 +69,14 @@ export class Decision {
   constructor(init?: Partial<Decision>) {
     if (init) Object.assign(this, init);
   }
+
+  // Retry-After header value in whole seconds, never below 1 on a
+  // refusal (handlers.RenderThrottled floors the same way; flooring
+  // here too keeps a zero-window limiter from emitting "0").
+  retryAfterSeconds(): number {
+    const seconds = Number(this.retryAfterNs / 1_000_000_000n);
+    return seconds < 1 ? 1 : seconds;
+  }
 }
 
 export interface LimiterOptions {
@@ -85,6 +102,15 @@ export class Limiter {
   perIp: number;
 
   constructor(options: LimiterOptions) {
+    if (options.secret.length === 0) {
+      // An empty HMAC key makes every subject key computable by
+      // anyone holding cache access, defeating the hashing. The
+      // server refuses to boot without JWT_SECRET; refuse here too
+      // rather than silently degrading.
+      throw new PortError(
+        "ratelimit: empty HMAC secret (JWT_SECRET is not set)",
+      );
+    }
     this.cache = options.cache;
     this.secret = options.secret;
     this.windowNs = options.windowNs;
@@ -182,6 +208,41 @@ export class Limiter {
     await this.recordIp(scopeOAuthRegister, ip, this.ipLimit());
   }
 
+  // Atomic-reservation forms of the checks above (see reserve). The
+  // login form reserves both counters; if the address reservation
+  // refuses after the account reservation consumed a slot, the slot
+  // stays consumed until the window expires or a success resets it --
+  // bounded over-counting under attack, never under-counting.
+  async reserveLogin(email: string, ip: Addr): Promise<Decision> {
+    const decision = await this.reserve(
+      scopeLoginAccount,
+      normalizeEmail(email),
+      this.accountLimit(),
+    );
+    if (!decision.allowed) return decision;
+    return this.reserveIp(scopeLoginIp, ip, this.ipLimit());
+  }
+
+  async reserveRefresh(ip: Addr): Promise<Decision> {
+    return this.reserveIp(scopeRefreshIp, ip, this.ipLimit());
+  }
+
+  async reservePasswordChange(userId: string): Promise<Decision> {
+    return this.reserve(scopePasswordChange, userId, this.accountLimit());
+  }
+
+  async reserveSsoCallback(ip: Addr): Promise<Decision> {
+    return this.reserveIp(scopeSsoCallbackIp, ip, this.ipLimit());
+  }
+
+  async reserveOAuthToken(ip: Addr): Promise<Decision> {
+    return this.reserveIp(scopeOAuthTokenIp, ip, this.ipLimit());
+  }
+
+  async reserveOAuthRegister(ip: Addr): Promise<Decision> {
+    return this.reserveIp(scopeOAuthRegister, ip, this.ipLimit());
+  }
+
   accountLimit(): number {
     return this.perAccount;
   }
@@ -190,15 +251,28 @@ export class Limiter {
     return this.perIp;
   }
 
+  // denied is the one refusal shape: same Retry-After whatever limit
+  // tripped, so the counters stay unobservable from outside.
+  private denied(scope: string): Decision {
+    trackAuthThrottled(scope);
+    const retryAfterNs =
+      this.windowNs > 0n ? this.windowNs : 1_000_000_000n;
+    return new Decision({ allowed: false, retryAfterNs });
+  }
+
   // check reads a counter without advancing it.
   //
-  // It fails OPEN. When the cache is unreachable Get returns an empty
-  // string, which parses to nothing and allows the request. The alternative
-  // locks every operator out of the dashboard for the duration of a Redis
-  // blip, which is a worse outcome than temporarily losing brute-force
-  // protection on a surface whose failures are still written to the audit
-  // log. This is Go's recorded behavior for this counter only; it is not
-  // an authorization check (PORTING.md section 12 does not govern it).
+  // Failure direction, split by what failed:
+  // - cache unreachable (get throws): fails OPEN, as Go does. The
+  //   alternative locks every operator out for a Redis blip, worse
+  //   than temporarily losing brute-force protection on a surface
+  //   whose failures still reach the audit log.
+  // - counter present but unparseable, or negative: fails CLOSED.
+  //   That is not an outage, it is corruption or tampering with the
+  //   counter itself; Go's Atoi error path allows the request, which
+  //   lets anyone who can write one bad value disable throttling for
+  //   that subject permanently. Refusing costs one subject's sign-ins
+  //   until the window expires; allowing costs the protection.
   async check(
     scope: string,
     subject: string,
@@ -207,17 +281,28 @@ export class Limiter {
     if (limit <= 0 || subject === "") {
       return new Decision({ allowed: true });
     }
-    let count: bigint;
+    let raw: string;
     try {
-      count = atoi(await this.cache.get(this.key(scope, subject)));
+      raw = await this.cache.get(this.key(scope, subject));
     } catch {
       return new Decision({ allowed: true });
+    }
+    if (raw === "") {
+      return new Decision({ allowed: true });
+    }
+    let count: bigint;
+    try {
+      count = atoi(raw);
+    } catch {
+      return this.denied(scope);
+    }
+    if (count < 0n) {
+      return this.denied(scope);
     }
     if (count < BigInt(limit)) {
       return new Decision({ allowed: true });
     }
-    trackAuthThrottled(scope);
-    return new Decision({ allowed: false, retryAfterNs: this.windowNs });
+    return this.denied(scope);
   }
 
   async record(scope: string, subject: string, limit: number): Promise<void> {
@@ -236,29 +321,95 @@ export class Limiter {
     }
   }
 
+  // reserve atomically advances the counter and judges the result:
+  // the attempt is allowed iff its own increment lands at or below
+  // the limit. This closes the check-then-record gap the split API
+  // leaves open -- N concurrent guesses can no longer all observe
+  // "below limit" before any of them records. Callers that verify a
+  // credential should reserve BEFORE verifying (the increment is the
+  // attempt's slot), then release on success via the record*Success
+  // reset for account scopes. Counting attempts rather than failures
+  // is the trade: a success consumes a slot until reset, which the
+  // account-scope reset already handles; IP scopes have no reset, so
+  // reserveIp is for endpoints where bounding attempts is the point
+  // (OAuth registration already counts successes).
+  //
+  // Failure direction matches check: cache unreachable fails open
+  // (availability), an unparseable counter fails closed (the incr
+  // itself errors on a non-integer value in both cache backends).
+  async reserve(
+    scope: string,
+    subject: string,
+    limit: number,
+  ): Promise<Decision> {
+    if (limit <= 0 || subject === "") {
+      return new Decision({ allowed: true });
+    }
+    let count: bigint;
+    try {
+      count = await this.cache.incr(
+        this.key(scope, subject),
+        Number(this.windowNs / 1_000_000_000n),
+      );
+    } catch (err) {
+      if (isNonIntegerCounterError(err)) {
+        return this.denied(scope);
+      }
+      return new Decision({ allowed: true });
+    }
+    if (count <= BigInt(limit)) {
+      return new Decision({ allowed: true });
+    }
+    return this.denied(scope);
+  }
+
   async reset(scope: string, subject: string): Promise<void> {
     if (subject === "") {
       return;
     }
-    await this.cache.delete(this.key(scope, subject));
+    try {
+      await this.cache.delete(this.key(scope, subject));
+    } catch {
+      // A failed reset leaves the counter to expire on schedule; it
+      // must not fail the successful sign-in that triggered it.
+    }
   }
 
   // checkIp and recordIp skip an address that did not parse. Folding every
   // unparseable address onto one shared key would let a single client
   // exhaust a counter that then blocks every other client whose address
   // also failed to parse, so an unknown address is simply not counted.
+  // The account counter still bounds guessing for login; IP-only
+  // scopes (refresh, OAuth) rely on the peer address parsing, which
+  // the entry layer guarantees for a real connection -- an
+  // unparseable peer there means a broken proxy chain, and counting
+  // it under a shared key would throttle every such client together.
   async checkIp(scope: string, ip: Addr, limit: number): Promise<Decision> {
-    if (!ip.isValid()) {
+    const subject = normalizeIpSubject(ip);
+    if (subject === null) {
       return new Decision({ allowed: true });
     }
-    return this.check(scope, ip.string(), limit);
+    return this.check(scope, subject, limit);
   }
 
   async recordIp(scope: string, ip: Addr, limit: number): Promise<void> {
-    if (!ip.isValid()) {
+    const subject = normalizeIpSubject(ip);
+    if (subject === null) {
       return;
     }
-    await this.record(scope, ip.string(), limit);
+    await this.record(scope, subject, limit);
+  }
+
+  async reserveIp(
+    scope: string,
+    ip: Addr,
+    limit: number,
+  ): Promise<Decision> {
+    const subject = normalizeIpSubject(ip);
+    if (subject === null) {
+      return new Decision({ allowed: true });
+    }
+    return this.reserve(scope, subject, limit);
   }
 
   // key derives the cache key for a subject.
@@ -292,6 +443,13 @@ export function newLimiter(cache: Cache): Limiter {
   });
 }
 
+// normalizeEmail must stay identical to repository.NormalizeEmail
+// (strings.ToLower(strings.TrimSpace(email))): the counter is keyed
+// on the same spelling the account lookup uses, so case/whitespace
+// variants of one account share a counter and distinct accounts
+// never merge. Plus-addressing and dots are NOT folded, because the
+// account lookup does not fold them either -- folding here alone
+// would let one account's failures throttle another's sign-ins.
 export function normalizeEmail(email: string): string {
   return toLower(trimSpace(email));
 }
@@ -440,4 +598,40 @@ export async function limiterRecordOAuthRegister(
 ): Promise<void> {
   if (limiter === null) return;
   await limiter.recordOAuthRegister(ip);
+}
+
+// normalizeIpSubject is the one spelling an address is counted under:
+// 4-in-6 unmapped to the IPv4 form and the zone stripped, so
+// ::ffff:203.0.113.9, 203.0.113.9 and fe80::1%eth0 / fe80::1 cannot
+// split one client's failures across counters. Null for an address
+// that did not parse (not counted, see checkIp).
+export function normalizeIpSubject(ip: Addr): string | null {
+  if (!ip.isValid()) return null;
+  return ip.unmap().withZone("").string();
+}
+
+// The cache backends error on incr over a non-integer value (Redis
+// INCR, and the local cache mirrors it); that error is corruption,
+// not an outage, so reserve fails closed on it alone.
+function isNonIntegerCounterError(err: unknown): boolean {
+  return (
+    err instanceof Error && err.message.includes("is not an integer")
+  );
+}
+
+export async function limiterReserveLogin(
+  limiter: Limiter | null,
+  email: string,
+  ip: Addr,
+): Promise<Decision> {
+  if (limiter === null) return new Decision({ allowed: true });
+  return limiter.reserveLogin(email, ip);
+}
+
+export async function limiterReserveOAuthRegister(
+  limiter: Limiter | null,
+  ip: Addr,
+): Promise<Decision> {
+  if (limiter === null) return new Decision({ allowed: true });
+  return limiter.reserveOAuthRegister(ip);
 }

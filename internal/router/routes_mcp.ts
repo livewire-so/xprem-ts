@@ -3,7 +3,9 @@
 // TODO(port): internal/mcp is not yet landed; McpHandler is the one method
 // this file registers, with the Go shape.
 
+import { newBodyLimitMiddleware } from "../middleware/body_limit_middleware.ts";
 import { newOAuthMiddleware } from "../middleware/oauth_middleware.ts";
+import { newReadDeadlineMiddleware } from "../middleware/read_deadline_middleware.ts";
 import type {
   Handler,
   MiddlewareFunc,
@@ -51,6 +53,14 @@ export function mcpCors(next: Handler): Handler {
 
 export const mcpCorsMiddleware: MiddlewareFunc = mcpCors;
 
+// A JSON-RPC message is small; 16 MiB (the publish bound) leaves room
+// for base64 tool arguments while keeping an unauthenticated sender
+// from streaming unboundedly into the auth check. The deadline bounds
+// arrival the same way /auth/* is bounded. Both are deliberate
+// hardening divergences from Go, which bounds neither here.
+export const maxMcpBody = 16n << 20n;
+export const mcpReadDeadlineNs = 30n * 1_000_000_000n;
+
 export function registerMcpRoutes(
   r: MuxRouter,
   container: AppContainer,
@@ -60,6 +70,10 @@ export function registerMcpRoutes(
   }
   const mcpRouter = r.pathPrefix("/mcp").subrouter();
   mcpRouter.use(mcpCors);
+  // Bound the body before authentication: a rejected request's body
+  // is cancelled unread instead of draining at the sender's pace.
+  mcpRouter.use(newReadDeadlineMiddleware(mcpReadDeadlineNs));
+  mcpRouter.use(newBodyLimitMiddleware(maxMcpBody));
   mcpRouter.use(newOAuthMiddleware(container.oauthService));
   // POST carries the JSON-RPC messages; the handler is stateless, so GET
   // and DELETE get a spec-compliant 405 from the SDK.

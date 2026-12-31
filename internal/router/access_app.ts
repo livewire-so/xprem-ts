@@ -80,11 +80,35 @@ export interface RbacService {
   requireAppVisible(): MiddlewareFunc;
 }
 
-// Fail-closed clean-room stub: permission routes refuse everyone, app
-// visibility refuses the unauthenticated and admits an authenticated
-// principal/credential only to AnyViewer routes (permission routes still
-// refuse). Injecting a real service replaces both decisions.
+// AppVisibilitySeam is the composition root's evidence that a dashboard
+// principal may see the app named by the route, for deployments where
+// membership is not per-app: a stateless/single-tenant community
+// deployment injects a seam that answers from its own configuration
+// (e.g. "the one configured app, for any signed-in account"). Without
+// a seam the stub has no evidence and refuses -- admitting every
+// authenticated account to every app (the previous behavior) is
+// fail-open in any multi-tenant database this stub might be pointed
+// at, and AnyViewer routes carry real data (branches, channels,
+// signing keys, API keys). Injecting a real RBAC service replaces the
+// decision entirely; the seam exists so single-tenant deployments keep
+// working by explicit assertion, not by default.
+export type AppVisibilitySeam = (
+  scope: RequestScope,
+  appId: string,
+) => Promise<boolean>;
+
+// Fail-closed clean-room stub: permission routes refuse everyone; app
+// visibility refuses unless the request carries verifiable evidence
+// for this app -- a CLI credential authenticated for exactly the
+// route's APP_ID, or a dashboard principal the injected visibility
+// seam vouches for.
 export class FailClosedRbacService implements RbacService {
+  private readonly appVisibility: AppVisibilitySeam | null;
+
+  constructor(options?: { appVisibility?: AppVisibilitySeam }) {
+    this.appVisibility = options?.appVisibility ?? null;
+  }
+
   requirePermission(_perm: Permission, _fallback: Fallback): MiddlewareFunc {
     return (_next: Handler): Handler =>
       async (): Promise<Response> =>
@@ -94,7 +118,35 @@ export class FailClosedRbacService implements RbacService {
   requireAppVisible(): MiddlewareFunc {
     return (next: Handler): Handler =>
       async (request: Request, scope: RequestScope): Promise<Response> => {
-        if (scope.principal === null && scope.cliAuth === null) {
+        const appId = scope.vars["APP_ID"] ?? "";
+        const credential = scope.cliAuth;
+        if (credential !== null) {
+          // A credential authenticated for a different app is no
+          // evidence for this one.
+          if (appId === "" || credential.appId !== appId) {
+            return httpError("This route requires a dashboard session", 403);
+          }
+          return next(request, scope);
+        }
+        if (scope.principal === null) {
+          return httpError("This route requires a dashboard session", 403);
+        }
+        if (this.appVisibility === null) {
+          return httpError(
+            "App visibility cannot be verified in this deployment",
+            403,
+          );
+        }
+        let visible: boolean;
+        try {
+          visible = await this.appVisibility(scope, appId);
+        } catch {
+          return httpError(
+            "App visibility cannot be verified in this deployment",
+            403,
+          );
+        }
+        if (!visible) {
           return httpError("This route requires a dashboard session", 403);
         }
         return next(request, scope);
@@ -212,19 +264,27 @@ export class AppGroup {
 
   // guard turns one AppAccess into the middleware that enforces it.
   guard(access: AppAccess): MiddlewareFunc {
-    let permission: MiddlewareFunc | null = null;
+    // A declaration carrying both a permission and adminOnly must
+    // satisfy both. Go's guard lets adminOnly replace the permission
+    // middleware; composing instead is a deliberate hardening
+    // divergence -- replacing would silently weaken a route that
+    // declared both, and no production route declares both, so the
+    // composition changes no current route's behavior.
+    const gates: MiddlewareFunc[] = [];
     if (access.perm !== noPermission) {
-      permission = this.rbacService.requirePermission(
-        access.perm,
-        access.fallback,
+      gates.push(
+        this.rbacService.requirePermission(access.perm, access.fallback),
       );
     }
     if (access.adminOnly) {
-      permission = newAdminMiddleware();
+      gates.push(newAdminMiddleware());
     }
 
     return (next: Handler): Handler => {
-      const gated = permission !== null ? permission(next) : next;
+      let gated = next;
+      for (let i = gates.length - 1; i >= 0; i--) {
+        gated = gates[i](gated);
+      }
       return async (
         request: Request,
         scope: RequestScope,

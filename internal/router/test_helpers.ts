@@ -192,6 +192,11 @@ export function makeContainer(
       "deleteUserHandler",
     ]),
     geoMiddleware: null,
+    // The test container models a single-tenant composition root:
+    // app visibility is asserted explicitly through the seam, the
+    // way a stateless deployment must. Tests for the no-seam refusal
+    // construct FailClosedRbacService directly.
+    appVisibility: async () => true,
     ...overrides,
   };
   const [container] = initDependencies(deps);

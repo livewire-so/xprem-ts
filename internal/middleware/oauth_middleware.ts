@@ -11,6 +11,7 @@
 // no challenge. Fail-closed: no token, no principal, no pass.
 
 import { errorsIs, PortError } from "../types/errors.ts";
+import { systemClock } from "../types/clock.ts";
 import {
   errAuthUnavailable,
   httpError,
@@ -27,7 +28,15 @@ export interface OAuthService {
   authenticateMcpToken(
     scope: RequestScope,
     token: string,
-  ): Promise<{ principal: DashboardPrincipal; expiresAtNs: bigint }>;
+  ): Promise<{
+    principal: DashboardPrincipal;
+    expiresAtNs: bigint;
+    // Scopes the token record carries. Optional only so a service
+    // that mints exactly scopeMcp need not repeat it; when present,
+    // the middleware checks scopeMcp against this list, not against
+    // the constant.
+    scopes?: string[];
+  }>;
   resourceMetadataUrl(): string;
   scopeMcp: string;
 }
@@ -48,7 +57,11 @@ export function newOAuthMiddleware(
     scope: RequestScope,
     token: string,
   ): Promise<TokenInfo> => {
-    let result: { principal: DashboardPrincipal; expiresAtNs: bigint };
+    let result: {
+      principal: DashboardPrincipal;
+      expiresAtNs: bigint;
+      scopes?: string[];
+    };
     try {
       result = await oauthService.authenticateMcpToken(scope, token);
     } catch (err) {
@@ -63,15 +76,17 @@ export function newOAuthMiddleware(
     }
     return {
       userId: result.principal.userId,
-      scopes: [oauthService.scopeMcp],
+      scopes: result.scopes ?? [oauthService.scopeMcp],
       expirationNs: result.expiresAtNs,
       extra: new Map([[principalExtraKey, result.principal]]),
     };
   };
   return (next: Handler): Handler =>
-    requireBearerToken(verifier, oauthService.resourceMetadataUrl())(
-      principalFromTokenInfo(next),
-    );
+    requireBearerToken(
+      verifier,
+      oauthService.resourceMetadataUrl(),
+      oauthService.scopeMcp,
+    )(principalFromTokenInfo(next));
 }
 
 type TokenVerifier = (
@@ -79,12 +94,19 @@ type TokenVerifier = (
   token: string,
 ) => Promise<TokenInfo>;
 
-// auth.RequireBearerToken, reduced to the contract above. The challenge
+// auth.RequireBearerToken, reduced to the contract above plus the two
+// checks the SDK applies to the verifier's TokenInfo and this port
+// must not drop: expiration and required scope. The verifier mints
+// both from the token record, so checking them here is defense in
+// depth against a verifier that returns a stale or under-scoped
+// TokenInfo -- the SDK is the last gate before the transport pins a
+// session to it. The challenge
 // shape is the SDK's: Bearer resource_metadata="...", and on an invalid
 // token the error description joins it.
 function requireBearerToken(
   verifier: TokenVerifier,
   resourceMetadataUrl: string,
+  requiredScope: string,
 ): MiddlewareFunc {
   return (next: Handler): Handler =>
     async (request: Request, scope: RequestScope): Promise<Response> => {
@@ -115,6 +137,25 @@ function requireBearerToken(
           err instanceof Error ? err.message : "Internal Server Error",
           500,
         );
+      }
+      const nowNs = (scope.clock ?? systemClock).nowWallNs();
+      if (info.expirationNs <= 0n || info.expirationNs <= nowNs) {
+        // An expired (or expiry-less) token is an invalid token, with
+        // the same challenge a verifier refusal carries.
+        const response = httpError("invalid token", 401);
+        response.headers.set(
+          "WWW-Authenticate",
+          `${challenge}, error="invalid_token", error_description="invalid token"`,
+        );
+        return response;
+      }
+      if (!info.scopes.includes(requiredScope)) {
+        const response = httpError("insufficient scope", 403);
+        response.headers.set(
+          "WWW-Authenticate",
+          `${challenge}, error="insufficient_scope", scope="${requiredScope}"`,
+        );
+        return response;
       }
       return next(request, withScope(scope, { tokenInfo: info }));
     };

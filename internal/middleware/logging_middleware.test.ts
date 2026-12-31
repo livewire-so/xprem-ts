@@ -206,3 +206,27 @@ test("redact peer addresses", () => {
       "Started GET /manifest?runtimeVersion=1.2.3.4\n",
   );
 });
+
+test("logging middleware redacts session headers and secret query params", async () => {
+  const { lines } = await runLogging(
+    async () => new Response(null, { status: 200 }),
+    "/oauth/authorize?code=authcode123&state=xyz&next=/dashboard",
+    {
+      "expo-session": "session-secret-value",
+      Cookie: "session=cookie-secret-value",
+      "X-Api-Key": "api-key-value",
+    },
+  );
+  const joined = lines.join("\n");
+  for (const secret of [
+    "session-secret-value",
+    "cookie-secret-value",
+    "api-key-value",
+    "authcode123",
+    "xyz",
+  ]) {
+    assert.equal(joined.includes(secret), false, secret);
+  }
+  assert.equal(joined.includes("code=REDACTED"), true);
+  assert.equal(joined.includes("next=/dashboard"), true);
+});

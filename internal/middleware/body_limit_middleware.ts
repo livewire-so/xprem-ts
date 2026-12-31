@@ -6,7 +6,12 @@
 // trips the outer one). The port transforms the request body stream the same
 // way: bytes up to the limit pass through, the read that crosses it errors.
 // The limit applies to the body as read, not to Content-Length, exactly as
-// in Go: an oversized declared length is not refused until read.
+// in Go: an oversized declared length is not refused until read. The
+// declared length is nevertheless dropped from the wrapped request: once
+// the body is a transformed stream, the original Content-Length no
+// longer describes it (it may exceed the limit the stream enforces),
+// and a downstream reader trusting the header over the stream would
+// wait for bytes that can never arrive.
 
 import { PortError } from "../types/errors.ts";
 import type { Handler, MiddlewareFunc, RequestScope } from "./http.ts";
@@ -39,12 +44,23 @@ export function newBodyLimitMiddleware(limit: bigint): MiddlewareFunc {
           },
         }),
       );
+      const headers = new Headers(request.headers);
+      headers.delete("Content-Length");
       const limitedRequest = new Request(request, {
         body: limited,
+        headers,
         // Node fetch requires duplex for stream bodies; other runtimes
         // ignore it.
         duplex: "half",
       } as RequestInit);
+      // Some runtimes re-derive Content-Length from the original
+      // request during construction; delete again on the result.
+      try {
+        limitedRequest.headers.delete("Content-Length");
+      } catch {
+        // Immutable headers on this runtime: the header copy above
+        // already omitted it where construction honors that.
+      }
       return next(limitedRequest, scope);
     };
 }

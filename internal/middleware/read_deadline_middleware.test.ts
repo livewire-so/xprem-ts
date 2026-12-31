@@ -76,3 +76,59 @@ test("read deadline is silent where it cannot apply", async () => {
   );
   assert.equal(response.status, 202);
 });
+
+test("read deadline cancels an unread body when the handler returns", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull() {},
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const next: Handler = async () => new Response(null, { status: 200 });
+  const response = await newReadDeadlineMiddleware(5_000_000_000n)(next)(
+    new Request("http://test/v1/logs", {
+      method: "POST",
+      body,
+      duplex: "half",
+    } as RequestInit),
+    newRequestScope({ path: "/v1/logs" }),
+  );
+  assert.equal(response.status, 200);
+  // Cancellation propagates asynchronously through the stream chain.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(cancelled, true);
+});
+
+test("read deadline does not accumulate abort listeners per chunk", async () => {
+  const { getEventListeners } = (await import("node:events")) as unknown as {
+    getEventListeners: (target: EventTarget, type: string) => unknown[];
+  };
+  let chunks = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks++;
+      if (chunks > 50) {
+        controller.close();
+      } else {
+        controller.enqueue(new TextEncoder().encode("x"));
+      }
+    },
+  });
+  let listenersDuringRead = -1;
+  const next: Handler = async (request, scope) => {
+    const text = await readAll(request);
+    assert.equal(text.length, 50);
+    listenersDuringRead = getEventListeners(scope.signal, "abort").length;
+    return new Response(null, { status: 200 });
+  };
+  await newReadDeadlineMiddleware(5_000_000_000n)(next)(
+    new Request("http://test/v1/logs", {
+      method: "POST",
+      body,
+      duplex: "half",
+    } as RequestInit),
+    newRequestScope({ path: "/v1/logs" }),
+  );
+  assert.equal(listenersDuringRead, 0);
+});

@@ -20,7 +20,11 @@ import type { Action, CliAccessPolicy } from "./access_app.ts";
 // policy, and the default policy (wire.ts) refuses, because API-key
 // restrictions configured in a shared database cannot be enforced by a
 // stub (PORTING.md section 12: API-key restrictions are not exempt).
-// KeyID 0 is stateless mode: no API key exists to carry access rules.
+// KeyID 0 is stateless mode: no API key exists to carry access rules,
+// so the policy is skipped -- but only after the credential's app is
+// re-checked against the route's APP_ID below. The skip is sound only
+// because stateless authentication itself is scoped to that one app;
+// a credential minted for another app must never ride the skip.
 export async function authorizeCliRequest(
   policy: CliAccessPolicy,
   request: Request,
@@ -31,6 +35,16 @@ export async function authorizeCliRequest(
 ): Promise<Response | null> {
   if (branchName === "") {
     return renderError(403, "This route requires a branch");
+  }
+  // Re-verify the credential was authenticated for the app this route
+  // names, whatever path produced it (auth middleware, publish guard,
+  // or a future caller). The policy judges restrictions for
+  // credential.appId; without this check a credential for app A could
+  // act on app B wherever the authenticating layer and the route
+  // disagree about which app was authenticated.
+  const routeAppId = scope.vars["APP_ID"] ?? "";
+  if (routeAppId === "" || credential.appId !== routeAppId) {
+    return renderError(403, "This credential is not valid for this app");
   }
   if (credential.keyId !== 0n) {
     try {

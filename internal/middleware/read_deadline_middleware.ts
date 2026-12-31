@@ -50,51 +50,73 @@ export function newReadDeadlineMiddleware(
       // response; unref where the runtime offers it.
       const maybeUnref = timeout as unknown as { unref?: () => void };
       maybeUnref.unref?.();
-      const bounded = request.body.pipeThrough(
-        new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, streamController) {
-            if (controller.signal.aborted) {
-              streamController.error(
-                controller.signal.reason ??
-                  new PortError("read deadline exceeded"),
-              );
-              return;
-            }
-            streamController.enqueue(chunk);
-          },
-        }),
-      );
-      // If the deadline fires while no chunk is in flight, error the
-      // stream so a pending read settles instead of hanging.
-      const reader = bounded.getReader();
-      const guarded = new ReadableStream<Uint8Array>({
-        async pull(streamController) {
+      // One abort listener for the whole stream, registered once and
+      // removed when the stream settles: a listener per pull would
+      // accumulate on the signal for every chunk of a long body, and
+      // each would outlive its read. The listener errors the stream
+      // so a read pending at the deadline settles instead of hanging,
+      // and cancels the source so the sender stops being drained.
+      const reader = request.body.getReader();
+      let streamControllerRef: ReadableStreamDefaultController<Uint8Array> | null =
+        null;
+      let settled = false;
+      const settle = (): void => {
+        if (settled) return;
+        settled = true;
+        controller.signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = (): void => {
+        const reason =
+          controller.signal.reason ??
+          new PortError("read deadline exceeded");
+        if (!settled) {
+          settled = true;
           try {
-            const result = await Promise.race([
-              reader.read(),
-              new Promise<never>((_resolve, reject) => {
-                if (controller.signal.aborted) {
-                  reject(controller.signal.reason);
-                } else {
-                  controller.signal.addEventListener(
-                    "abort",
-                    () => reject(controller.signal.reason),
-                    { once: true },
-                  );
-                }
-              }),
-            ]);
+            streamControllerRef?.error(reason);
+          } catch {
+            // Already closed/errored by a racing pull; nothing to do.
+          }
+        }
+        // Stop pulling from the source: a body that missed its
+        // deadline must not keep the connection draining.
+        void reader.cancel(reason).catch(() => undefined);
+      };
+      if (controller.signal.aborted) {
+        onAbort();
+      } else {
+        controller.signal.addEventListener("abort", onAbort, {
+          once: true,
+        });
+      }
+      const guarded = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          streamControllerRef = streamController;
+          if (controller.signal.aborted) {
+            onAbort();
+          }
+        },
+        async pull(streamController) {
+          if (settled) return;
+          try {
+            const result = await reader.read();
+            if (settled) return;
             if (result.done) {
+              settle();
               streamController.close();
             } else {
               streamController.enqueue(result.value);
             }
           } catch (err) {
-            streamController.error(err);
+            if (!settled) {
+              settled = true;
+              controller.signal.removeEventListener("abort", onAbort);
+              streamController.error(err);
+            }
           }
         },
-        cancel(reason) {
-          return reader.cancel(reason);
+        async cancel(reason) {
+          settle();
+          await reader.cancel(reason);
         },
       });
       try {
@@ -109,6 +131,13 @@ export function newReadDeadlineMiddleware(
       } finally {
         clearTimeout(timeout);
         scope.signal.removeEventListener("abort", onParentAbort);
+        // If the handler never read (or stopped early), drop the
+        // abort listener and cancel the source instead of leaving
+        // both attached to a body nobody will drain.
+        if (!settled) {
+          settle();
+          void reader.cancel().catch(() => undefined);
+        }
       }
     };
 }

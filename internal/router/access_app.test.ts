@@ -199,3 +199,120 @@ test("unknown action and missing fallback panic at declaration", () => {
   assert.throws(() => anyViewerOrToken("delete"), /unknown action delete/);
   assert.equal(newRequestScope().principal, null);
 });
+
+test("app visibility refuses without evidence, admits with a seam", async () => {
+  setupConfig();
+  const principal = {
+    userId: "member-1",
+    email: "",
+    isAdmin: false,
+    sessionVersion: 0,
+  };
+  const build = (service: FailClosedRbacService) => {
+    const router = new MuxRouter();
+    const sub = router.pathPrefix("/apps/{APP_ID}").subrouter();
+    sub.use(service.requireAppVisible());
+    sub
+      .handleFunc("/branches", async () => new Response("ok"))
+      .methods("GET");
+    return router;
+  };
+  // No seam: an authenticated account alone is not evidence it may
+  // see this app.
+  const noSeam = build(new FailClosedRbacService());
+  assert.equal(
+    (await serve(noSeam, "GET", "/apps/app-1/branches", {}, { principal }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await serve(noSeam, "GET", "/apps/app-1/branches")).status,
+    403,
+  );
+  // A CLI credential for exactly this app is evidence; another app's
+  // credential is not.
+  assert.equal(
+    (
+      await serve(noSeam, "GET", "/apps/app-1/branches", {}, {
+        cliAuth: { appId: "app-1", keyId: 0n, keyName: "" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await serve(noSeam, "GET", "/apps/app-1/branches", {}, {
+        cliAuth: { appId: "other-app", keyId: 0n, keyName: "" },
+      })
+    ).status,
+    403,
+  );
+  // Single-tenant seam: explicit assertion admits the principal, and
+  // a seam that says no (or throws) still refuses.
+  const withSeam = build(
+    new FailClosedRbacService({
+      appVisibility: async (_scope, appId) => appId === "app-1",
+    }),
+  );
+  assert.equal(
+    (await serve(withSeam, "GET", "/apps/app-1/branches", {}, { principal }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await serve(withSeam, "GET", "/apps/app-2/branches", {}, { principal }))
+      .status,
+    403,
+  );
+  const throwing = build(
+    new FailClosedRbacService({
+      appVisibility: async () => {
+        throw new Error("db down");
+      },
+    }),
+  );
+  assert.equal(
+    (await serve(throwing, "GET", "/apps/app-1/branches", {}, { principal }))
+      .status,
+    403,
+  );
+});
+
+test("adminOnly plus permission must satisfy both", async () => {
+  setupConfig();
+  const router = new MuxRouter();
+  const group = new AppGroup({
+    router: router.pathPrefix("/apps/{APP_ID}").subrouter(),
+    rbacService: new FailClosedRbacService(),
+    apiKeyAccess: new RecordingPolicy(),
+  });
+  const both = new AppAccess({
+    declared: true,
+    perm: "app.delete",
+    fallback: "admin_only",
+    adminOnly: true,
+  });
+  group.route(
+    "DELETE",
+    "/branches/{BRANCH}",
+    async () => new Response(null, { status: 200 }),
+    both,
+  );
+  // Even an admin is refused: the permission gate cannot verify, and
+  // adminOnly must not replace it.
+  const admin = await serve(
+    router,
+    "DELETE",
+    "/apps/app-1/branches/production",
+    {},
+    {
+      principal: {
+        userId: "admin-1",
+        email: "",
+        isAdmin: true,
+        sessionVersion: 0,
+      },
+    },
+  );
+  assert.equal(admin.status, 403);
+});

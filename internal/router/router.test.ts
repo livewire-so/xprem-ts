@@ -1,14 +1,17 @@
 // Routing-matrix differential for the D-6 gorilla/mux subset. Expected
-// values were probed against the Go original (gorilla/mux v1.8.1,
-// SkipClean(true)) on 2027-01-01: empty segments do not fill a {VAR},
-// "." / ".." do, PathPrefix matches as a string prefix, a method mismatch
-// on an exact template is 405 with an empty body, a mismatch on the
-// PathPrefix OPTIONS catch-all is 404, and no middleware runs on 404/405.
+// values were probed against gorilla/mux v1.8.1 on 2027-01-01, with
+// the production registration order for the full-router cases: empty
+// segments do not fill a {VAR}, "." / ".." do, PathPrefix matches as a
+// string prefix, and the 405 rule is mux's MatchErr state machine -- a
+// recorded method mismatch is cleared by ANY later matcher that
+// matches (inherited subrouter prefixes included), so most
+// wrong-method requests in the production table are 404, not 405. No
+// middleware runs on 404/405.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newRequestScope, type Handler } from "../middleware/http.ts";
-import { MuxRouter, newRouter } from "./router.ts";
+import { decodeRawTargetPath, MuxRouter, newRouter } from "./router.ts";
 import { makeContainer, serve, setupConfig } from "./test_helpers.ts";
 
 function probeRouter(): MuxRouter {
@@ -126,7 +129,7 @@ test("match-time middleware wraps routes registered before Use", async () => {
   assert.equal(response.headers.get("X-Late"), "1");
 });
 
-test("vars merge across prefix chain, inner wins on collision", async () => {
+test("vars merge across prefix chain, outer wins on collision", async () => {
   const r = new MuxRouter();
   const app = r.pathPrefix("/apps/{APP_ID}").subrouter();
   app
@@ -155,7 +158,7 @@ test("full router: infra, client, auth gates, 404/405 shapes", async () => {
 
   assert.equal((await serve(router, "GET", "/hc")).status, 200);
   assert.equal((await serve(router, "GET", "/ready")).status, 200);
-  assert.equal((await serve(router, "POST", "/hc")).status, 405);
+  assert.equal((await serve(router, "POST", "/hc")).status, 404);
   assert.equal((await serve(router, "GET", "/manifest")).status, 200);
   assert.equal((await serve(router, "GET", "/nope")).status, 404);
 
@@ -184,12 +187,14 @@ test("full router: infra, client, auth gates, 404/405 shapes", async () => {
   });
   assert.equal(unknown.status, 404);
 
-  // Known path, wrong method: 405 empty body.
+  // Known path, wrong method: still 404 in the production table --
+  // later /api routes' inherited prefix matcher matches and clears
+  // the recorded method mismatch (mux MatchErr state machine, probed
+  // 2027-01-01). The auth header never gets consulted.
   const wrongMethod = await serve(router, "DELETE", "/api/me", {
     Authorization: "Bearer valid-session",
   });
-  assert.equal(wrongMethod.status, 405);
-  assert.equal(await wrongMethod.text(), "");
+  assert.equal(wrongMethod.status, 404);
 
   // Dashboard session reaches account routes; admin-only admits the admin.
   const me = await serve(router, "GET", "/api/me", {
@@ -243,4 +248,211 @@ test("full router: route inventory has no regex variables", () => {
   assert.equal(paths.includes("/api/apps/{APP_ID}/branches/{BRANCH}"), true);
   assert.equal(paths.includes("/{APP_ID}/requestUploadUrl/{BRANCH}"), true);
   assert.equal(paths.includes("/observe/{APP_ID}/{PROJECT_ID}/v1/logs"), true);
+});
+
+test("production order: MatchErr state machine decides 404 vs 405", async () => {
+  // Probed against gorilla/mux v1.8.1 with the production registration
+  // order (metrics, MCP, OAuth and dashboard assets present) on
+  // 2027-01-01. A wrong method is 405 only when no later matcher
+  // matches; inherited subrouter prefixes match often, so most of
+  // these are 404.
+  setupConfig({ BASE_URL: "https://ota.example.com" });
+  const handler: Handler = async () => new Response("ok");
+  const router = newRouter(
+    makeContainer({
+      mcpHandler: { globalHandler: handler },
+      oauthService: {
+        scopeMcp: "mcp",
+        resourceMetadataUrl: () => "https://ota.example.com/.well-known/x",
+        async authenticateMcpToken() {
+          throw new Error("invalid token");
+        },
+      },
+      oauthHandler: {
+        protectedResourceMetadataHandler: handler,
+        authorizationServerMetadataHandler: handler,
+        registerHandler: handler,
+        tokenHandler: handler,
+        authorizeHandler: handler,
+        consentHandler: handler,
+      },
+      dashboardAssets: {
+        enabled: true,
+        dashboardPath: "/srv/dashboard",
+        readFile: async () => new TextEncoder().encode("<head></head>"),
+      },
+    }),
+  );
+  const cases: [string, string, number][] = [
+    ["POST", "/hc", 404],
+    ["PUT", "/mcp", 404],
+    ["GET", "/app1/requestUploadUrl/prod", 404],
+    ["DELETE", "/api/me", 404],
+    ["DELETE", "/api/apps/x/branches", 404],
+    ["POST", "/unknown", 404],
+    ["GET", "/auth/login", 404],
+    ["DELETE", "/auth/login", 404],
+    ["POST", "/api/unknown", 404],
+    ["GET", "/observe/a/b/v1/logs", 404],
+    ["HEAD", "/hc", 404],
+    // No later matcher matches after these recordings: 405 stands.
+    ["GET", "/oauth/token", 405],
+    ["POST", "/manifest", 405],
+  ];
+  for (const [method, target, status] of cases) {
+    const response = await serve(router, method, target);
+    assert.equal(response.status, status, `${method} ${target}`);
+    if (status === 405) assert.equal(await response.text(), "");
+  }
+});
+
+test("405 survives when nothing later matches (synthetic)", async () => {
+  const prefix = new MuxRouter();
+  prefix.skipClean(true);
+  prefix
+    .pathPrefix("/dash")
+    .methods("GET")
+    .handlerFunc(async () => new Response("dash"));
+  assert.equal((await serve(prefix, "POST", "/dashfoo")).status, 405);
+  assert.equal((await serve(prefix, "GET", "/dashfoo")).status, 200);
+
+  const single = new MuxRouter();
+  single.skipClean(true);
+  single.handleFunc("/only-get", async () => new Response("ok")).methods("GET");
+  assert.equal((await serve(single, "POST", "/only-get")).status, 405);
+  assert.equal((await serve(single, "POST", "/unknown")).status, 404);
+  // Request method is verbatim; registration upper-cases. (Fetch
+  // Request normalizes "get" to "GET" at construction, so the raw
+  // method is injected past it: the router itself must not fold case.
+  // Whether the entry layer can even deliver a lowercase method is a
+  // recorded platform divergence.)
+  const rawGet = new Request("http://test/only-get");
+  Object.defineProperty(rawGet, "method", { value: "get" });
+  const rawResponse = await single.serve(
+    rawGet,
+    newRequestScope({ path: "/only-get" }),
+  );
+  assert.equal(rawResponse.status, 405);
+  const lower = new MuxRouter();
+  lower.handleFunc("/m", async () => new Response("ok")).methods("get");
+  assert.equal((await serve(lower, "GET", "/m")).status, 200);
+});
+
+test("Methods twice ANDs; zero-matcher route overrides a mismatch", async () => {
+  const both = new MuxRouter();
+  both.skipClean(true);
+  both
+    .handleFunc("/m", async () => new Response("ok"))
+    .methods("GET")
+    .methods("POST");
+  assert.equal((await serve(both, "GET", "/m")).status, 405);
+  assert.equal((await serve(both, "POST", "/m")).status, 405);
+
+  const catchAll = new MuxRouter();
+  catchAll.skipClean(true);
+  catchAll.handleFunc("/only", async () => new Response("only")).methods("GET");
+  catchAll.newRoute().handlerFunc(async () => new Response("catch"));
+  const overridden = await serve(catchAll, "POST", "/only");
+  assert.equal(overridden.status, 200);
+  assert.equal(await overridden.text(), "catch");
+});
+
+test("outer prefix variable wins a name collision", async () => {
+  const r = new MuxRouter();
+  r.skipClean(true);
+  const sub = r.pathPrefix("/apps/{APP_ID}").subrouter();
+  sub
+    .handleFunc("/x/{APP_ID}", async (_req, scope) =>
+      new Response(scope.vars["APP_ID"]),
+    )
+    .methods("GET");
+  const response = await serve(r, "GET", "/apps/outer/x/inner");
+  assert.equal(await response.text(), "outer");
+  // Within one template the later segment wins (extractVars order).
+  const same = new MuxRouter();
+  same.handleFunc("/{V}/{V}", async (_req, scope) => new Response(scope.vars["V"]));
+  assert.equal(await (await serve(same, "GET", "/first/second")).text(), "second");
+});
+
+test("template validation: relaxed names, dead routes for mux errors", async () => {
+  for (const [template, target, want] of [
+    ["/x/{user-id}", "/x/abc", "abc"],
+    ["/x/{유니코드}", "/x/abc", "abc"],
+  ] as const) {
+    const r = new MuxRouter();
+    r.skipClean(true);
+    r.handleFunc(template, async (_req, scope) =>
+      new Response(Object.values(scope.vars)[0]),
+    ).methods("GET");
+    const response = await serve(r, "GET", target);
+    assert.equal(response.status, 200, template);
+    assert.equal(await response.text(), want, template);
+  }
+  // Templates mux rejects are dead routes, not bootstrap throws.
+  for (const template of ["/x/{}", "/x/{V", "noslash", "/x/}y{"]) {
+    const r = new MuxRouter();
+    r.skipClean(true);
+    r.handleFunc(template, async () => new Response("ok")).methods("GET");
+    assert.equal((await serve(r, "GET", "/x/abc")).status, 404, template);
+    assert.equal((await serve(r, "GET", "/noslash")).status, 404, template);
+  }
+});
+
+test("SkipClean false redirects to the cleaned path, query preserved", async () => {
+  const r = new MuxRouter(); // skipClean defaults false, as in mux
+  r.handleFunc("/a/b", async () => new Response("ab")).methods("GET");
+  const cases: [string, string, number, string | null][] = [
+    ["GET", "/a//b?x=1&y=2", 301, "/a/b?x=1&y=2"],
+    ["GET", "/a/./b", 301, "/a/b"],
+    ["POST", "/a//b?x=1", 301, "/a/b?x=1"],
+    ["GET", "//", 301, "/"],
+    ["GET", "/a/../a/b?z=%20", 301, "/a/b?z=%20"],
+    ["GET", "/a/b/", 404, null],
+    ["GET", "/a/b", 200, null],
+  ];
+  for (const [method, target, status, location] of cases) {
+    const response = await serve(r, method, target);
+    assert.equal(response.status, status, `${method} ${target}`);
+    assert.equal(response.headers.get("Location"), location, target);
+    if (status === 301) assert.equal(await response.text(), "");
+  }
+});
+
+test("trailing-slash prefix trims when merging child templates", async () => {
+  const r = new MuxRouter();
+  r.skipClean(true);
+  const sub = r.pathPrefix("/api/").subrouter();
+  sub.handleFunc("/me", async () => new Response("me")).methods("GET");
+  sub.handleFunc("", async () => new Response("empty")).methods("GET");
+  assert.equal((await serve(r, "GET", "/api/me")).status, 200);
+  assert.equal((await serve(r, "GET", "/api//me")).status, 404);
+  assert.equal((await serve(r, "GET", "/api/")).status, 404);
+  assert.equal((await serve(r, "GET", "/api")).status, 404);
+});
+
+test("decodeRawTargetPath: absolute-form and invalid UTF-8", () => {
+  const request = new Request("http://test/");
+  const decode = (raw: string) => decodeRawTargetPath(request, raw);
+  assert.deepEqual(decode("http://host"), { path: "", rawQuery: "" });
+  assert.deepEqual(decode("http://host?x=1"), { path: "", rawQuery: "x=1" });
+  assert.deepEqual(decode("http://user@host:8080/a/b?x=1"), {
+    path: "/a/b",
+    rawQuery: "x=1",
+  });
+  // "://" inside an origin-form path is not a scheme.
+  assert.deepEqual(decode("/redirect/http://example.com"), {
+    path: "/redirect/http://example.com",
+    rawQuery: "",
+  });
+  assert.deepEqual(decode("*"), { path: "*", rawQuery: "" });
+  // Invalid bytes stay distinct and never collide with U+FFFD.
+  const ff = decode("/x/%FF").path;
+  const fe = decode("/x/%FE").path;
+  const replacement = decode("/x/%EF%BF%BD").path;
+  assert.notEqual(ff, fe);
+  assert.notEqual(ff, replacement);
+  assert.equal(replacement, "/x/�");
+  // Overlong encoding of "/" is not a slash.
+  assert.notEqual(decode("/x/%C0%AF").path, "/x//");
+  assert.equal(decode("/x/%2F").path, "/x//");
 });

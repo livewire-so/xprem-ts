@@ -11,7 +11,11 @@
 
 import { baseUrl, getEnv, publicHref } from "../../config/config.ts";
 import { isDashboardEnabled } from "../dashboard/dashboard.ts";
-import { filepathDir, filepathJoin } from "../gostd/path_filepath.ts";
+import {
+  filepathDir,
+  filepathIsLocal,
+  filepathJoin,
+} from "../gostd/path_filepath.ts";
 import {
   httpError,
   httpNotFound,
@@ -24,6 +28,14 @@ export interface DashboardAssetsDeps {
   // dashutils.IsDashboardEnabled() when undefined.
   enabled?: boolean;
   dashboardPath: string;
+  // readFile seam contract: the composition root MUST resolve the
+  // real path (symlinks included) and refuse anything whose real
+  // path escapes dashboardPath, returning null. This handler checks
+  // the lexical path only; a symlink inside dist pointing outside it
+  // is invisible here, so a reader that opens the lexical path
+  // directly reopens the traversal the lexical check closed. Null
+  // means "not served" for any reason (missing, escaped, unreadable)
+  // and answers 404, never a distinguishable error.
   readFile(path: string): Promise<Uint8Array | null>;
 }
 
@@ -66,6 +78,23 @@ export function registerDashboardAssets(
   }
   r.pathPrefix("/dashboard").handler(
     async (request: Request, scope: RequestScope): Promise<Response> => {
+      // The prefix matcher is a string prefix, so /dashboardfoo
+      // reaches here; it is not the dashboard. Go serves the SPA (or
+      // a sliced filename) for it -- refusing is a deliberate
+      // hardening divergence, and it also keeps a future /dashboard*
+      // route from being shadowed by asset serving.
+      if (
+        scope.path !== "/dashboard" &&
+        !scope.path.startsWith("/dashboard/")
+      ) {
+        return httpNotFound();
+      }
+      // Static assets are read-only. Go's handler answers any
+      // method; refusing writes is a deliberate hardening divergence
+      // (a POST here previously returned index.html with 200).
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response(null, { status: 405 });
+      }
       if (scope.path === "/dashboard/env.js") {
         let base = baseUrl();
         if (base === "") {
@@ -99,10 +128,20 @@ export function registerDashboardAssets(
       ];
       for (const ext of staticExtensions) {
         if (scope.path.length > ext.length && scope.path.endsWith(ext)) {
-          const filePath = filepathJoin(
-            dashboardPath,
-            scope.path.slice("/dashboard/".length),
-          );
+          const relative = scope.path.slice("/dashboard/".length);
+          // Backslash is a separator on Windows and a filename
+          // character elsewhere; a segment carrying one is never a
+          // built asset name, so refuse rather than let the reader
+          // seam's platform decide whether "..\\" traverses. NUL
+          // likewise never names a file.
+          if (
+            relative.includes("\\") ||
+            relative.includes("\0") ||
+            !filepathIsLocal(relative)
+          ) {
+            return httpError("Forbidden", 403);
+          }
+          const filePath = filepathJoin(dashboardPath, relative);
           // Go checks strings.HasPrefix(filePath, dashboardPath); the
           // port additionally requires a separator boundary so a sibling
           // directory sharing the prefix cannot be served (stricter,
