@@ -1,7 +1,8 @@
 // Port of internal/cache/json.go. Go's generics plus encoding/json become
-// an injected decode/marshal pair: for a struct T those are the D-21
-// generated decode<T>/marshal<T> functions, which do not exist in this base
-// yet, so callers pass them explicitly instead of a generic serializer.
+// an injected decode/marshal pair instead of a generic serializer.
+// TODO(port): callers pass the D-21 generated decode<T>/marshal<T> pair
+// for struct T; the generator does not exist in this base yet, so the
+// pair is explicit at every call site until it lands (D-21)
 
 import { jsonUnmarshal } from "../gostd/encoding_json.ts";
 import { utf8Bytes } from "../gostd/strings.ts";

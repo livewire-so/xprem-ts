@@ -2,18 +2,19 @@
 // instead of back-dating lastSweep by hand where the assertions allow it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initConfigDefaults } from "../../config/config.ts";
+import { initConfigDefaults, resetConfigForTest } from "../../config/config.ts";
 import { FakeClock } from "../types/clock.ts";
 import { withPrefix } from "./cache.ts";
 import { CacheItem, newLocalCache, sweepIntervalNs } from "./localCache.ts";
 
+resetConfigForTest();
 initConfigDefaults(() => "");
 
 const minuteNs = 60_000_000_000n;
 
 test("expired keys are freed without being read", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   for (let i = 0; i < 500; i++) {
     await c.set("observe:app_exists:" + i, "0", 1);
   }
@@ -28,7 +29,7 @@ test("expired keys are freed without being read", async () => {
 
 test("sweep keeps entries without TTL", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.set("permanent", "value", null);
   c.items.set(
     withPrefix("transient"),
@@ -42,7 +43,7 @@ test("sweep keeps entries without TTL", async () => {
 
 test("sweep frees expired sets", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.sadd("devices", ["a", "b"], 1);
   clock.advance(2n * sweepIntervalNs);
   await c.set("trigger", "1", 1);
@@ -52,7 +53,7 @@ test("sweep frees expired sets", async () => {
 
 test("sadd sweeps too", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.sadd("seen_users:app-1:stale", ["device-a"], 1);
   c.items.set(
     withPrefix("expired-string"),
@@ -70,7 +71,7 @@ test("sadd sweeps too", async () => {
 
 test("sweep is rate limited", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.set("first", "1", 1);
   c.items.set(
     withPrefix("first"),
@@ -84,7 +85,7 @@ test("sweep is rate limited", async () => {
 
 test("sadd/scard expiry and deadline preservation", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.sadd("devices", ["a"], 60);
   clock.advance(30_000_000_000n);
   // Existing unexpired set keeps its original deadline.

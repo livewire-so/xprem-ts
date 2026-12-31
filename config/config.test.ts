@@ -7,11 +7,15 @@ import { sprintf } from "../internal/gostd/fmt.ts";
 import {
   baseUrl,
   bundleDiffingMaxBundleSize,
+  ConfigNotInitializedError,
+  createDefaultLogger,
+  FatalExitError,
   bundleDiffingPatchCacheSize,
   bundleDiffingPatchMaxRatio,
   defaultEnvValues,
   getBindAddress,
   getEnv,
+  getenv,
   initConfigDefaults,
   isDeviceTelemetryDisabled,
   isPreventCdnRedirectionHeaderEnabled,
@@ -24,6 +28,8 @@ import {
   parseRatio,
   publicHref,
   publicPath,
+  redactPeerAddresses,
+  resetConfigForTest,
   setTestModeForTest,
   validateBaseUrl,
   validateBucketParams,
@@ -38,12 +44,15 @@ function setup(values: Record<string, string> = {}): void {
   env.clear();
   logLines.length = 0;
   for (const [k, v] of Object.entries(values)) env.set(k, v);
+  resetConfigForTest();
   initConfigDefaults((key) => env.get(key) ?? "", {
-    printf(format, ...args) {
-      logLines.push([format, ...args.map(String)].join(" "));
-    },
-    fatalf(format, ...args) {
-      throw new Error(sprintf(format, ...args));
+    logger: {
+      printf(format, ...args) {
+        logLines.push([format, ...args.map(String)].join(" "));
+      },
+      fatalf(format, ...args) {
+        throw new Error(sprintf(format, ...args));
+      },
     },
   });
 }
@@ -133,7 +142,7 @@ test("loadConfig logs when no .env file", () => {
 
 test("getEnv defaults fallback and unknown keys", () => {
   setup({ LOCAL_BUCKET_BASE_PATH: "" });
-  assert.equal(getEnv("LOCAL_BUCKET_BASE_PATH"), defaultEnvValues.get("LOCAL_BUCKET_BASE_PATH"));
+  assert.equal(getEnv("LOCAL_BUCKET_BASE_PATH"), defaultEnvValues?.get("LOCAL_BUCKET_BASE_PATH"));
   assert.equal(getEnv("LOCAL_BUCKET_BASE_PATH"), "./updates");
   assert.equal(getEnv("NOT_FOUND"), "");
   assert.equal(getEnv("AWS_BASE_ENDPOINT"), "");
@@ -143,7 +152,7 @@ test("getEnv defaults fallback and unknown keys", () => {
 
 test("defaults table is byte-identical to Go", () => {
   setup();
-  assert.deepEqual(Object.fromEntries(defaultEnvValues), {
+  assert.deepEqual(Object.fromEntries(defaultEnvValues as Map<string, string>), {
     LOCAL_BUCKET_BASE_PATH: "./updates",
     STORAGE_MODE: "local",
     BASE_URL: "http://localhost:3000",
@@ -354,4 +363,106 @@ test("loadConfig numeric validation order and messages", () => {
     () => loadConfig(() => true),
     /Invalid OBSERVE_INGEST_LIMIT_PER_APP: -2 is negative/,
   );
+});
+
+test("env reads fail closed before init; no module-initializer defaults", () => {
+  resetConfigForTest();
+  assert.equal(defaultEnvValues, null);
+  assert.throws(() => getEnv("CACHE_MODE"), ConfigNotInitializedError);
+  assert.throws(() => getenv("PORT"), ConfigNotInitializedError);
+  // The numeric fallback must not swallow the init guard into a default.
+  assert.throws(() => bundleDiffingMaxBundleSize(), ConfigNotInitializedError);
+  assert.throws(() => loadConfig(() => true), ConfigNotInitializedError);
+  setup();
+  assert.equal(getEnv("STORAGE_MODE"), "local");
+});
+
+test("init order guards: double init, init after dotenv, double loadConfig", () => {
+  setup({ JWT_SECRET: "test" });
+  assert.throws(() => initConfigDefaults(() => ""), /called twice/);
+  loadConfig(() => true);
+  assert.throws(() => loadConfig(() => true), /loadConfig called twice/);
+  assert.throws(() => initConfigDefaults(() => ""), /after loadConfig/);
+
+  // init attempted from inside the dotenv loader also fails.
+  setup({ JWT_SECRET: "test" });
+  assert.throws(
+    () =>
+      loadConfig(() => {
+        initConfigDefaults(() => "");
+        return true;
+      }),
+    /after loadConfig/,
+  );
+});
+
+test("default logger: stderr shape, prefix, redaction, fatal exit", () => {
+  const lines: string[] = [];
+  const exits: number[] = [];
+  const clock = {
+    nowWallNs: () => BigInt(new Date(2026, 11, 31, 23, 59, 58).getTime()) * 1_000_000n,
+    nowMonotonicNs: () => 0n,
+    now: () => ({ wallNs: 0n, monotonicNs: 0n }),
+  };
+  resetConfigForTest();
+  initConfigDefaults((key) => (key === "HIDE_IP_ADDRESS_IN_LOGS" ? "true" : ""), {
+    writeLogLine: (line) => lines.push(line),
+    exit: (code) => exits.push(code),
+    clock,
+  });
+  const logger = createDefaultLogger({
+    writeLogLine: (line) => lines.push(line),
+    exit: (code) => exits.push(code),
+    clock,
+  });
+  logger.printf("peer 203.0.113.7:51234 version 1.2.3.4 done");
+  assert.deepEqual(lines, ["2026/12/31 23:59:58 peer REDACTED version 1.2.3.4 done\n"]);
+  assert.equal(redactPeerAddresses("[2001:db8::1]:443 and 10.0.0.1:80"), "REDACTED and REDACTED");
+
+  // fatalf writes the line, calls the injected exit(1), and still throws
+  // FatalExitError if exit returns.
+  assert.throws(
+    () => logger.fatalf("Invalid STORAGE_MODE: %s", "bag"),
+    (err: unknown) => err instanceof FatalExitError && err.exitCode === 1,
+  );
+  assert.deepEqual(exits, [1]);
+  assert.equal(lines.at(-1), "2026/12/31 23:59:58 Invalid STORAGE_MODE: bag\n");
+
+  // Without redaction enabled the address stays; without an injected
+  // exit, fatalf throws FatalExitError for the entry point to exit(1).
+  setup({ HIDE_IP_ADDRESS_IN_LOGS: "false" });
+  const plain: string[] = [];
+  const plainLogger = createDefaultLogger({ writeLogLine: (line) => plain.push(line), clock });
+  plainLogger.printf("peer 203.0.113.7:51234");
+  assert.match(plain[0], /203\.0\.113\.7:51234/);
+  assert.throws(() => plainLogger.fatalf("boom"), FatalExitError);
+});
+
+test("testMode cannot flip after loadConfig", () => {
+  setup({ JWT_SECRET: "test" });
+  setTestModeForTest(true);
+  assert.equal(isTestMode(), true);
+  setTestModeForTest(false);
+  loadConfig(() => true);
+  assert.throws(() => setTestModeForTest(true), /cannot flip test mode after loadConfig/);
+  setTestModeForTest(false); // same value is a no-op, not a flip
+  assert.equal(isTestMode(), false);
+
+  // Composition-root injection at init is the production path.
+  resetConfigForTest();
+  initConfigDefaults(() => "", { testMode: true });
+  assert.equal(isTestMode(), true);
+});
+
+test("loadConfig fatal goes through the injected exit path", () => {
+  const lines: string[] = [];
+  const exits: number[] = [];
+  resetConfigForTest();
+  initConfigDefaults((key) => (key === "STORAGE_MODE" ? "bag" : ""), {
+    writeLogLine: (line) => lines.push(line),
+    exit: (code) => exits.push(code),
+  });
+  assert.throws(() => loadConfig(() => true), FatalExitError);
+  assert.deepEqual(exits, [1]);
+  assert.match(lines.at(-1) ?? "", /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} Invalid STORAGE_MODE: bag\n$/);
 });

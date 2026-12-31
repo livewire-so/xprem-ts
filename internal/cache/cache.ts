@@ -2,7 +2,7 @@
 // implementation does I/O, so the interface is async and the local
 // implementation keeps the identical return types (PORTING.md sections 5-6).
 
-import { getEnv } from "../../config/config.ts";
+import { getEnv, isConfigInitialized } from "../../config/config.ts";
 import { trimSpace } from "../gostd/strings.ts";
 import type { Clock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
@@ -16,7 +16,12 @@ import {
 
 export interface Cache {
   get(key: string): Promise<string>;
-  // ttl is in seconds; null means no expiry.
+  // ttl is in whole seconds (Go int); null means no expiry. A fractional
+  // ttl truncates toward zero at this boundary, NaN/Infinity throw.
+  // ttl <= 0 is backend-defined Go behavior, preserved per implementation:
+  // local entries expire immediately, Redis set stores without expiry,
+  // tryLock(0) locks without expiry, and a sadd/incr expire of <= 0
+  // deletes the key (see redisCache.ts seam contract).
   set(key: string, value: string, ttl: number | null): Promise<void>;
   delete(key: string): Promise<void>;
   clear(): Promise<void>;
@@ -24,6 +29,17 @@ export interface Cache {
   sadd(key: string, members: string[], ttl: number | null): Promise<void>;
   scard(key: string): Promise<bigint>;
   incr(key: string, ttl: number): Promise<bigint>;
+}
+
+// normalizeTtlSeconds is the Go int conversion at the Cache boundary: a
+// fractional ttl truncates toward zero instead of reaching BigInt() (which
+// throws RangeError on non-integers) or a Redis EXPIRE argument, and a
+// non-finite ttl is a caller bug reported as PortError, never RangeError.
+export function normalizeTtlSeconds(ttlSeconds: number): number {
+  if (!Number.isFinite(ttlSeconds)) {
+    throw new PortError(`cache: ttl ${ttlSeconds} is not a finite number of seconds`);
+  }
+  return Math.trunc(ttlSeconds);
 }
 
 export type CacheType = string;
@@ -85,14 +101,18 @@ export function parseSentinelAddrs(addrs: string): string[] {
 
 // CacheDeps is the composition-root seam: the clock and build version the
 // local cache needs, the print/log sinks, and the Redis wire client factory
-// (absent until a runtime client lands; see redisCache.ts).
+// (absent until a runtime client lands; see redisCache.ts). version is
+// required: Go reads internal/version.Version, whose zero-build value is
+// "development", and defaulting to it here would silently enable the
+// development-only local clear() in a production build that forgot to
+// inject its version.
 export interface CacheDeps extends RedisCacheDeps {
   clock?: Clock;
-  version?: string;
+  version: string;
   redisClientFactory?: RedisClientFactory;
 }
 
-let cacheDeps: CacheDeps = {};
+let cacheDeps: CacheDeps | null = null;
 let cacheInstance: Cache | null = null;
 let cacheOnce: Promise<Cache | null> | null = null;
 let cacheOnceFailed = false;
@@ -104,22 +124,26 @@ export function initCache(deps: CacheDeps): void {
   cacheDeps = deps;
 }
 
-// resetCacheForTest clears the singleton and its once state so a test can
-// construct a fresh cache. Dependencies recorded by initCache are kept.
+// resetCacheForTest clears the singleton, its once state, and the recorded
+// dependencies, returning the module to its pre-init state so a test can
+// construct a fresh cache through the full init sequence.
 export function resetCacheForTest(): void {
+  cacheDeps = null;
   cacheInstance = null;
   cacheOnce = null;
   cacheOnceFailed = false;
 }
 
 async function constructCache(): Promise<Cache> {
+  // getCache refuses before initCache, so deps are present here.
+  const deps = cacheDeps as CacheDeps;
   const cacheType = resolveCacheType();
   switch (cacheType) {
     case localCacheType:
       return newLocalCache({
-        clock: cacheDeps.clock,
-        version: cacheDeps.version,
-        print: cacheDeps.print,
+        clock: deps.clock,
+        version: deps.version,
+        print: deps.print,
       });
     case redisCacheType: {
       const factory = requireRedisFactory(cacheType);
@@ -129,7 +153,7 @@ async function constructCache(): Promise<Cache> {
       const useTls = getEnv("REDIS_USE_TLS") === "true";
       const username = getEnv("REDIS_USERNAME");
       const caCertB64 = getEnv("REDIS_CA_CERT_B64");
-      return newRedisCache(host, password, port, useTls, username, caCertB64, factory, cacheDeps);
+      return newRedisCache(host, password, port, useTls, username, caCertB64, factory, deps);
     }
     case redisSentinelCacheType: {
       const sentinelAddrsStr = getEnv("REDIS_SENTINEL_ADDRS");
@@ -156,7 +180,7 @@ async function constructCache(): Promise<Cache> {
         username,
         caCertB64,
         factory,
-        cacheDeps,
+        deps,
       );
     }
     default:
@@ -168,7 +192,7 @@ async function constructCache(): Promise<Cache> {
 // wired in. It never falls back to local: a silent fallback turns a
 // shared-state deployment into per-instance state (D-18).
 function requireRedisFactory(cacheType: CacheType): RedisClientFactory {
-  const factory = cacheDeps.redisClientFactory;
+  const factory = (cacheDeps as CacheDeps).redisClientFactory;
   if (factory === undefined) {
     throw new PortError(
       `CACHE_MODE=${cacheType} requires a Redis client, but none is available on this runtime`,
@@ -181,7 +205,31 @@ function requireRedisFactory(cacheType: CacheType): RedisClientFactory {
 // preserved (PORTING.md section 6): if construction fails, the first caller
 // gets the throw, concurrent and later callers resolve with the instance as
 // left (null), and construction never re-runs.
+//
+// One deliberate divergence from Go, where GetCache needs no injection:
+// a call before initCache (or before config init, which CACHE_MODE reads)
+// is rejected WITHOUT consuming the once. Consuming it would fix a null
+// cache for the life of the process because one early caller raced the
+// composition root; rejecting leaves construction available to the first
+// properly-initialized caller. Once construction has run, the Go
+// semantics above apply unchanged.
 export function getCache(): Promise<Cache | null> {
+  if (cacheOnce === null && cacheDeps === null) {
+    return Promise.reject(
+      new PortError(
+        "cache: getCache called before initCache; the composition root must inject " +
+          "cache dependencies first (the once is not consumed)",
+      ),
+    );
+  }
+  if (cacheOnce === null && !isConfigInitialized()) {
+    return Promise.reject(
+      new PortError(
+        "cache: getCache called before initConfigDefaults; CACHE_MODE cannot be " +
+          "resolved yet (the once is not consumed)",
+      ),
+    );
+  }
   if (cacheOnce === null) {
     cacheOnce = constructCache().then(
       (instance) => {

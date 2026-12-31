@@ -1,9 +1,18 @@
 // Port of internal/metrics/metrics.go. The Prometheus client is a
 // dependency decision, so the registry is explicit state in this file: the
-// six vec collectors, registration-once semantics, and text exposition.
-// Recorded divergence: Go's default registry also exports go_* and
-// process_* runtime metrics; this port exposes only the six vecs until a
-// decision lands on reproducing the runtime set (PORTING.md section 14).
+// six vec collectors, registration-once semantics, and text exposition
+// matching client_golang v1.20.5 / common v0.55.0 behavior: families with
+// no series are omitted (an empty registry renders ""), families sort by
+// name, label pairs render in alphabetical label-name order, series sort
+// by their label values in that order, the negotiated Content-Type
+// carries escaping=values by default, and Accept-Encoding gzip is honored.
+// Recorded divergences: Go's default registry also exports go_* and
+// process_* runtime metrics and promhttp.Handler adds
+// promhttp_metric_handler_* instrumentation; this port exposes only the
+// six vecs until a decision lands on reproducing those sets (PORTING.md
+// section 14). Accept negotiation for protobuf/OpenMetrics and
+// Accept-Encoding zstd are likewise not reproduced: the handler always
+// serves text, gzip or identity.
 
 import { getEnv } from "../../config/config.ts";
 import { formatFloat, sprintf } from "../gostd/fmt.ts";
@@ -63,7 +72,10 @@ export function boundClientLabels(
   if (byteLength(runtime) > maxLabelValueLen || byteLength(update) > maxLabelValueLen) {
     return [overflowLabel, overflowLabel];
   }
-  if (!limiter.admit([appId, platform, runtime, branch, update].join("\x00"))) {
+  // JSON tuple key, not Go's "\x00" join: a label value containing NUL
+  // (unreachable through HTTP headers in Go, reachable here) must not
+  // collide two distinct tuples onto one limiter entry.
+  if (!limiter.admit(JSON.stringify([appId, platform, runtime, branch, update]))) {
     return [overflowLabel, overflowLabel];
   }
   return [runtime, update];
@@ -134,7 +146,9 @@ function seriesFor(vec: Vec, labelValues: string[]): MetricSeries {
     // Go panics in WithLabelValues on a cardinality mismatch.
     throw new PortError("inconsistent label cardinality");
   }
-  const key = labelValues.join("\x00");
+  // JSON tuple key: injective for arbitrary label values, where a
+  // separator join collides when a value contains the separator.
+  const key = JSON.stringify(labelValues);
   let found = vec.series.get(key);
   if (found === undefined) {
     found = { labelValues: [...labelValues], value: 0 };
@@ -396,38 +410,211 @@ function escapeHelp(help: string): string {
   return help.replaceAll("\\", "\\\\").replaceAll("\n", "\\n");
 }
 
+// writeFloat mirrors expfmt's: 0 renders "0" even for -0 (f == 0 in Go),
+// everything else is strconv.AppendFloat 'g' -1, which gostd formatFloat
+// reproduces.
+function writeFloat(value: number): string {
+  return value === 0 ? "0" : formatFloat(value);
+}
+
 // gatherMetrics renders the registered vecs in Prometheus text exposition
-// format: families sorted by name, series sorted by label values, both
-// bytewise as the Go client gathers them.
+// format, matching client_golang's Gather + expfmt text encoder:
+// families sorted by name bytewise, a family with no series omitted
+// entirely (vec Collect sends nothing, so an empty registry renders ""),
+// label pairs in alphabetical label-name order (value.go sorts them),
+// and series sorted by label values in that alphabetical order
+// (internal.MetricSorter), all bytewise.
 export function gatherMetrics(): string {
   const vecs = [...registeredVecs].sort((a, b) => stringCompare(a.name, b.name));
   let out = "";
   for (const vec of vecs) {
+    if (vec.series.size === 0) {
+      continue;
+    }
     out += `# HELP ${vec.name} ${escapeHelp(vec.help)}\n`;
     out += `# TYPE ${vec.name} ${vec instanceof CounterVec ? "counter" : "gauge"}\n`;
+    const labelOrder = vec.labelNames
+      .map((name, i) => i)
+      .sort((a, b) => stringCompare(vec.labelNames[a], vec.labelNames[b]));
     const series = [...vec.series.values()].sort((a, b) => {
-      for (let i = 0; i < a.labelValues.length; i++) {
+      for (const i of labelOrder) {
         const cmp = stringCompare(a.labelValues[i], b.labelValues[i]);
         if (cmp !== 0) return cmp;
       }
       return 0;
     });
     for (const s of series) {
-      const labels = vec.labelNames
-        .map((name, i) => `${name}="${escapeLabelValue(s.labelValues[i])}"`)
+      const labels = labelOrder
+        .map((i) => `${vec.labelNames[i]}="${escapeLabelValue(s.labelValues[i])}"`)
         .join(",");
-      out += `${vec.name}{${labels}} ${formatFloat(s.value)}\n`;
+      out += `${vec.name}{${labels}} ${writeFloat(s.value)}\n`;
     }
   }
   return out;
 }
 
+interface AcceptClause {
+  type: string;
+  subtype: string;
+  q: number;
+  params: Map<string, string>;
+}
+
+// parseAccept mirrors goautoneg.ParseAccept as expfmt.Negotiate uses it:
+// comma clauses, type/subtype, ;-params, q defaulting to 1 and to 0 when
+// unparseable, sorted by q descending then specificity. Matching is
+// case-sensitive, as in Go.
+function parseAccept(header: string): AcceptClause[] {
+  const clauses: AcceptClause[] = [];
+  for (const part of header.split(",")) {
+    const segments = part.split(";");
+    const mediaType = segments[0].trim();
+    const slash = mediaType.indexOf("/");
+    let type: string;
+    let subtype: string;
+    if (slash < 0) {
+      if (mediaType !== "*") continue;
+      type = "*";
+      subtype = "*";
+    } else {
+      type = mediaType.slice(0, slash).trim();
+      subtype = mediaType.slice(slash + 1).trim();
+      if (subtype.includes("/")) continue;
+    }
+    const clause: AcceptClause = { type, subtype, q: 1, params: new Map() };
+    for (const segment of segments.slice(1)) {
+      const eq = segment.indexOf("=");
+      if (eq < 0) continue;
+      const name = segment.slice(0, eq).trim();
+      const value = segment.slice(eq + 1).trim();
+      if (value.includes("=")) continue;
+      if (name === "q") {
+        const q = Number(value);
+        clause.q = Number.isNaN(q) ? 0 : q;
+      } else {
+        clause.params.set(name, value);
+      }
+    }
+    clauses.push(clause);
+  }
+  // Array.prototype.sort is stable, as the clause order breaks ties.
+  clauses.sort((a, b) => {
+    if (a.q !== b.q) return b.q - a.q;
+    if ((a.type === "*") !== (b.type === "*")) return a.type === "*" ? 1 : -1;
+    if ((a.subtype === "*") !== (b.subtype === "*")) return a.subtype === "*" ? 1 : -1;
+    return 0;
+  });
+  return clauses;
+}
+
+const escapingSchemes = new Set(["allow-utf-8", "underscores", "dots", "values"]);
+
+// negotiateContentType mirrors expfmt.Negotiate for the text format: the
+// escaping parameter of each clause examined (in q order) updates the
+// scheme when valid, the default scheme is values, and the result is
+// always the text Content-Type. Protobuf/OpenMetrics clauses do not
+// match here (recorded divergence in the file header), so scanning
+// continues past them where Go would return that format.
+function negotiateContentType(accept: string | null): string {
+  let escaping = "values";
+  if (accept !== null) {
+    for (const clause of parseAccept(accept)) {
+      const param = clause.params.get("escaping");
+      if (param !== undefined && escapingSchemes.has(param)) {
+        escaping = param;
+      }
+      const version = clause.params.get("version");
+      if (
+        clause.type === "text" &&
+        clause.subtype === "plain" &&
+        (version === undefined || version === "0.0.4")
+      ) {
+        break;
+      }
+    }
+  }
+  return `text/plain; version=0.0.4; charset=utf-8; escaping=${escaping}`;
+}
+
+// parseAcceptEncoding mirrors gddo header.ParseAccept: token specs with
+// an optional ;q=quality (0, 0.xxx, 1, 1.000 forms only). A malformed
+// spec stops parsing the rest of the header, as Go's continue loop does
+// for a single header line.
+function parseAcceptEncoding(header: string): { value: string; q: number }[] {
+  const specs: { value: string; q: number }[] = [];
+  let rest = header;
+  const tokenChar = /[!#$%&'*+\-.^_`|~0-9A-Za-z/]/;
+  for (;;) {
+    rest = rest.replace(/^[ \t\r\n]+/, "");
+    let i = 0;
+    while (i < rest.length && tokenChar.test(rest[i])) i++;
+    if (i === 0) break;
+    const value = rest.slice(0, i);
+    rest = rest.slice(i).replace(/^[ \t\r\n]+/, "");
+    let q = 1;
+    if (rest.startsWith(";")) {
+      rest = rest.slice(1).replace(/^[ \t\r\n]+/, "");
+      if (!rest.startsWith("q=")) break;
+      const match = /^(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)/.exec(rest.slice(2));
+      if (match === null) break;
+      q = Number(match[1]);
+      rest = rest.slice(2 + match[1].length);
+    }
+    specs.push({ value, q });
+    rest = rest.replace(/^[ \t\r\n]+/, "");
+    if (!rest.startsWith(",")) break;
+    rest = rest.slice(1);
+  }
+  return specs;
+}
+
+// negotiateContentEncoding mirrors promhttp's negotiateEncodingWriter
+// over the offers this port serves (identity, gzip; zstd is a recorded
+// divergence): the first offer reaching the highest q wins, "*" matches
+// any offer (so a bare "*" selects identity, the first offer), and a
+// best q of 0 falls back to identity with no Content-Encoding header,
+// which is what Go's error path produces.
+function negotiateContentEncoding(acceptEncoding: string | null): "identity" | "gzip" {
+  if (acceptEncoding === null) return "identity";
+  const specs = parseAcceptEncoding(acceptEncoding);
+  let best: "identity" | "gzip" = "identity";
+  let bestQ = -1;
+  for (const offer of ["identity", "gzip"] as const) {
+    for (const spec of specs) {
+      if (spec.q > bestQ && (spec.value === "*" || spec.value === offer)) {
+        bestQ = spec.q;
+        best = offer;
+      }
+    }
+  }
+  return bestQ === 0 ? "identity" : best;
+}
+
+async function gzipBody(body: string): Promise<ArrayBuffer | null> {
+  // CompressionStream is web-standard on Node/Bun/Workers/Deno. Where a
+  // runtime lacks it, the handler serves identity instead of failing the
+  // scrape; that platform boundary is recorded in the file header.
+  if (typeof CompressionStream === "undefined") {
+    return null;
+  }
+  const stream = new Blob([body]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
 export function prometheusHandler(): (request: Request) => Promise<Response> {
-  return async (_request: Request): Promise<Response> => {
-    return new Response(gatherMetrics(), {
-      status: 200,
-      headers: { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" },
-    });
+  return async (request: Request): Promise<Response> => {
+    const body = gatherMetrics();
+    const headers: Record<string, string> = {
+      "Content-Type": negotiateContentType(request.headers.get("accept")),
+    };
+    if (negotiateContentEncoding(request.headers.get("accept-encoding")) === "gzip") {
+      const compressed = await gzipBody(body);
+      if (compressed !== null) {
+        headers["Content-Encoding"] = "gzip";
+        return new Response(compressed, { status: 200, headers });
+      }
+    }
+    return new Response(body, { status: 200, headers });
   };
 }
 

@@ -2,7 +2,7 @@
 // a recording fake client, getCache once/refusal behavior, and json.go.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initConfigDefaults } from "../../config/config.ts";
+import { initConfigDefaults, resetConfigForTest } from "../../config/config.ts";
 import { FakeClock } from "../types/clock.ts";
 import {
   getCache,
@@ -32,6 +32,7 @@ const env = new Map<string, string>();
 function setupEnv(values: Record<string, string> = {}): void {
   env.clear();
   for (const [k, v] of Object.entries(values)) env.set(k, v);
+  resetConfigForTest();
   initConfigDefaults((key) => env.get(key) ?? "");
   resetCacheForTest();
 }
@@ -59,7 +60,7 @@ test("sentinelFailoverOptions keeps credentials apart", () => {
 test("concurrent expired gets", async () => {
   setupEnv();
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.set("expired-key", "value", 0);
   clock.advance(5_000_000n);
   await Promise.all(Array.from({ length: 32 }, () => c.get("expired-key")));
@@ -95,7 +96,7 @@ test("localCacheDelete nil guard and clear asymmetry", async () => {
   await localCacheDelete(null, "k");
 
   const printed: string[] = [];
-  const dev = newLocalCache({ print: (l) => printed.push(l) });
+  const dev = newLocalCache({ version: "development", print: (l) => printed.push(l) });
   await dev.set("k", "v", null);
   await dev.sadd("s", ["a"], null);
   await dev.clear();
@@ -113,7 +114,7 @@ test("localCacheDelete nil guard and clear asymmetry", async () => {
 
 test("local sadd with no members still creates the set (Redis does not)", async () => {
   setupEnv();
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   await c.sadd("empty", [], 60);
   assert.equal(c.setItems.has(withPrefix("empty")), true);
   assert.equal(await c.scard("empty"), 0n);
@@ -122,7 +123,7 @@ test("local sadd with no members still creates the set (Redis does not)", async 
 test("tryLock claim, hold, expiry at equality", async () => {
   setupEnv();
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   assert.equal(await c.tryLock("job", 60), true);
   assert.equal(await c.tryLock("job", 60), false);
   assert.equal(await c.get("job"), "locked");
@@ -195,7 +196,7 @@ test("redis semantics over the client seam (D-18)", async () => {
   setupEnv();
   const fake = new FakeRedis();
   const printed: string[] = [];
-  const c = new RedisCache(fake, { print: (l) => printed.push(l) });
+  const c = new RedisCache(fake, { print: (l) => printed.push(l), clock: new FakeClock() });
 
   assert.equal(await c.get("missing"), "");
   await c.set("k", "v", null);
@@ -258,9 +259,39 @@ test("buildTlsConfig CA handling", () => {
   assert.equal(notPem.rootCAsPem, null);
   assert.match(logs.at(-1) ?? "", /Failed to append CA certificate to pool/);
 
-  const pem = "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
+  // Decodable base64 that is not a DER certificate ("hello") is refused:
+  // Go's AppendCertsFromPEM parses the X.509 structure, not just base64.
+  const notCert = "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
+  assert.equal(buildTlsConfig(Buffer.from(notCert).toString("base64"), deps).rootCAsPem, null);
+  assert.match(logs.at(-1) ?? "", /Failed to append CA certificate to pool/);
+
+  // A real self-signed CA certificate (openssl req -x509, EC P-256).
+  const pem =
+    "-----BEGIN CERTIFICATE-----\n" +
+    "MIIBhTCCASugAwIBAgIUai7YtxK/B+aswEKBIGi3VoPM2+UwCgYIKoZIzj0EAwIw\n" +
+    "GDEWMBQGA1UEAwwNeHByZW0tdGVzdC1jYTAeFw0yNjEyMzExMzM0MDNaFw0zNjEy\n" +
+    "MjgxMzM0MDNaMBgxFjAUBgNVBAMMDXhwcmVtLXRlc3QtY2EwWTATBgcqhkjOPQIB\n" +
+    "BggqhkjOPQMBBwNCAAT33f/AToGlDlHRglNC0ErkoKWAGHnSoKUtYt/+VXg6Ly1n\n" +
+    "A13/Z4PEd3Fl9qyH4ablGCoCT6d5TykQ6DpsK+N6o1MwUTAdBgNVHQ4EFgQUHjF9\n" +
+    "YWKR6Ft4ngNcECzjG6gvLgAwHwYDVR0jBBgwFoAUHjF9YWKR6Ft4ngNcECzjG6gv\n" +
+    "LgAwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiBvpMgi6ojfGO7m\n" +
+    "1yZvgB4IFlXqcNQhlCbuxjnm+b8t9QIhAPhdUa5xBDuj3kheteZTj3hq0ku4mJCm\n" +
+    "f6ufPouKIQ0s\n" +
+    "-----END CERTIFICATE-----\n";
   const good = buildTlsConfig(Buffer.from(pem).toString("base64"), deps);
   assert.equal(new TextDecoder().decode(good.rootCAsPem ?? new Uint8Array()), pem);
+
+  // Truncated DER and a bundle whose first block is junk but second is
+  // the real CA: Go skips bad blocks, appends the good one.
+  const truncated = pem.slice(0, pem.length - 40) + "\n-----END CERTIFICATE-----\n";
+  assert.equal(buildTlsConfig(Buffer.from(truncated).toString("base64"), deps).rootCAsPem, null);
+  const bundle = notCert + pem;
+  assert.equal(
+    new TextDecoder().decode(
+      buildTlsConfig(Buffer.from(bundle).toString("base64"), deps).rootCAsPem ?? new Uint8Array(),
+    ),
+    bundle,
+  );
 });
 
 test("newRedisCache options and ping panic; sentinel variant", async () => {
@@ -301,7 +332,7 @@ test("newRedisCache options and ping panic; sentinel variant", async () => {
 
 test("getCache local singleton", async () => {
   setupEnv();
-  initCache({ clock: new FakeClock() });
+  initCache({ clock: new FakeClock(), version: "development" });
   const a = await getCache();
   const b = await getCache();
   assert.ok(a !== null);
@@ -310,7 +341,7 @@ test("getCache local singleton", async () => {
 
 test("getCache redis without client refuses, never falls back", async () => {
   setupEnv({ CACHE_MODE: "redis", REDIS_HOST: "h", REDIS_PORT: "6379" });
-  initCache({});
+  initCache({ version: "1.2.3" });
   await assert.rejects(() => getCache(), /CACHE_MODE=redis requires a Redis client/);
   // sync.Once: later callers get the instance as left (null), no re-run.
   assert.equal(await getCache(), null);
@@ -318,7 +349,7 @@ test("getCache redis without client refuses, never falls back", async () => {
 
 test("getCache sentinel without addrs panics with Go message", async () => {
   setupEnv({ CACHE_MODE: "redis-sentinel" });
-  initCache({ redisClientFactory: () => new FakeRedis() });
+  initCache({ version: "1.2.3", redisClientFactory: () => new FakeRedis() });
   await assert.rejects(
     () => getCache(),
     /REDIS_SENTINEL_ADDRS must contain at least one Sentinel address/,
@@ -328,7 +359,7 @@ test("getCache sentinel without addrs panics with Go message", async () => {
 
 test("getCache concurrent failure: first caller throws, others get null", async () => {
   setupEnv({ CACHE_MODE: "redis" });
-  initCache({});
+  initCache({ version: "1.2.3" });
   const first = getCache();
   const second = getCache();
   await assert.rejects(first, /requires a Redis client/);
@@ -337,7 +368,7 @@ test("getCache concurrent failure: first caller throws, others get null", async 
 
 test("getJson/setJson round trip and failure shapes", async () => {
   setupEnv();
-  const c: Cache = newLocalCache({ clock: new FakeClock() });
+  const c: Cache = newLocalCache({ clock: new FakeClock(), version: "development" });
   const decode = (v: unknown) => v as { n: number };
   const marshal = (v: { n: number }) => JSON.stringify(v);
 
@@ -352,4 +383,68 @@ test("getJson/setJson round trip and failure shapes", async () => {
     throw new Error("marshal failed");
   });
   assert.equal(await c.get("skipped"), "");
+});
+
+test("getCache before initCache/config rejects without consuming the once", async () => {
+  setupEnv();
+  // setupEnv reset the cache deps; config is initialized, cache is not.
+  await assert.rejects(() => getCache(), /getCache called before initCache/);
+  initCache({ clock: new FakeClock(), version: "development" });
+  const c = await getCache();
+  assert.ok(c !== null, "once must survive the rejected early call");
+
+  // Before config init the CACHE_MODE read would throw; that rejection
+  // also leaves the once unconsumed instead of fixing a null cache.
+  resetCacheForTest();
+  resetConfigForTest();
+  initCache({ version: "development" });
+  await assert.rejects(() => getCache(), /before initConfigDefaults/);
+  setupEnv();
+  initCache({ clock: new FakeClock(), version: "development" });
+  assert.ok((await getCache()) !== null);
+});
+
+test("localCache version injection is required, no development default", () => {
+  setupEnv();
+  assert.throws(
+    () => newLocalCache({} as { version: string }),
+    /version must be injected/,
+  );
+  assert.throws(() => newLocalCache({ version: "" }), /version must be injected/);
+});
+
+test("ttl number boundary: fractions truncate, non-finite throws PortError", async () => {
+  setupEnv();
+  const clock = new FakeClock();
+  const c = newLocalCache({ clock, version: "development" });
+  await c.set("k", "v", 1.9); // truncates to 1s, no RangeError from BigInt
+  clock.advance(1_500_000_000n);
+  assert.equal(await c.get("k"), "");
+  await assert.rejects(() => c.set("k", "v", Number.NaN), /not a finite number of seconds/);
+  await assert.rejects(() => c.tryLock("k", Infinity), /not a finite number of seconds/);
+  await assert.rejects(() => c.incr("k", Number.NaN), /not a finite number of seconds/);
+  // Absurd finite ttl wraps int64 like Go time.Duration, never RangeError.
+  await c.set("big", "v", 1e30);
+
+  const fake = new FakeRedis();
+  const redis = new RedisCache(fake, { clock: new FakeClock() });
+  await redis.set("k", "v", 60.9);
+  assert.deepEqual(fake.calls.at(-1), ["set", "expoopenota:k", "v", 60, 2000]);
+  await assert.rejects(() => redis.incr("k", Number.NaN), /not a finite number of seconds/);
+});
+
+test("redis sadd sAdd+expire share one 2s deadline", async () => {
+  setupEnv();
+  const clock = new FakeClock();
+  const fake = new FakeRedis();
+  const slowSAdd = fake.sAdd.bind(fake);
+  fake.sAdd = async (k, members, timeoutMs) => {
+    const added = await slowSAdd(k, members, timeoutMs);
+    clock.advance(1_500_000_000n); // sAdd consumed 1.5s of the shared ctx
+    return added;
+  };
+  const c = new RedisCache(fake, { clock });
+  await c.sadd("s", ["a"], 60);
+  assert.deepEqual(fake.calls.at(-2), ["sAdd", "expoopenota:s", ["a"], 2000]);
+  assert.deepEqual(fake.calls.at(-1), ["expire", "expoopenota:s", 60, 500]);
 });

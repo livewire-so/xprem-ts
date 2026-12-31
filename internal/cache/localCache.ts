@@ -1,14 +1,18 @@
 // Port of internal/cache/localCache.go. The version dependency
 // (internal/version) is not ported yet: the build version arrives through
-// the constructor options, defaulting to Go's "development", and integration
-// swaps in the mirrored import. Expiry uses the injected monotonic clock;
-// critical sections stay synchronous, which is the mutex equivalent.
+// the constructor options and integration swaps in the mirrored import.
+// It is required, with no "development" default: Go's version.Version is
+// "development" only in a build that did not stamp it, and clear() below
+// is development-only, so a forgotten injection must fail at construction
+// instead of silently enabling clear in production. Expiry uses the
+// injected monotonic clock; critical sections stay synchronous, which is
+// the mutex equivalent.
 
 import { sprintf } from "../gostd/fmt.ts";
 import { formatInt, strconvParseInt } from "../gostd/strconv.ts";
 import { systemClock, type Clock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
-import { withPrefix, type Cache } from "./cache.ts";
+import { normalizeTtlSeconds, withPrefix, type Cache } from "./cache.ts";
 
 // sweepInterval bounds how often a Set pays for a sweep. A minute is short
 // enough that a burst of one-minute keys does not outlive its usefulness by
@@ -18,7 +22,9 @@ export const sweepIntervalNs = 60_000_000_000n;
 
 export interface LocalCacheOptions {
   clock?: Clock;
-  version?: string;
+  // Build version (internal/version.Version); "development" only when the
+  // build really is unstamped. Required — see the file header.
+  version: string;
   print?: (line: string) => void;
 }
 
@@ -33,7 +39,10 @@ export class CacheItem {
 }
 
 function ttlToNs(ttlSeconds: number): bigint {
-  return BigInt.asIntN(64, BigInt(ttlSeconds) * 1_000_000_000n);
+  // normalizeTtlSeconds truncates fractions and rejects non-finite values,
+  // so BigInt() never sees a non-integer (RangeError). The int64 wrap
+  // mirrors Go's time.Duration overflow for absurd ttls.
+  return BigInt.asIntN(64, BigInt(normalizeTtlSeconds(ttlSeconds)) * 1_000_000_000n);
 }
 
 export class LocalCache implements Cache {
@@ -56,10 +65,17 @@ export class LocalCache implements Cache {
   private readonly version: string;
   private readonly print: (line: string) => void;
 
-  constructor(options?: LocalCacheOptions) {
-    this.clock = options?.clock ?? systemClock;
-    this.version = options?.version ?? "development";
-    this.print = options?.print ?? ((line) => console.log(line));
+  constructor(options: LocalCacheOptions) {
+    if (options === undefined || options.version === undefined || options.version === "") {
+      throw new PortError(
+        "localCache: version must be injected (internal/version.Version); " +
+          'there is no "development" default',
+      );
+    }
+    this.clock = options.clock ?? systemClock;
+    this.version = options.version;
+    // Go fmt.Println: stdout, no log prefix.
+    this.print = options.print ?? ((line) => console.log(line));
     this.lastSweep = this.clock.nowMonotonicNs();
   }
 
@@ -258,7 +274,7 @@ export class LocalCache implements Cache {
   }
 }
 
-export function newLocalCache(options?: LocalCacheOptions): LocalCache {
+export function newLocalCache(options: LocalCacheOptions): LocalCache {
   return new LocalCache(options);
 }
 

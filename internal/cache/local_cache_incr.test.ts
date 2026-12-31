@@ -3,22 +3,23 @@
 // map; assertions are the Go ones.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initConfigDefaults } from "../../config/config.ts";
+import { initConfigDefaults, resetConfigForTest } from "../../config/config.ts";
 import { FakeClock } from "../types/clock.ts";
 import { withPrefix } from "./cache.ts";
 import { CacheItem, newLocalCache } from "./localCache.ts";
 
+resetConfigForTest();
 initConfigDefaults(() => "");
 
 test("incr counts from one", async () => {
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   for (let want = 1n; want <= 3n; want++) {
     assert.equal(await c.incr("auth:login:ip", 60), want);
   }
 });
 
 test("incr is atomic under concurrency", async () => {
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   const attempts = 200;
   await Promise.all(
     Array.from({ length: attempts }, async () => {
@@ -31,7 +32,7 @@ test("incr is atomic under concurrency", async () => {
 
 test("incr does not extend the window", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.incr("auth:login:account", 60);
   const firstExpiry = c.items.get(withPrefix("auth:login:account"))?.expiration;
   clock.advance(5_000_000n);
@@ -42,7 +43,7 @@ test("incr does not extend the window", async () => {
 
 test("incr restarts after the window passes", async () => {
   const clock = new FakeClock();
-  const c = newLocalCache({ clock });
+  const c = newLocalCache({ clock, version: "development" });
   await c.incr("auth:login:account", 60);
   clock.advance(61_000_000_000n);
   assert.equal(await c.incr("auth:login:account", 60), 1n);
@@ -54,14 +55,14 @@ test("incr restarts after the window passes", async () => {
 });
 
 test("incr keeps counters separate per key", async () => {
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   for (let i = 0; i < 3; i++) await c.incr("auth:login:ip:198.51.100.1", 60);
   assert.equal(await c.incr("auth:login:ip:203.0.113.9", 60), 1n);
   assert.equal(await c.incr("auth:login:ip:198.51.100.1", 60), 4n);
 });
 
 test("incr gives a deadline to a counter that has none", async () => {
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   await c.set("auth:login:ip", "5", null);
   assert.equal(await c.incr("auth:login:ip", 60), 6n);
   const expiration = c.items.get(withPrefix("auth:login:ip"))?.expiration;
@@ -69,7 +70,7 @@ test("incr gives a deadline to a counter that has none", async () => {
 });
 
 test("incr refuses a non-numeric value", async () => {
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   await c.set("occupied", "not-a-number", 60);
   await assert.rejects(
     () => c.incr("occupied", 60),
@@ -79,7 +80,7 @@ test("incr refuses a non-numeric value", async () => {
 });
 
 test("incr wraps at int64", async () => {
-  const c = newLocalCache({ clock: new FakeClock() });
+  const c = newLocalCache({ clock: new FakeClock(), version: "development" });
   c.items.set(
     withPrefix("big"),
     new CacheItem({ value: "9223372036854775807", expiration: null }),

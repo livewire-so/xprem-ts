@@ -2,11 +2,22 @@
 // Env and logging are injected at bootstrap. Defaults capture PORT before dotenv.
 // Local IP and float parsers cover the gostd net.ParseIP/IP.String and
 // strconv.ParseFloat gaps.
+//
+// Init order is fail-closed (PORTING.md section 14): module evaluation
+// captures nothing from the environment, getEnv/getenv throw until
+// initConfigDefaults runs, initConfigDefaults throws on a second call and
+// after loadConfig has loaded .env, and loadConfig throws before init and
+// on a second call. The composition root sequence is therefore forced:
+// initConfigDefaults(pre-dotenv env) -> loadConfig(dotenv loader). A caller
+// that reads config before init gets a throw, never silently-empty values
+// (which would, for example, resolve CACHE_MODE to local and bypass a
+// configured redis mode).
 
 import { sprintf } from "../internal/gostd/fmt.ts";
 import { parseUrl } from "../internal/gostd/net_url.ts";
 import { atoi, INT64_MAX, parseBool, strconvParseInt } from "../internal/gostd/strconv.ts";
 import { trimRight } from "../internal/gostd/strings.ts";
+import { systemClock, type Clock } from "../internal/types/clock.ts";
 import { PortError } from "../internal/types/errors.ts";
 
 export type EnvLookup = (key: string) => string;
@@ -14,6 +25,108 @@ export type EnvLookup = (key: string) => string;
 export interface ConfigLogger {
   printf(format: string, ...args: unknown[]): void;
   fatalf(format: string, ...args: unknown[]): never;
+}
+
+// ConfigDeps is the composition-root seam for initConfigDefaults. Every
+// field is optional; the defaults reproduce Go's log package shape
+// (stderr, LstdFlags date/time prefix, peer-address redaction) as far as
+// mirrored code can: process exit itself is a platform API, so fatalf
+// either calls the injected exit or throws FatalExitError for the entry
+// point to turn into exit(1).
+export interface ConfigDeps {
+  // Full logger override; wins over exit/writeLogLine/clock.
+  logger?: ConfigLogger;
+  // Process exit for fatalf, e.g. (code) => process.exit(code) on
+  // Node/Bun. If it returns, fatalf still throws FatalExitError.
+  exit?: (code: number) => void;
+  // Sink for one formatted log line (prefix and trailing newline
+  // included). Default writes to the runtime's stderr channel via
+  // console.error.
+  writeLogLine?: (line: string) => void;
+  // Wall clock for the log prefix. Default is the system clock; the
+  // prefix is local time, matching Go log.LstdFlags.
+  clock?: Clock;
+  // Go's flag.Lookup("test.v") != nil: true only under the test runner.
+  // The composition root sets it; production leaves it false.
+  testMode?: boolean;
+}
+
+// FatalExitError is what the default fatalf throws when no exit function
+// is injected: Go's log.Fatalf prints and calls os.Exit(1) without
+// running deferred cleanup. Mirrored code cannot exit the process, so the
+// entry point must either inject ConfigDeps.exit or catch this at the top
+// level and exit with exitCode. Until it does, a fatal unwinds as an
+// exception (finally blocks run) — a recorded divergence from Go, closed
+// by the composition-root wiring, not by catching this in library code.
+export class FatalExitError extends PortError {
+  readonly exitCode = 1;
+
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+// ConfigNotInitializedError marks the fail-closed init-order guards so
+// fallback paths (numeric config defaults) can rethrow it instead of
+// swallowing it into a default value.
+export class ConfigNotInitializedError extends PortError {}
+
+// peerAddressPattern mirrors internal/middleware/log_output.go: an IPv4 or
+// bracketed IPv6 peer address with its port. The port is required, without
+// it a four-part version number would match.
+const peerAddressPattern = /(?:\[[0-9A-Fa-f:.]+(?:%[^\]\s]+)?\]|(?:\d+\.){3}\d+):\d+/g;
+
+export function redactPeerAddresses(line: string): string {
+  return line.replace(peerAddressPattern, "REDACTED");
+}
+
+function formatLogLine(message: string, clock: Clock): string {
+  const date = new Date(Number(clock.nowWallNs() / 1_000_000n));
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  const prefix =
+    `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())} `;
+  // Go's log.Output appends a newline only when the message lacks one.
+  return prefix + message + (message.endsWith("\n") ? "" : "\n");
+}
+
+// createDefaultLogger is Go's standard logger as this port can express it:
+// every line goes to stderr with the LstdFlags prefix, and peer addresses
+// are redacted whenever HIDE_IP_ADDRESS_IN_LOGS is on (PORTING.md section
+// 14: the wrapper applies to every line including startup; Go installs it
+// only after LoadConfig, so a fatal inside LoadConfig is redacted here
+// where Go would not redact it — the safer direction, recorded). Before
+// config init the redaction predicate cannot read the env, so it redacts
+// unconditionally rather than risk leaking an address.
+export function createDefaultLogger(deps?: ConfigDeps): ConfigLogger {
+  const clock = deps?.clock ?? systemClock;
+  const write =
+    deps?.writeLogLine ??
+    ((line: string) => {
+      // console.error is the stderr channel on Node/Bun/Deno and the log
+      // stream on edge runtimes; it appends its own newline, so strip the
+      // formatted one. With no substitution arguments it prints the line
+      // verbatim, %-verbs included.
+      console.error(line.endsWith("\n") ? line.slice(0, -1) : line);
+    });
+  const emit = (format: string, args: unknown[]): string => {
+    let message = sprintf(format, ...args);
+    if (!configInitialized || hideIpAddressInLogs()) {
+      message = redactPeerAddresses(message);
+    }
+    write(formatLogLine(message, clock));
+    return message;
+  };
+  return {
+    printf(format, ...args) {
+      emit(format, args);
+    },
+    fatalf(format, ...args): never {
+      const message = emit(format, args);
+      deps?.exit?.(1);
+      throw new FatalExitError(message);
+    },
+  };
 }
 
 export function validateStorageMode(storageMode: string): boolean {
@@ -191,17 +304,37 @@ export function publicHref(path: string): string {
 }
 
 let testMode = false;
+// testModeLocked engages when loadConfig completes the boot sequence:
+// Go's IsTestMode is fixed by the test runner's flag registration and can
+// never flip in a running server, so the test setter must not be able to
+// flip production behavior (expo provider test-mode branches) either.
+let testModeLocked = false;
 
 export function isTestMode(): boolean {
   return testMode;
 }
 
 export function setTestModeForTest(v: boolean): void {
+  if (testModeLocked && v !== testMode) {
+    throw new PortError(
+      "config: setTestModeForTest cannot flip test mode after loadConfig; " +
+        "set ConfigDeps.testMode at initConfigDefaults instead",
+    );
+  }
   testMode = v;
 }
 
 export function resolveDefaultBaseUrl(): string {
-  const port = getenv("PORT");
+  // Go reads os.Getenv directly at package initialization, before the
+  // defaults table exists; the port reads the injected lookup the same
+  // way during initConfigDefaults, so this bypasses the initialized
+  // guard but still refuses to run with no lookup injected at all.
+  if (envLookup === null) {
+    throw new ConfigNotInitializedError(
+      "config: resolveDefaultBaseUrl called before initConfigDefaults injected an env lookup",
+    );
+  }
+  const port = envLookup("PORT");
   if (port === "") {
     return "http://localhost:3000";
   }
@@ -209,6 +342,20 @@ export function resolveDefaultBaseUrl(): string {
 }
 
 export function loadConfig(loadDotenv: () => boolean): void {
+  if (!configInitialized) {
+    throw new ConfigNotInitializedError(
+      "config: loadConfig called before initConfigDefaults; defaults must capture " +
+        "the pre-dotenv environment first (PORTING.md section 14)",
+    );
+  }
+  if (dotenvLoaded) {
+    throw new PortError("config: loadConfig called twice; Go runs it once from init");
+  }
+  // Set before the callback so an initConfigDefaults attempted from
+  // inside the dotenv loader also fails the order guard. The loader must
+  // not override real environment variables (godotenv semantics).
+  dotenvLoaded = true;
+  testModeLocked = true;
   if (!loadDotenv()) {
     logger.printf("No .env file found, continuing with runtime environment variables.");
   }
@@ -291,7 +438,8 @@ export function hideIpAddressInLogs(): boolean {
 export function bundleDiffingMaxBundleSize(): bigint {
   try {
     return parseBundleDiffingMaxBundleSize();
-  } catch {
+  } catch (err) {
+    rethrowIfNotInitialized(err);
     return parseDefault("BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB", parseMb, 0n);
   }
 }
@@ -302,7 +450,8 @@ export function bundleDiffingMaxBundleSize(): bigint {
 export function bundleDiffingPatchMaxRatio(): number {
   try {
     return parseBundleDiffingPatchMaxRatio();
-  } catch {
+  } catch (err) {
+    rethrowIfNotInitialized(err);
     return parseDefault("BUNDLE_DIFFING_PATCH_MAX_RATIO", parseRatio, 0);
   }
 }
@@ -312,7 +461,8 @@ export function bundleDiffingPatchMaxRatio(): number {
 export function bundleDiffingPatchCacheSize(): bigint {
   try {
     return parseBundleDiffingPatchCacheSize();
-  } catch {
+  } catch (err) {
+    rethrowIfNotInitialized(err);
     return parseDefault("BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB", parseMb, 0n);
   }
 }
@@ -440,33 +590,80 @@ function buildDefaultEnvValues(defaultBaseUrl: string): Map<string, string> {
   ]);
 }
 
-const defaultLogger: ConfigLogger = {
-  printf(format, ...args) {
-    console.log(sprintf(format, ...args));
-  },
-  fatalf(format, ...args) {
-    throw new PortError(sprintf(format, ...args));
-  },
-};
+// Explicit init state. Nothing here captures the environment at module
+// evaluation: envLookup and defaultEnvValues stay null until
+// initConfigDefaults, and every read before that throws.
+let envLookup: EnvLookup | null = null;
+let logger: ConfigLogger = createDefaultLogger();
+let configInitialized = false;
+let dotenvLoaded = false;
 
-let envLookup: EnvLookup = () => "";
-let logger = defaultLogger;
+export let defaultEnvValues: ReadonlyMap<string, string> | null = null;
 
-export let defaultEnvValues = buildDefaultEnvValues("http://localhost:3000");
+export function isConfigInitialized(): boolean {
+  return configInitialized;
+}
 
-export function initConfigDefaults(env: EnvLookup, configLogger = defaultLogger): void {
+// configLogger is the process logger other packages log through (Go's
+// standard log package): the injected logger after init, the default
+// stderr logger before it.
+export function configLogger(): ConfigLogger {
+  return logger;
+}
+
+export function initConfigDefaults(env: EnvLookup, deps?: ConfigDeps): void {
+  if (dotenvLoaded) {
+    throw new PortError(
+      "config: initConfigDefaults called after loadConfig loaded .env; " +
+        "defaults must capture the pre-dotenv environment (PORTING.md section 14)",
+    );
+  }
+  if (configInitialized) {
+    throw new PortError(
+      "config: initConfigDefaults called twice; the defaults table is captured once, " +
+        "like Go package initialization (tests use resetConfigForTest)",
+    );
+  }
   envLookup = env;
-  logger = configLogger;
+  logger = deps?.logger ?? createDefaultLogger(deps);
+  testMode = deps?.testMode ?? false;
+  // resolveDefaultBaseUrl reads PORT through getenv, so envLookup must be
+  // set first; configInitialized flips only after the table exists, so a
+  // re-entrant read during capture still fails closed.
   defaultEnvValues = buildDefaultEnvValues(resolveDefaultBaseUrl());
+  configInitialized = true;
+}
+
+// resetConfigForTest returns the module to its pre-init state so a test
+// can run the init sequence again with a different environment.
+export function resetConfigForTest(): void {
+  envLookup = null;
+  logger = createDefaultLogger();
+  configInitialized = false;
+  dotenvLoaded = false;
+  defaultEnvValues = null;
+  testMode = false;
+  testModeLocked = false;
+}
+
+function requireInitialized(): void {
+  if (!configInitialized || envLookup === null || defaultEnvValues === null) {
+    throw new ConfigNotInitializedError(
+      "config: getEnv called before initConfigDefaults; the composition root must " +
+        "init config from the pre-dotenv environment before anything reads it",
+    );
+  }
 }
 
 export function getEnv(key: string): string {
-  const value = getenv(key);
-  return value === "" ? defaultEnvValues.get(key) ?? "" : value;
+  requireInitialized();
+  const value = (envLookup as EnvLookup)(key);
+  return value === "" ? (defaultEnvValues as ReadonlyMap<string, string>).get(key) ?? "" : value;
 }
 
 export function getenv(key: string): string {
-  return envLookup(key);
+  requireInitialized();
+  return (envLookup as EnvLookup)(key);
 }
 
 function parseBoolOrFalse(value: string): boolean {
@@ -477,9 +674,17 @@ function parseBoolOrFalse(value: string): boolean {
   }
 }
 
+// The numeric fallbacks mirror Go re-parsing the default on a bad value;
+// they must not also swallow the fail-closed init guard into a default.
+function rethrowIfNotInitialized(err: unknown): void {
+  if (err instanceof ConfigNotInitializedError) {
+    throw err;
+  }
+}
+
 function parseDefault<T>(key: string, parse: (value: string) => T, zero: T): T {
   try {
-    return parse(defaultEnvValues.get(key) ?? "");
+    return parse(defaultEnvValues?.get(key) ?? "");
   } catch {
     return zero;
   }

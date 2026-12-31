@@ -23,7 +23,7 @@ import {
   validateApp,
   validateKeys,
 } from "./apps.ts";
-import { initConfigDefaults } from "./config.ts";
+import { initConfigDefaults, resetConfigForTest } from "./config.ts";
 
 // stubPemB64 is the base64 encoding of a tiny PEM-shaped byte string used
 // throughout the tests to satisfy validatePemKeyB64. Real key content is
@@ -35,6 +35,7 @@ const env = new Map<string, string>();
 function resetAppsEnv(values: Record<string, string> = {}): void {
   env.clear();
   for (const [k, v] of Object.entries(values)) env.set(k, v);
+  resetConfigForTest();
   initConfigDefaults((key) => env.get(key) ?? "");
   resetAppsForTest();
 }
@@ -283,8 +284,8 @@ test("loadAppsFromFlatEnv nothing set returns actionable error", () => {
 test("getAppConfig unknown id, listAppIds", () => {
   resetAppsEnv();
   assert.deepEqual(listAppIds(), []);
-  setAppsForTest([localApp("a"), localApp("b"), localApp("c")]);
-  assert.deepEqual([...listAppIds()].sort(), ["a", "b", "c"]);
+  setAppsForTest([localApp("c"), localApp("a"), localApp("b")]);
+  assert.deepEqual(listAppIds(), ["a", "b", "c"]);
   assert.throws(() => getAppConfig("unknown"), /unknown app id "unknown"/);
 });
 
@@ -376,4 +377,38 @@ test("signingKey main/additional/retired semantics", () => {
   const gcp = secretManagerKeys(keysModeGcpsm, "projects/p/secrets/a/versions/1", "projects/p/secrets/b/versions/1");
   assert.equal(gcp.publicSecretVersionName, "projects/p/secrets/a/versions/1");
   assert.equal(gcp.publicSecretId, "");
+});
+
+test("listApps/listAppIds bytewise-sorted by id (D-16)", () => {
+  resetAppsEnv();
+  // Bytewise, not locale: uppercase sorts before lowercase, digits first.
+  setAppsForTest([localApp("b-app"), localApp("A-app"), localApp("a-app"), localApp("1-app")]);
+  assert.deepEqual(listAppIds(), ["1-app", "A-app", "a-app", "b-app"]);
+  assert.deepEqual(
+    listApps().map((d) => d.id),
+    ["1-app", "A-app", "a-app", "b-app"],
+  );
+});
+
+test("signingKey returns a copy, not registry key material", () => {
+  resetAppsEnv();
+  const app = new AppConfig({
+    id: "app-1",
+    accessToken: "t",
+    createdAt: 5n,
+    keys: new KeysConfig({ mode: keysModeLocal, publicPath: "/pub", privatePath: "/priv" }),
+    additionalSigningKeys: new Map([
+      ["extra", new SigningKey({ keys: new KeysConfig({ mode: keysModeLocal, publicPath: "/p2", privatePath: "/q2" }), createdAt: 9n })],
+    ]),
+  });
+  const [main] = app.signingKey("main");
+  main.keys.privatePath = "/attacker";
+  main.createdAt = 0n;
+  assert.equal(app.keys.privatePath, "/priv");
+  assert.equal(app.signingKey("main")[0].keys.privatePath, "/priv");
+  assert.equal(app.signingKey("main")[0].createdAt, 5n);
+
+  const [extra] = app.signingKey("extra");
+  extra.keys.privatePath = "/attacker";
+  assert.equal(app.signingKey("extra")[0].keys.privatePath, "/q2");
 });

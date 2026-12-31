@@ -1,11 +1,13 @@
-// Port of config/apps.go. Marshal/decode pairs for the structs below are
-// D-21 generated code; the generator does not exist in this base yet, so
-// they are blocked on it rather than hand-written here.
+// Port of config/apps.go.
+// TODO(port): marshal/decode pairs for the structs below are generated
+// from the Go struct tags, never hand-written; the generator does not
+// exist in this base yet, so AppConfig/KeysConfig/SigningKey/AppDescriptor
+// have no marshal.ts beside this file (D-21)
 
 import { base64StdDecode } from "../internal/gostd/encoding_base64.ts";
 import { sprintf } from "../internal/gostd/fmt.ts";
 import { parseBool } from "../internal/gostd/strconv.ts";
-import { byteLength, stringFromUtf8, trimSpace } from "../internal/gostd/strings.ts";
+import { byteLength, stringCompare, stringFromUtf8, trimSpace } from "../internal/gostd/strings.ts";
 import { isControl, isDigit, isLetter, isSpace } from "../internal/gostd/unicode.ts";
 import { PortError } from "../internal/types/errors.ts";
 import { getEnv, getenv } from "./config.ts";
@@ -175,13 +177,15 @@ export class AppConfig {
 
   // signingKey returns the signing key of the app that has this ID. exists
   // is false for an ID the app does not have, and for a main key that was
-  // retired.
+  // retired. Go returns the SigningKey struct by value, so the caller gets
+  // a copy: mutating the returned key (or its KeysConfig) must not rewrite
+  // the registry's key material.
   signingKey(id: string): [SigningKey, boolean] {
     if (id !== mainSigningKeyId) {
       const key = this.additionalSigningKeys?.get(id);
-      return key === undefined ? [new SigningKey(), false] : [key, true];
+      return key === undefined ? [new SigningKey(), false] : [copySigningKey(key), true];
     }
-    const mainKey = new SigningKey({ keys: this.keys, createdAt: this.createdAt });
+    const mainKey = new SigningKey({ keys: copyKeysConfig(this.keys), createdAt: this.createdAt });
     return [mainKey, !this.mainKeyIsRetired()];
   }
 
@@ -194,6 +198,17 @@ export class AppConfig {
   hasSigningKey(id: string): boolean {
     return this.signingKey(id)[1];
   }
+}
+
+// copyKeysConfig/copySigningKey are the struct-value copies Go makes on
+// return. Spread carries every own field, so a field added to the class
+// is copied without updating these.
+function copyKeysConfig(keys: KeysConfig): KeysConfig {
+  return new KeysConfig({ ...keys });
+}
+
+function copySigningKey(key: SigningKey): SigningKey {
+  return new SigningKey({ keys: copyKeysConfig(key.keys), createdAt: key.createdAt });
 }
 
 export function supportsAdditionalSigningKeys(mode: KeysMode): boolean {
@@ -514,20 +529,26 @@ export function validatePemKeyB64(b64: string, fieldPath: string): void {
   }
 }
 
-// listAppIds returns the configured app ids in an unspecified order. Meant
-// for read-only introspection (e.g. the dashboard /api/settings endpoint);
-// never expose tokens or keys from the same path.
+// listAppIds returns the configured app ids bytewise-sorted by id. Go
+// ranges the map in unspecified order; D-16 fixes the port's order to
+// bytewise-sorted (inside Go's documented unspecified order, recorded as
+// a divergence from any single Go run) so the /api/apps JSON array is
+// deterministic. Meant for read-only introspection (e.g. the dashboard
+// /api/settings endpoint); never expose tokens or keys from the same path.
 export function listAppIds(): string[] {
-  return appsById === null ? [] : [...appsById.keys()];
+  return appsById === null ? [] : [...appsById.keys()].sort(stringCompare);
 }
 
 // listApps returns a public-safe descriptor for each configured app. Same
-// contract as listAppIds (unspecified order, snapshot-at-call-time) but
-// includes the optional display name so clients like the dashboard can show
-// a human-readable label instead of the raw UUID.
+// contract as listAppIds (bytewise-sorted by id per D-16,
+// snapshot-at-call-time) but includes the optional display name so
+// clients like the dashboard can show a human-readable label instead of
+// the raw UUID.
 export function listApps(): AppDescriptor[] {
   if (appsById === null) return [];
-  return [...appsById.values()].map((app) => new AppDescriptor({ id: app.id, name: app.name }));
+  return [...appsById.values()]
+    .sort((a, b) => stringCompare(a.id, b.id))
+    .map((app) => new AppDescriptor({ id: app.id, name: app.name }));
 }
 
 // getAppConfig returns the resolved configuration for the given app id.
