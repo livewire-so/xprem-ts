@@ -1361,7 +1361,9 @@ and connection layer are ported.
   `SkipClean(true)` — **corrected by the stage-3 pilot** *(pilot:
   double-d2 R-1/R-6, rulebook wrong)*: SkipClean only disables path
   cleaning and its redirect; matching proceeds on the **unclean** path,
-  so `.`/`..`/empty segments can fill a `{VAR}` variable, a route
+  so `.`/`..` segments can fill a `{VAR}` variable (empty segments
+  cannot — `{VAR}` is `[^/]+`; corrected again by the stage-5
+  routing-matrix differential against mux v1.8.1), a route
   registered with a trailing slash can match, and an unknown
   `/api/...` path can answer 405 via the OPTIONS catch-all. The
   earlier wording here ("double slash / dot segment → 404") and the
@@ -1370,8 +1372,13 @@ and connection layer are ported.
   idiomatic-edition divergence in the pilot. Unclean paths 404 only
   when no route matches them.
   registration-order matching, `{VAR}` segment variables (no regex-pattern
-  variables at the pin), `PathPrefix` subrouters, method mismatch → 405
-  with Go's exact body/headers, and the public-path prefix strip in
+  variables at the pin), `PathPrefix` subrouters, and the mux MatchErr
+  state machine for method mismatch (stage-5 correction: a recorded
+  method mismatch is cleared if any later route matcher — including an
+  inherited subrouter prefix matcher — matches, so in the production
+  table most wrong-method requests answer 404, not 405; only a
+  surviving mismatch answers 405 with an empty body), and the
+  public-path prefix strip in
   `internal/router/public_path.go`. This is a ported gorilla/mux
   subset in `internal/router/` (D-6, `stage4-freeze.md` section 6),
   not a configured library; the semantics above are not negotiable
