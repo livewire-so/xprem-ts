@@ -55,6 +55,11 @@ export function outputOf(job: JobRow): Output {
 export class Tracker {
   jobId: bigint;
   private out: Output = new Output();
+  // Persists are serialized through this chain: concurrent
+  // succeed/skip calls capture snapshots synchronously, but their
+  // jobUpdate round-trips could otherwise land out of order and an
+  // older output would overwrite a newer one.
+  private persistChain: Promise<void> = Promise.resolve();
 
   constructor(jobId: bigint) {
     this.jobId = jobId;
@@ -91,7 +96,15 @@ export class Tracker {
     });
   }
 
-  private async persist(ctx: AbortSignal, current: Output): Promise<void> {
+  private persist(ctx: AbortSignal, current: Output): Promise<void> {
+    const run = this.persistChain.then(() => this.persistNow(ctx, current));
+    // A failed persist logs inside persistNow; the chain itself
+    // never rejects, so one failure cannot wedge later persists.
+    this.persistChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async persistNow(ctx: AbortSignal, current: Output): Promise<void> {
     // No client in the context means the body runs outside River, as in unit tests.
     const client = clientFromContext(ctx);
     if (client === null) {

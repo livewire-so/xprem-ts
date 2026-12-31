@@ -299,13 +299,13 @@ test("args encode PascalCase HistoryUpdate; decode accepts both cases", () => {
   assert.match(encoded, /"Id":"33333333/);
   assert.match(encoded, /"ManifestPermalink":""/);
   const decoded = decodeExpoHistoryArgs(JSON.parse(encoded));
-  assert.equal(decoded.groups?.[0][0].id, UPDATE_ID);
+  assert.equal(decoded.groups?.[0]?.[0].id, UPDATE_ID);
   const camel = decodeExpoHistoryArgs({
     appId: APP_ID,
     total: 1,
     groups: [[{ id: UPDATE_ID, platform: "android" }]],
   });
-  assert.equal(camel.groups?.[0][0].platform, "android");
+  assert.equal(camel.groups?.[0]?.[0].platform, "android");
   assert.equal(args.kind(), "expo-history-import");
   assert.equal(args.insertOpts().maxAttempts, 5);
 });
@@ -330,4 +330,36 @@ test("history status mapping and cancel unknown", async () => {
     cancelHistoryJob(fakes.service, signal(), "999"),
     (err: unknown) => err === errHistoryJobNotFound,
   );
+});
+
+test("args decoding: fractional total errors, null groups are zero values", () => {
+  assert.throws(() =>
+    decodeExpoHistoryArgs({ appId: APP_ID, total: 1.5, groups: [] }),
+  );
+  const nullGroup = decodeExpoHistoryArgs({
+    appId: APP_ID,
+    total: 0,
+    groups: [null],
+  });
+  assert.deepEqual(nullGroup.groups, [null]);
+  assert.match(nullGroup.encodeArgs(), /"groups":\[null\]/);
+  const nullUpdate = decodeExpoHistoryArgs({
+    appId: APP_ID,
+    total: 1,
+    groups: [[null]],
+  });
+  assert.equal(nullUpdate.groups?.[0]?.[0].id, "");
+});
+
+test("status keeps partially decoded total on later field error", () => {
+  const status = historyJobStatus(
+    new JobRow({
+      state: "running",
+      encodedArgs: utf8Bytes(
+        `{"appId":"${APP_ID}","total":7,"groups":"nope"}`,
+      ),
+      metadata: utf8Bytes("{}"),
+    }),
+  );
+  assert.equal(status.total, 7);
 });

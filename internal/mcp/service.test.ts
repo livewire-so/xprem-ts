@@ -1,4 +1,6 @@
-// Judge tests for the stateless MCP transport seam.
+// Judge tests for the stateless MCP transport seam: Go SDK wire
+// behavior (header validation, plain-text errors, SSE framing,
+// batch rules) plus the fail-closed principal rule.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,10 +17,21 @@ const ctx = (principal: DashboardPrincipal | null): PrincipalContext => ({
   signal: new AbortController().signal,
 });
 
+const user = new DashboardPrincipal({ userId: "u" });
+
 function handler(): McpHandler {
   const service = new McpService(async (_signal, principal, server) => {
     server.addTool(
-      new McpTool({ name: "echo", description: "echoes" }),
+      new McpTool({
+        name: "echo",
+        description: "echoes",
+        inputSchema: {
+          type: "object",
+          properties: { text: { type: "string" } },
+          required: ["text"],
+          additionalProperties: false,
+        },
+      }),
       async (_ctx, request) => ({
         content: [
           {
@@ -35,32 +48,72 @@ function handler(): McpHandler {
       );
     }
     server.addTool(new McpTool({ name: "boom" }), async () => {
-      throw new Error("kaput");
+      throw new Error("kaput: /internal/path sql detail");
     });
   });
   return new McpHandler(service);
 }
 
-async function rpc(
+interface RpcOutcome {
+  status: number;
+  headers: Headers;
+  text: string;
+  json: Record<string, unknown>;
+}
+
+async function raw(
   h: McpHandler,
-  body: unknown,
-  principal: DashboardPrincipal | null = null,
-): Promise<{ status: number; json: Record<string, unknown> }> {
+  init: RequestInit,
+  principal: DashboardPrincipal | null = user,
+): Promise<RpcOutcome> {
   const response = await h.globalHandler(
-    new Request("https://example.com/mcp", {
-      method: "POST",
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    }),
+    new Request("https://example.com/mcp", init),
     ctx(principal),
   );
   const text = await response.text();
+  // SSE framing: each message is one `data:` line.
+  const dataLines = text
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => line.slice("data: ".length));
   return {
     status: response.status,
-    json: text === "" ? {} : (JSON.parse(text) as Record<string, unknown>),
+    headers: response.headers,
+    text,
+    json:
+      dataLines.length === 1
+        ? (JSON.parse(dataLines[0]) as Record<string, unknown>)
+        : {},
   };
 }
 
-test("initialize, ping, tools/list filtered by principal", async () => {
+async function rpc(
+  h: McpHandler,
+  body: unknown,
+  principal: DashboardPrincipal | null = user,
+  headers: Record<string, string> = {},
+): Promise<RpcOutcome> {
+  return raw(
+    h,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    },
+    principal,
+  );
+}
+
+const resultOf = (outcome: RpcOutcome): Record<string, unknown> =>
+  outcome.json["result"] as Record<string, unknown>;
+const errorOf = (outcome: RpcOutcome): Record<string, unknown> =>
+  outcome.json["error"] as Record<string, unknown>;
+
+test("initialize caps protocolVersion, capabilities, SSE framing", async () => {
   const h = handler();
   const init = await rpc(h, {
     jsonrpc: "2.0",
@@ -68,38 +121,90 @@ test("initialize, ping, tools/list filtered by principal", async () => {
     method: "initialize",
     params: { protocolVersion: "2025-03-26" },
   });
-  const result = init.json["result"] as Record<string, unknown>;
+  assert.equal(init.status, 200);
+  assert.equal(init.headers.get("content-type"), "text/event-stream");
+  assert.match(init.text, /^event: message\ndata: /);
+  const result = resultOf(init);
   assert.equal(result["protocolVersion"], "2025-03-26");
+  assert.deepEqual(result["capabilities"], {
+    logging: {},
+    tools: { listChanged: true },
+  });
   assert.equal(
     (result["serverInfo"] as Record<string, unknown>)["name"],
     "xprem",
   );
 
-  const anon = await rpc(h, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  const anonTools = (
-    (anon.json["result"] as Record<string, unknown>)["tools"] as Array<
-      Record<string, unknown>
-    >
-  ).map((tool) => tool["name"]);
-  assert.deepEqual(anonTools, ["echo", "boom"]);
-
-  const admin = await rpc(
-    h,
-    { jsonrpc: "2.0", id: 3, method: "tools/list" },
-    new DashboardPrincipal({ userId: "u", isAdmin: true }),
-  );
-  const adminTools = (
-    (admin.json["result"] as Record<string, unknown>)["tools"] as Array<
-      Record<string, unknown>
-    >
-  ).map((tool) => tool["name"]);
-  assert.deepEqual(adminTools, ["echo", "admin-only", "boom"]);
+  // Unsupported and future versions cap at 2025-11-25.
+  for (const version of ["1999-01-01", "2026-07-28", ""]) {
+    const capped = await rpc(h, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: version },
+    });
+    assert.equal(resultOf(capped)["protocolVersion"], "2025-11-25");
+  }
 
   const ping = await rpc(h, { jsonrpc: "2.0", id: 4, method: "ping" });
-  assert.deepEqual(ping.json["result"], {});
+  assert.deepEqual(resultOf(ping), {});
 });
 
-test("tools/call success, tool error, unknown tool", async () => {
+test("principal null fails closed: no tools exposed or executed", async () => {
+  const h = handler();
+  const anon = await rpc(
+    h,
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    null,
+  );
+  assert.deepEqual(resultOf(anon)["tools"], []);
+
+  const call = await rpc(
+    h,
+    {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "echo", arguments: { text: "hi" } },
+    },
+    null,
+  );
+  assert.equal(errorOf(call)["code"], -32602);
+  assert.equal(errorOf(call)["message"], 'unknown tool "echo"');
+
+  const init = await rpc(
+    h,
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18" },
+    },
+    null,
+  );
+  assert.deepEqual(resultOf(init)["capabilities"], { logging: {} });
+});
+
+test("tools/list is name-sorted and principal-filtered", async () => {
+  const h = handler();
+  const names = async (principal: DashboardPrincipal) => {
+    const listed = await rpc(
+      h,
+      { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      principal,
+    );
+    return (resultOf(listed)["tools"] as Array<Record<string, unknown>>).map(
+      (tool) => tool["name"],
+    );
+  };
+  assert.deepEqual(await names(user), ["boom", "echo"]);
+  assert.deepEqual(
+    await names(new DashboardPrincipal({ userId: "u", isAdmin: true })),
+    ["admin-only", "boom", "echo"],
+  );
+});
+
+test("tools/call success, schema validation, masked tool error", async () => {
   const h = handler();
   const call = await rpc(h, {
     jsonrpc: "2.0",
@@ -107,57 +212,216 @@ test("tools/call success, tool error, unknown tool", async () => {
     method: "tools/call",
     params: { name: "echo", arguments: { text: "hi" } },
   });
-  const result = call.json["result"] as Record<string, unknown>;
-  assert.deepEqual(result["content"], [{ type: "text", text: "hi" }]);
+  assert.deepEqual(resultOf(call)["content"], [{ type: "text", text: "hi" }]);
 
-  const boom = await rpc(h, {
-    jsonrpc: "2.0",
-    id: 2,
-    method: "tools/call",
-    params: { name: "boom", arguments: {} },
-  });
-  const boomResult = boom.json["result"] as Record<string, unknown>;
-  assert.equal(boomResult["isError"], true);
+  // Missing required property and wrong type never reach the handler.
+  for (const args of [{}, { text: 3 }, { text: "x", extra: 1 }]) {
+    const invalid = await rpc(h, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "echo", arguments: args },
+    });
+    assert.equal(resultOf(invalid)["isError"], true);
+    assert.match(
+      String(
+        (resultOf(invalid)["content"] as Array<Record<string, unknown>>)[0][
+          "text"
+        ],
+      ),
+      /validating "arguments"/,
+    );
+  }
 
-  const unknown = await rpc(h, {
+  // Non-object arguments are rejected, not silently nulled.
+  const badArgs = await rpc(h, {
     jsonrpc: "2.0",
     id: 3,
     method: "tools/call",
+    params: { name: "echo", arguments: "hi" },
+  });
+  assert.equal(resultOf(badArgs)["isError"], true);
+
+  const boom = await rpc(h, {
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: { name: "boom", arguments: {} },
+  });
+  assert.equal(resultOf(boom)["isError"], true);
+  assert.doesNotMatch(boom.text, /kaput|internal\/path/);
+
+  const unknown = await rpc(h, {
+    jsonrpc: "2.0",
+    id: 5,
+    method: "tools/call",
     params: { name: "nope" },
   });
-  assert.equal(
-    (unknown.json["error"] as Record<string, unknown>)["code"],
-    -32602,
+  assert.equal(errorOf(unknown)["code"], -32602);
+  assert.equal(errorOf(unknown)["message"], 'unknown tool "nope"');
+});
+
+test("empty list methods, setLevel, complete, discover", async () => {
+  const h = handler();
+  for (const [method, key] of [
+    ["resources/list", "resources"],
+    ["resources/templates/list", "resourceTemplates"],
+    ["prompts/list", "prompts"],
+  ] as const) {
+    const listed = await rpc(h, { jsonrpc: "2.0", id: 1, method });
+    assert.deepEqual(resultOf(listed)[key], []);
+  }
+  const level = await rpc(h, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "logging/setLevel",
+    params: { level: "info" },
+  });
+  assert.deepEqual(resultOf(level), {});
+
+  const complete = await rpc(h, {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "completion/complete",
+    params: {
+      ref: { type: "ref/prompt", name: "p" },
+      argument: { name: "a", value: "" },
+    },
+  });
+  assert.deepEqual(resultOf(complete), { completion: { values: [] } });
+
+  const discover = await rpc(h, {
+    jsonrpc: "2.0",
+    id: 4,
+    method: "server/discover",
+  });
+  assert.ok(
+    (resultOf(discover)["supportedVersions"] as string[]).includes(
+      "2025-11-25",
+    ),
   );
 });
 
-test("notification 202, parse error, method not found, GET 405, no session", async () => {
+test("transport validation: method, content-type, accept, version", async () => {
   const h = handler();
-  const notification = await h.globalHandler(
-    new Request("https://example.com/mcp", {
-      method: "POST",
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      }),
-    }),
-    ctx(null),
+  const get = await raw(h, { method: "GET" });
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get("allow"), "POST");
+  assert.equal(get.text, "Method Not Allowed\n");
+
+  const del = await raw(h, { method: "DELETE" });
+  assert.equal(del.status, 405);
+
+  const wrongType = await raw(h, {
+    method: "POST",
+    headers: {
+      "content-type": "text/plain",
+      accept: "application/json, text/event-stream",
+    },
+    body: "{}",
+  });
+  assert.equal(wrongType.status, 415);
+  assert.equal(wrongType.text, "Content-Type must be 'application/json'\n");
+
+  const wrongAccept = await raw(h, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: "{}",
+  });
+  assert.equal(wrongAccept.status, 400);
+  assert.match(wrongAccept.text, /Accept must contain both/);
+
+  const badVersion = await rpc(
+    h,
+    { jsonrpc: "2.0", id: 1, method: "ping" },
+    user,
+    { "mcp-protocol-version": "2020-01-01" },
   );
+  assert.equal(badVersion.status, 400);
+  assert.match(badVersion.text, /Unsupported protocol version/);
+});
+
+test("malformed, empty, unknown, missing params/id are 400 plain text", async () => {
+  const h = handler();
+  const empty = await rpc(h, "");
+  assert.equal(empty.status, 400);
+  assert.equal(empty.text, "POST requires a non-empty body\n");
+
+  const malformed = await rpc(h, "{nope");
+  assert.equal(malformed.status, 400);
+  assert.match(malformed.text, /^malformed payload: /);
+
+  const unknown = await rpc(h, { jsonrpc: "2.0", id: 9, method: "nope/nope" });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.text, 'JSON RPC not handled: "nope/nope" unsupported\n');
+
+  const noId = await rpc(h, { jsonrpc: "2.0", method: "ping" });
+  assert.equal(noId.status, 400);
+  assert.match(noId.text, /missing id for "ping"/);
+
+  const noParams = await rpc(h, { jsonrpc: "2.0", id: 1, method: "tools/call" });
+  assert.equal(noParams.status, 400);
+  assert.match(noParams.text, /missing required "params"/);
+
+  // params: null is the invalid-params JSON-RPC error instead.
+  const nullParams = await rpc(h, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: null,
+  });
+  assert.equal(nullParams.status, 200);
+  assert.equal(errorOf(nullParams)["code"], -32602);
+
+  const badId = await rpc(
+    h,
+    '{"jsonrpc":"2.0","id":true,"method":"ping"}',
+  );
+  assert.equal(badId.status, 400);
+  assert.match(badId.text, /invalid ID type bool/);
+
+  // Fractional numeric ids truncate to int64.
+  const fracId = await rpc(h, { jsonrpc: "2.0", id: 1.9, method: "ping" });
+  assert.equal(fracId.json["id"], 1);
+});
+
+test("batch: legacy version ok, 2025-06-18 rejected, cap enforced", async () => {
+  const h = handler();
+  const batch = [
+    { jsonrpc: "2.0", id: 1, method: "ping" },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+  ];
+  const legacy = await rpc(h, batch, user, {
+    "mcp-protocol-version": "2025-03-26",
+  });
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.text.split("event: message").length - 1, 2);
+
+  const modern = await rpc(h, batch, user, {
+    "mcp-protocol-version": "2025-06-18",
+  });
+  assert.equal(modern.status, 400);
+  assert.match(modern.text, /batching is not supported/);
+
+  const huge = Array.from({ length: 101 }, (_, i) => ({
+    jsonrpc: "2.0",
+    id: i,
+    method: "ping",
+  }));
+  const capped = await rpc(h, huge, user, {
+    "mcp-protocol-version": "2025-03-26",
+  });
+  assert.equal(capped.status, 400);
+});
+
+test("notification 202, no session id", async () => {
+  const h = handler();
+  const notification = await rpc(h, {
+    jsonrpc: "2.0",
+    method: "notifications/initialized",
+  });
   assert.equal(notification.status, 202);
   assert.equal(notification.headers.get("mcp-session-id"), null);
-
-  const parse = await rpc(h, "{nope");
-  assert.equal((parse.json["error"] as Record<string, unknown>)["code"], -32700);
-
-  const missing = await rpc(h, { jsonrpc: "2.0", id: 9, method: "nope/nope" });
-  assert.equal(
-    (missing.json["error"] as Record<string, unknown>)["code"],
-    -32601,
-  );
-
-  const get = await h.globalHandler(
-    new Request("https://example.com/mcp", { method: "GET" }),
-    ctx(null),
-  );
-  assert.equal(get.status, 405);
+  assert.equal(notification.text, "");
 });

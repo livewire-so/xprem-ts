@@ -411,40 +411,85 @@ async function refreshReplayPath(
       throw errorf("%w: %v", errAuthUnavailable, err);
     }
     if (successor.usedAt !== null) {
+      // Double rotation: the successor was already spent too, so the
+      // chain has forked — one of the presenters is not the client
+      // that raced itself. Treat it as replay, not as grace.
+      await revokeAfterReplay(service, ctx, principal, spent);
+      throw errInvalidGrant;
+    }
+    if (successor.expiresAt <= service.clock.nowWallNs()) {
       throw errInvalidGrant;
     }
     return issueTokenPair(service, principal, successor.id, successor.expiresAt);
   }
 
-  // Spent long ago and presented again: a stolen credential. Bump the
-  // account's generation to kill every session, not just this family.
-  try {
-    await refreshRepo.deleteRefreshTokenFamily(ctx, spent.familyId);
-  } catch (err) {
-    configLogger().printf(
-      "failed to revoke oauth refresh token family %s after a replay: %v",
-      spent.familyId,
-      err,
+  // Spent long ago and presented again: a stolen credential.
+  await revokeAfterReplay(service, ctx, principal, spent);
+  throw errInvalidGrant;
+}
+
+// revokeAfterReplay kills every session of the account, not just
+// this family. Failure policy: the session-version bump runs first
+// (it alone invalidates every token, family included), then the
+// family delete. Each step retries a bounded number of times; a
+// step that still fails propagates as errAuthUnavailable (the token
+// endpoint answers 500) instead of being logged and swallowed —
+// and because a failed bump leaves the family rows in place, the
+// client's retry re-enters this path and retries the revocation
+// rather than finding the evidence deleted.
+async function revokeAfterReplay(
+  service: OAuthService,
+  ctx: AbortSignal,
+  principal: DashboardPrincipal,
+  spent: { userId: string; familyId: string },
+): Promise<void> {
+  const refreshRepo = requireRefreshRepo(service);
+  const userRepo = service.userRepo;
+  if (userRepo === null) {
+    throw errorf(
+      "%w: %v",
+      errAuthUnavailable,
+      new PortError("no user repository"),
     );
   }
-  const userRepo = service.userRepo;
-  if (userRepo !== null) {
-    try {
-      await userRepo.bumpUserSessionVersion(ctx, principal.userId);
-    } catch (err) {
-      configLogger().printf(
-        "failed to revoke the sessions of user %s after a replay: %v",
-        principal.userId,
-        err,
-      );
-    }
-  }
+  await retryRevocationStep(
+    () => userRepo.bumpUserSessionVersion(ctx, principal.userId),
+    "revoke the sessions of user %s after a replay",
+    principal.userId,
+  );
+  await retryRevocationStep(
+    () => refreshRepo.deleteRefreshTokenFamily(ctx, spent.familyId),
+    "revoke oauth refresh token family %s after a replay",
+    spent.familyId,
+  );
   configLogger().printf(
     "🚨 [OAUTH] refresh token replay for user %s: family %s revoked, every session of the account invalidated",
     spent.userId,
     spent.familyId,
   );
-  throw errInvalidGrant;
+}
+
+async function retryRevocationStep(
+  step: () => Promise<void>,
+  what: string,
+  subject: string,
+): Promise<void> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await step();
+      return;
+    } catch (err) {
+      lastError = err;
+      configLogger().printf(
+        "failed to " + what + " (attempt %d): %v",
+        subject,
+        attempt + 1,
+        err,
+      );
+    }
+  }
+  throw errorf("%w: %v", errAuthUnavailable, lastError);
 }
 
 // principalForUser re-reads the account; every grant dies with it.
@@ -540,6 +585,16 @@ export async function authenticateMcpToken(
   const claims = parseMcpClaims(decoded.claims);
   if (claims.subject !== mcpSubject) {
     throw new PortError("invalid token subject");
+  }
+  // Access tokens carry no type and exactly the mcp scope; a token
+  // minted for another purpose (the refresh type above all) or with
+  // a different scope is not an access token even if its audience
+  // happens to match.
+  if (claims.type !== "") {
+    throw new PortError("invalid token type");
+  }
+  if (claims.scope !== scopeMcp) {
+    throw new PortError("invalid token scope");
   }
   if (
     claims.audience === null ||

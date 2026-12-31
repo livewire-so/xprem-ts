@@ -88,7 +88,8 @@ export const expoHistoryJobKind = "expo-history-import";
 export class ExpoHistoryArgs {
   appId = "";
   total = 0;
-  groups: HistoryUpdate[][] | null = null;
+  // A null inner group is Go's nil slice (groups: [null]).
+  groups: Array<HistoryUpdate[] | null> | null = null;
 
   constructor(init?: Partial<ExpoHistoryArgs>) {
     Object.assign(this, init);
@@ -123,9 +124,10 @@ export class ExpoHistoryArgs {
         ? "null"
         : "[" +
           this.groups
-            .map(
-              (group) =>
-                "[" + group.map(encodeHistoryUpdate).join(",") + "]",
+            .map((group) =>
+              group === null
+                ? "null"
+                : "[" + group.map(encodeHistoryUpdate).join(",") + "]",
             )
             .join(",") +
           "]";
@@ -155,34 +157,55 @@ function encodeHistoryUpdate(update: HistoryUpdate): string {
 // types throw.
 export function decodeExpoHistoryArgs(
   record: Record<string, unknown>,
+  // partial, when given, is filled field by field as decoding
+  // proceeds, so a caller reading status keeps the fields Go's
+  // json.Unmarshal had already set before it hit the error.
+  partial?: ExpoHistoryArgs,
 ): ExpoHistoryArgs {
-  const args = new ExpoHistoryArgs();
-  const appId = jsonField(record, "appId");
-  if (typeof appId === "string") args.appId = appId;
-  else if (appId !== undefined && appId !== null) {
-    throw new PortError("json: cannot unmarshal into expoHistoryArgs.appId");
-  }
-  const total = jsonField(record, "total");
-  if (typeof total === "number") args.total = Math.trunc(total);
-  else if (total !== undefined && total !== null) {
-    throw new PortError("json: cannot unmarshal into expoHistoryArgs.total");
-  }
-  const groups = jsonField(record, "groups");
-  if (Array.isArray(groups)) {
-    args.groups = groups.map((group) => {
-      if (!Array.isArray(group)) {
-        throw new PortError("json: cannot unmarshal into expoHistoryArgs.groups");
+  const args = partial ?? new ExpoHistoryArgs();
+  // Go decodes in JSON key order and stops at the first type error,
+  // leaving earlier fields set; mirror that order.
+  for (const key of Object.keys(record)) {
+    const folded = key.toLowerCase();
+    const value = record[key];
+    if (folded === "appid") {
+      if (typeof value === "string") args.appId = value;
+      else if (value !== null) {
+        throw new PortError("json: cannot unmarshal into expoHistoryArgs.appId");
       }
-      return group.map(decodeHistoryUpdate);
-    });
-  } else if (groups !== undefined && groups !== null) {
-    throw new PortError("json: cannot unmarshal into expoHistoryArgs.groups");
+    } else if (folded === "total") {
+      if (typeof value === "number" && Number.isInteger(value)) {
+        args.total = value;
+      } else if (value !== null) {
+        // A fractional total (1.5) is a Go int unmarshal error, not
+        // a truncation.
+        throw new PortError("json: cannot unmarshal into expoHistoryArgs.total");
+      }
+    } else if (folded === "groups") {
+      if (Array.isArray(value)) {
+        args.groups = value.map((group) => {
+          if (group === null) return null;
+          if (!Array.isArray(group)) {
+            throw new PortError(
+              "json: cannot unmarshal into expoHistoryArgs.groups",
+            );
+          }
+          return group.map(decodeHistoryUpdate);
+        });
+      } else if (value !== null) {
+        throw new PortError("json: cannot unmarshal into expoHistoryArgs.groups");
+      } else {
+        args.groups = null;
+      }
+    }
   }
   return args;
 }
 
 function decodeHistoryUpdate(value: unknown): HistoryUpdate {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  // A null element decodes to the zero struct in Go.
+  if (value === null) return new HistoryUpdateClass();
+  if (typeof value !== "object" || Array.isArray(value)) {
     throw new PortError("json: cannot unmarshal into expo.HistoryUpdate");
   }
   const record = value as Record<string, unknown>;
@@ -230,7 +253,7 @@ export class ExpoHistoryWorker {
       ctx,
       job.args.appId,
       newTracker(job.id),
-      job.args.groups ?? [],
+      (job.args.groups ?? []).map((group) => group ?? []),
     );
   }
 }
@@ -280,14 +303,18 @@ export function marshalHistoryJobStatus(status: HistoryJobStatus): string {
 }
 
 export function historyJobStatus(job: JobRow): HistoryJobStatus {
-  let total = 0;
+  // Partial fill is kept: a total decoded before a later field's
+  // type error still reports, as Go's struct would.
+  const partial = new ExpoHistoryArgs();
   try {
-    total = decodeExpoHistoryArgs(
+    decodeExpoHistoryArgs(
       jsonUnmarshal(job.encodedArgs) as Record<string, unknown>,
-    ).total;
+      partial,
+    );
   } catch {
-    total = 0;
+    // Keep whatever decoded before the error.
   }
+  const total = partial.total;
   const output = outputOf(job);
   return new HistoryJobStatus({
     state: uiState(job),
@@ -820,14 +847,15 @@ export async function writeHistoryConfigFiles(
       "-" +
       historyAssetFileName(manifest.launchAsset, 0) +
       ".bundle",
-    assets: [],
+    // assets stays null until the first append, as Go's nil slice
+    // marshals "assets":null for a manifest with no assets.
   });
   const seenPaths = new Set<string>([platformMetadata.bundle]);
   (manifest.assets ?? []).forEach((asset, index) => {
     const path = "assets/" + historyAssetFileName(asset, index);
     if (seenPaths.has(path)) return;
     seenPaths.add(path);
-    platformMetadata.assets?.push(
+    (platformMetadata.assets ??= []).push(
       new Asset({
         path,
         ext: trimPrefix(asset.fileExtension, "."),

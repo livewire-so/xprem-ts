@@ -432,3 +432,118 @@ test("claims marshal order and dashboard token rejected as refresh", async () =>
   if (user) user.enabled = false;
   await assert.rejects(authenticateMcpToken(service2, ctx().signal, token2));
 });
+
+test("double-rotation replay within grace revokes family and bumps", async () => {
+  const { repos, service } = setup();
+  const client = await service.registerClient(ctx().signal, "C", [
+    "https://client.example/callback",
+  ]);
+  const redirect = await createAuthorizationCode(
+    service,
+    ctx().signal,
+    USER_ID,
+    new AuthorizationRequest({
+      clientId: client.id,
+      redirectUri: "https://client.example/callback",
+      responseType: "code",
+      codeChallenge: CHALLENGE,
+      codeChallengeMethod: "S256",
+    }),
+  );
+  const code = new URL(redirect).searchParams.get("code") ?? "";
+  const exchange = await exchangeAuthorizationCode(
+    service,
+    ctx().signal,
+    new ExchangeAuthorizationCodeRequest({
+      code,
+      clientId: client.id,
+      redirectUri: "https://client.example/callback",
+      codeVerifier: VERIFIER,
+    }),
+  );
+  // A -> B -> C, all inside the grace window. Reusing A now finds
+  // its successor B already used: that is a replay, not a race.
+  const second = await refreshAccessToken(
+    service,
+    ctx().signal,
+    exchange.refreshToken,
+  );
+  await refreshAccessToken(service, ctx().signal, second.refreshToken);
+  await assert.rejects(
+    refreshAccessToken(service, ctx().signal, exchange.refreshToken),
+    (err: unknown) => errorsIs(err, errInvalidGrant),
+  );
+  assert.deepEqual(repos.bumped, [USER_ID]);
+  assert.equal(repos.refresh.size, 0);
+});
+
+test("register trailing garbage, null body, [null] redirect uris", async () => {
+  const { handler } = setup();
+  const trailing = await handler.registerClient(
+    new Request("https://example.com/oauth/register", {
+      method: "POST",
+      body:
+        '{"client_name":"T","redirect_uris":["https://client.example/cb"]} garbage',
+    }),
+    ctx(),
+  );
+  assert.equal(trailing.status, 201);
+
+  // JSON null is the zero struct: registration then fails metadata
+  // validation, not JSON parsing.
+  const nullBody = await handler.registerClient(
+    new Request("https://example.com/oauth/register", {
+      method: "POST",
+      body: "null",
+    }),
+    ctx(),
+  );
+  assert.equal(nullBody.status, 400);
+  assert.doesNotMatch(await nullBody.text(), /not valid JSON/);
+
+  // [null] decodes to [""] and fails redirect validation the same way.
+  const nullUri = await handler.registerClient(
+    new Request("https://example.com/oauth/register", {
+      method: "POST",
+      body: '{"client_name":"T","redirect_uris":[null]}',
+    }),
+    ctx(),
+  );
+  assert.equal(nullUri.status, 400);
+  assert.doesNotMatch(await nullUri.text(), /not valid JSON/);
+});
+
+test("form content-type respected, query errors 400, stateless consent 401", async () => {
+  const { handler } = setup();
+  // A text/plain body is not PostForm: grant_type reads empty.
+  const plain = await handler.token(
+    new Request("https://example.com/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "grant_type=refresh_token&refresh_token=x",
+    }),
+    ctx(),
+  );
+  assert.equal(plain.status, 400);
+  const plainBody = (await plain.json()) as Record<string, unknown>;
+  assert.equal(plainBody["error"], "unsupported_grant_type");
+  assert.equal(
+    plainBody["error_description"],
+    "supported grant types are authorization_code and refresh_token",
+  );
+
+  const badQuery = await handler.authorize(
+    new Request("https://example.com/oauth/authorize?client_id=%zz"),
+    ctx(),
+  );
+  assert.equal(badQuery.status, 400);
+
+  const stateless = await handler.consent(
+    new Request("https://example.com/dashboard/oauth/consent", {
+      method: "POST",
+      body: new URLSearchParams({ decision: "approve" }),
+    }),
+    ctx(new DashboardPrincipal({ userId: "" })),
+  );
+  assert.equal(stateless.status, 401);
+});

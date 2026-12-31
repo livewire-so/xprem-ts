@@ -199,14 +199,15 @@ test("poll fetches, runs, completes; failure retries then discards", async () =>
   assert.ok(finalize.length >= 1);
   assert.equal(finalize[0].params[1], "completed");
 
-  // Failure with attempts left -> retryable with backoff.
+  // Failure with attempts left -> retry in 1s, inside River's 5s
+  // scheduler window, so immediately available.
   mode = "fail";
   fetched = false;
   executor.queries = [];
   await client.pollOnce(signal());
   await new Promise((resolve) => setTimeout(resolve, 10));
   const retry = executor.find("attempt = CASE");
-  assert.equal(retry[0].params[1], "retryable");
+  assert.equal(retry[0].params[1], "available");
   assert.match(String(retry[0].params[3]), /boom/);
 
   // Failure at max attempts -> discarded + finalized.
@@ -271,7 +272,7 @@ test("periodic single-fire: same bucket same unique key, next bucket differs", a
   client.addPeriodic(
     newPeriodicJob(periodicInterval(3_600_000_000_000n), () => ({
       args: { kind: () => "hourly", encodeArgs: () => "{}" },
-    }), { intervalNs: 3_600_000_000_000n }),
+    })),
   );
   const inserts: RecordedQuery[] = [];
   executor.handler = (text, params) => {
@@ -281,6 +282,9 @@ test("periodic single-fire: same bucket same unique key, next bucket differs", a
     }
     return [];
   };
+  // Two cycles: the first may coalesce onto the start loop's cycle
+  // (which began before addPeriodic); the second is the first tick.
+  await client.pollOnce(signal());
   await client.pollOnce(signal());
   assert.equal(inserts.length, 0); // first tick schedules, does not fire
   clock.advance(3_600_000_000_000n);
@@ -295,7 +299,7 @@ test("periodic single-fire: same bucket same unique key, next bucket differs", a
   client2.addPeriodic(
     newPeriodicJob(periodicInterval(3_600_000_000_000n), () => ({
       args: { kind: () => "hourly", encodeArgs: () => "{}" },
-    }), { runOnStart: true, intervalNs: 3_600_000_000_000n }),
+    }), { runOnStart: true }),
   );
   const inserts2: RecordedQuery[] = [];
   executor2.handler = (text, params) => {
@@ -305,6 +309,7 @@ test("periodic single-fire: same bucket same unique key, next bucket differs", a
     }
     return [];
   };
+  await client2.pollOnce(signal());
   await client2.pollOnce(signal());
   assert.equal(inserts2.length, 1);
   assert.equal(inserts2[0].params[10], firstKey);
@@ -376,4 +381,199 @@ test("duplicate worker registration throws", () => {
   };
   addWorker(workers, definition);
   assert.throws(() => addWorker(workers, definition));
+});
+
+test("unique validation and raw args preservation", async () => {
+  // Large integers, exponent spelling, nested key order survive.
+  assert.equal(
+    buildUniqueKeyString(
+      { byArgs: true },
+      "k",
+      '{"b":{"z":1,"a":2},"a":9007199254740993,"c":1e2}',
+      [],
+      "default",
+      NOW_NS,
+    ),
+    '&kind=k&args={"a":9007199254740993,"b":{"z":1,"a":2},"c":1e2}',
+  );
+  // Missing unique fields hash as an empty &args= value.
+  assert.equal(
+    buildUniqueKeyString(
+      { byArgs: true },
+      "k",
+      '{"other":1}',
+      ["appId"],
+      "default",
+      NOW_NS,
+    ),
+    "&kind=k&args=",
+  );
+  // Dotted unique keys nest.
+  assert.equal(
+    buildUniqueKeyString(
+      { byArgs: true },
+      "k",
+      '{"customer":{"id":42,"name":"x"}}',
+      ["customer.id"],
+      "default",
+      NOW_NS,
+    ),
+    '&kind=k&args={"customer":{"id":42}}',
+  );
+
+  const executor = new FakeExecutor();
+  const client = await startedClient(executor);
+  const argsWith = (uniqueOpts: object): JobArgs => ({
+    kind: () => "k",
+    encodeArgs: () => "{}",
+    insertOpts: () => ({ uniqueOpts }),
+  });
+  await assert.rejects(
+    client.enqueue(signal(), argsWith({ byArgs: true, byPeriod: 500_000_000n })),
+    /ByPeriod should not be less than 1 second/,
+  );
+  await assert.rejects(
+    client.enqueue(
+      signal(),
+      argsWith({ byArgs: true, byState: ["available", "bogus"] }),
+    ),
+    /contains invalid state "bogus"/,
+  );
+  await assert.rejects(
+    client.enqueue(signal(), argsWith({ byArgs: true, byState: ["available"] })),
+    /must contain all required states, missing: pending, running, scheduled/,
+  );
+  // excludeKind alone is not a unique constraint: plain insert.
+  executor.handler = (text) =>
+    text.startsWith("INSERT INTO river_job") ? [[...jobRow(), false]] : [];
+  await client.enqueue(signal(), argsWith({ excludeKind: true }));
+  const insert = executor.find("INSERT INTO river_job").at(-1);
+  assert.equal(insert?.params[10], null);
+  assert.match(insert?.text ?? "", /DO UPDATE SET kind = river_job\.kind/);
+  assert.match(insert?.text ?? "", /coalesce\(\$2::timestamptz, now\(\)\)/);
+  await client.stop();
+});
+
+test("cancel notifies river_control; fetch filters kind and paused queue", async () => {
+  const executor = new FakeExecutor();
+  const client = await startedClient(executor);
+  addWorker(client.workers(), {
+    kind: "test-kind",
+    decodeArgs: () => ({}),
+    work: async () => undefined,
+  });
+  executor.handler = (text) =>
+    text.includes("pg_notify") ? [["42", ""]] : [];
+  assert.equal(await client.cancel(signal(), "42"), true);
+  const cancel = executor.find("pg_notify")[0];
+  assert.match(cancel.text, /river_control/);
+  assert.match(cancel.text, /'action', 'cancel', 'job_id', id, 'queue', queue/);
+
+  executor.queries = [];
+  await client.pollOnce(signal());
+  await client.pollOnce(signal());
+  const fetch = executor.find("locked_jobs")[0];
+  assert.match(fetch.text, /kind = ANY\(\$6::text\[\]\)/);
+  assert.match(fetch.text, /river_queue\.paused_at IS NOT NULL/);
+  assert.deepEqual(fetch.params[5], ["test-kind"]);
+  assert.equal(fetch.params[3], 100); // maxAttemptedBy
+  // Cleaner ran in the cycle with River's retentions.
+  const clean = executor.find("DELETE FROM river_job")[0];
+  assert.ok(clean);
+  assert.match(clean.text, /'completed', 'cancelled'/);
+  assert.match(clean.text, /'discarded'/);
+  await client.stop();
+});
+
+test("rescue discards unregistered kind, spares negative timeout", async () => {
+  const executor = new FakeExecutor();
+  const clock = new FakeClock({ wallNs: NOW_NS, monotonicNs: 0n });
+  const client = await startedClient(executor, clock);
+  addWorker(client.workers(), {
+    kind: "never-rescue",
+    decodeArgs: () => ({}),
+    timeout: () => -1n,
+    work: async () => undefined,
+  });
+  const stuckAt = "2025-12-31 22:00:00+00"; // 2h before NOW
+  executor.handler = (text) => {
+    if (text.includes("attempted_at <") && text.includes("ORDER BY id LIMIT 1000")) {
+      return [
+        jobRow({ 0: "1", 1: "running", 2: 1, 4: stuckAt, 12: "unknown-kind" }),
+        jobRow({ 0: "2", 1: "running", 2: 1, 4: stuckAt, 12: "never-rescue" }),
+      ];
+    }
+    return [];
+  };
+  await client.pollOnce(signal());
+  await client.pollOnce(signal());
+  const updates = executor.find("river:rescue_count");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].params[0], "1");
+  assert.equal(updates[0].params[2], "discarded");
+  await client.stop();
+});
+
+test("stop waits, then interrupts with attempt refund and no error", async () => {
+  const executor = new FakeExecutor();
+  const client = new Client(executor, {
+    clock: new FakeClock({ wallNs: NOW_NS, monotonicNs: 0n }),
+    randomFloat: () => 0.5,
+    sleep: (_ms, signal) =>
+      new Promise<void>((resolve) => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", () => resolve(), { once: true });
+      }),
+    logger: () => undefined,
+    stopTimeoutMs: 30,
+  });
+  await client.start(signal());
+  addWorker(client.workers(), {
+    kind: "test-kind",
+    decodeArgs: () => ({}),
+    timeout: () => 3_600_000_000_000n,
+    work: (ctx) =>
+      new Promise<void>((_resolve, reject) => {
+        ctx.addEventListener("abort", () => reject(new Error("ctx done")), {
+          once: true,
+        });
+      }),
+  });
+  let fetched = false;
+  executor.handler = (text, params) => {
+    if (text.includes("locked_jobs")) {
+      if (params[0] !== "default" || fetched) return [];
+      fetched = true;
+      return [jobRow({ 1: "running", 2: 3, 4: NOW_TEXT })];
+    }
+    return [];
+  };
+  await client.pollOnce(signal());
+  await client.pollOnce(signal());
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await client.stop();
+  const finalize = executor.find("attempt = CASE").at(-1);
+  assert.equal(finalize?.params[1], "available");
+  assert.equal(finalize?.params[2], 2); // attempt refunded
+  assert.equal(finalize?.params[3], null); // no error recorded
+  // Fenced on the attempt that ran.
+  assert.equal(finalize?.params[8], 3);
+});
+
+test("duplicate periodic id rejected; cancel/snooze wording", async () => {
+  const executor = new FakeExecutor();
+  const client = await startedClient(executor);
+  const make = () =>
+    newPeriodicJob(periodicInterval(60_000_000_000n), () => null, {
+      id: "hourly",
+    });
+  client.addPeriodic(make());
+  assert.throws(() => client.addPeriodic(make()), /already registered: hourly/);
+  await client.stop();
+
+  assert.equal(
+    jobCancel(new PortError("stop")).message,
+    "JobCancelError: stop",
+  );
+  assert.equal(jobSnooze(300_000_000_000n).message, "JobSnoozeError: 5m0s");
 });

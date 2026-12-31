@@ -8,7 +8,11 @@
 // wire behavior and move to their home packages at integration.
 
 import { baseUrl, getEnv } from "../../config/config.ts";
-import { jsonEncodeAny, jsonField, jsonUnmarshal } from "../gostd/encoding_json.ts";
+import {
+  jsonDecode,
+  jsonEncodeAny,
+  jsonField,
+} from "../gostd/encoding_json.ts";
 import { parseQuery } from "../gostd/net_url.ts";
 import { utf8Bytes } from "../gostd/strings.ts";
 import { clientIp } from "../helpers/client_ip.ts";
@@ -44,6 +48,9 @@ const consentPath = "/dashboard/oauth/consent";
 
 const maxTokenRequestBody = 32 * 1024;
 const maxRegisterRequestBody = 16 * 1024;
+// Go's ParseForm caps an unbounded form body at 10 MiB (maxFormSize);
+// the consent handler sets no MaxBytesReader of its own.
+const maxConsentFormBody = 10 * 1024 * 1024;
 
 // Pending seam (ratelimit.Decision): retryAfter is a time.Duration,
 // bigint nanoseconds.
@@ -54,6 +61,15 @@ export interface LimiterDecision {
 
 // Pending seam (ratelimit.Limiter): the two OAuth buckets. Go's nil
 // *Limiter allows everything; a null limiter here does the same.
+//
+// Atomicity seam: check and record are separate calls, so the
+// handler cannot make check-then-record atomic across concurrent
+// requests. The implementation behind this seam must serialize the
+// pair per IP (one in-process critical section, or a single atomic
+// store operation) — otherwise parallel requests all pass the check
+// before any of them records, and the bucket only bounds sequential
+// abuse. Until the ratelimit shard lands, that guarantee is the
+// implementer's, recorded here so integration does not lose it.
 export interface OAuthLimiter {
   checkOAuthRegister(ip: Addr): Promise<LimiterDecision>;
   recordOAuthRegister(ip: Addr): Promise<void>;
@@ -197,7 +213,12 @@ export class OAuthHandler {
     request: Request,
     context: PrincipalContext,
   ): Promise<Response> {
-    const req = authorizationRequestFromQuery(request, context);
+    let req: AuthorizationRequest;
+    try {
+      req = authorizationRequestFromQuery(request, context);
+    } catch {
+      return renderError(400, "invalid query string");
+    }
     let client;
     try {
       client = await validateAuthorizationRequest(
@@ -214,7 +235,7 @@ export class OAuthHandler {
       }
       return renderError(
         500,
-        "Could not process the authorization request, try again later",
+        "Could not validate the authorization request, try again later",
       );
     }
     const query = new Map<string, string[]>([
@@ -249,10 +270,12 @@ export class OAuthHandler {
     context: PrincipalContext,
   ): Promise<Response> {
     const principal = principalFromContext(context);
-    if (principal === null) {
+    // A stateless principal (userId "") has no account to consent
+    // for; minting a code for it would fail closed later at best.
+    if (principal === null || principal.userId === "") {
       return renderError(401, "This action requires a dashboard session");
     }
-    const form = await parseFormBody(request);
+    const form = await parseFormBody(request, maxConsentFormBody, context);
     if (form === null) {
       return renderError(400, "invalid form body");
     }
@@ -314,7 +337,7 @@ export class OAuthHandler {
       const decision = await this.limiter.checkOAuthToken(ip);
       if (!decision.allowed) return renderThrottled(decision.retryAfter);
     }
-    const form = await parseFormBody(request, maxTokenRequestBody);
+    const form = await parseFormBody(request, maxTokenRequestBody, context);
     if (form === null) {
       return renderTokenError("invalid_request", "request body is not a valid form");
     }
@@ -345,7 +368,7 @@ export class OAuthHandler {
         default:
           return renderTokenError(
             "unsupported_grant_type",
-            'only grant_type "authorization_code" and "refresh_token" are supported',
+            "supported grant types are authorization_code and refresh_token",
           );
       }
     } catch (err) {
@@ -385,21 +408,24 @@ function requestClientIp(request: Request, context: PrincipalContext): Addr {
   );
 }
 
+function rawQueryOf(request: Request, context?: PrincipalContext): string {
+  // Prefer the raw target: request.url is normalized by the runtime
+  // and can rewrite the query the client actually sent.
+  const rawTarget = context?.rawTarget ?? null;
+  if (rawTarget !== null) {
+    const question = rawTarget.indexOf("?");
+    return question === -1 ? "" : rawTarget.slice(question + 1);
+  }
+  return new URL(request.url).search.replace(/^\?/, "");
+}
+
 export function authorizationRequestFromQuery(
   request: Request,
   context: PrincipalContext,
 ): AuthorizationRequest {
-  // Prefer the raw target: request.url is normalized by the runtime
-  // and can rewrite the query the client actually sent.
-  let rawQuery = "";
-  const rawTarget = context.rawTarget ?? null;
-  if (rawTarget !== null) {
-    const question = rawTarget.indexOf("?");
-    rawQuery = question === -1 ? "" : rawTarget.slice(question + 1);
-  } else {
-    rawQuery = new URL(request.url).search.replace(/^\?/, "");
-  }
-  return authorizationRequestFromValues(parseQuery(rawQuery).values);
+  const { values, error } = parseQuery(rawQueryOf(request, context));
+  if (error !== null) throw error;
+  return authorizationRequestFromValues(values);
 }
 
 export function authorizationRequestFromValues(
@@ -422,13 +448,34 @@ export function formGet(values: Map<string, string[]>, key: string): string {
   return values.get(key)?.[0] ?? "";
 }
 
-// parseFormBody is r.ParseForm restricted to the body (PostForm),
-// capped the way the handlers cap it. Null on any parse error,
-// including the semicolons Go rejects.
+// parseFormBody is r.ParseForm restricted to the body (PostForm):
+// only a POST/PUT/PATCH with an application/x-www-form-urlencoded
+// body contributes form values; any other Content-Type leaves
+// PostForm empty and the body unread. Divergence: Go's ParseForm
+// also parses multipart/form-data values into PostForm; neither
+// endpoint's clients send multipart, and not parsing it keeps the
+// streaming cap exact. The URL query
+// is still parsed (ParseForm parses it too) and a query parse error
+// — semicolons, bad escapes — fails the whole form, as in Go.
+// Null on any parse error or a body over the cap.
 export async function parseFormBody(
   request: Request,
   cap: number = maxTokenRequestBody,
+  context?: PrincipalContext,
 ): Promise<Map<string, string[]> | null> {
+  const query = parseQuery(rawQueryOf(request, context));
+  if (query.error !== null) return null;
+  const method = request.method.toUpperCase();
+  const contentType = (request.headers.get("content-type") ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (
+    (method !== "POST" && method !== "PUT" && method !== "PATCH") ||
+    contentType !== "application/x-www-form-urlencoded"
+  ) {
+    return new Map<string, string[]>();
+  }
   let text: string;
   try {
     text = await readBodyCapped(request, cap);
@@ -439,18 +486,56 @@ export async function parseFormBody(
   return error === null ? values : null;
 }
 
-// readBodyCapped is http.MaxBytesReader + io.ReadAll: over the cap is
-// an error, and the body decodes as UTF-8 with Go's replacement of
-// invalid sequences handled by the caller's parser.
+// readBodyCappedBytes is http.MaxBytesReader + io.ReadAll with the
+// cap enforced while streaming: at most cap+1 bytes are ever pulled
+// from the body, and the stream is cancelled the moment the cap is
+// exceeded, so an unbounded body cannot exhaust memory before the
+// check runs.
+export async function readBodyCappedBytes(
+  request: Request,
+  cap: number,
+): Promise<Uint8Array> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && /^\d+$/.test(declared) && Number(declared) > cap) {
+    await request.body?.cancel().catch(() => undefined);
+    throw new PortError("http: request body too large");
+  }
+  if (request.body === null) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel().catch(() => undefined);
+        throw new PortError("http: request body too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+// readBodyCapped is readBodyCappedBytes decoded as UTF-8, with Go's
+// replacement of invalid sequences handled by the caller's parser.
 export async function readBodyCapped(
   request: Request,
   cap: number,
 ): Promise<string> {
-  const buffer = await request.arrayBuffer();
-  if (buffer.byteLength > cap) {
-    throw new PortError("http: request body too large");
-  }
-  return new TextDecoder("utf-8").decode(buffer);
+  return new TextDecoder("utf-8").decode(
+    await readBodyCappedBytes(request, cap),
+  );
 }
 
 function parseRegisterBody(text: string): {
@@ -458,8 +543,17 @@ function parseRegisterBody(text: string): {
   redirectUris: string[] | null;
   tokenEndpointAuthMethod: string;
 } {
-  const decoded = jsonUnmarshal(utf8Bytes(text));
-  if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) {
+  // json.Decoder.Decode reads one value and ignores trailing data,
+  // and a JSON null decodes into the zero struct.
+  const decoded = jsonDecode(
+    utf8Bytes(text),
+    (d) => d.readAny(null),
+    { allowTrailingData: true },
+  );
+  if (decoded === null) {
+    return { clientName: "", redirectUris: null, tokenEndpointAuthMethod: "" };
+  }
+  if (typeof decoded !== "object" || Array.isArray(decoded)) {
     throw new PortError("json: cannot unmarshal into register request");
   }
   const record = decoded as Record<string, unknown>;
@@ -478,6 +572,8 @@ function parseRegisterBody(text: string): {
       throw new PortError("json: cannot unmarshal into redirect_uris");
     }
     redirectUris = rawUris.map((entry) => {
+      // A JSON null element decodes into the zero string in Go.
+      if (entry === null) return "";
       if (typeof entry !== "string") {
         throw new PortError("json: cannot unmarshal into redirect_uris");
       }
