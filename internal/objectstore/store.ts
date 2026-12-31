@@ -6,17 +6,8 @@
 // promotes it to the content-addressed key, DeletePrefix refuses the
 // whole store. None of that may weaken here.
 //
-// Seams (no cloud SDK dependency, PORTING.md sections 1/12): the data
-// plane of each cloud driver and the local filesystem sit behind the
-// injected interfaces declared in the driver files, wired once by the
-// composition root through initObjectStore. Signing is NOT a seam:
-// S3 SigV4 presign (s3.ts), GCS V4 signed URLs (gcs.ts) and Azure SAS
-// (azure.ts) are pure implementations. A driver whose seam is absent
-// fails closed with an explicit error, never a silent fallback.
-// TODO(port): runtime data-plane clients behind the S3/GCS/Azure
-// seams and a platform LocalFileSystem (internal/providers/* and
-// platform/* ports); until they land, cloud/local data operations
-// refuse instead of pretending (gap: providers not yet ported)
+// S3 has a fetch-backed data plane. Azure and GCS use injected clients,
+// and the local filesystem remains a platform seam.
 
 import { getEnv } from "../../config/config.ts";
 import { sprintf } from "../gostd/fmt.ts";
@@ -30,13 +21,13 @@ import { PortError } from "../types/errors.ts";
 import { AzureStore, type AzureClient } from "./azure.ts";
 import { GcsStore, type GcsClient } from "./gcs.ts";
 import { LocalStore, type LocalFileSystem } from "./local.ts";
-import { S3Store, type AwsCredentials, type S3Client } from "./s3.ts";
+import { S3Store } from "./s3.ts";
+import type { AwsCredentials, AwsTransportDeps, S3Client } from "../providers/aws/aws.ts";
 
 // BucketFile is types.BucketFile: a readable byte stream plus the
 // object's creation/modification time as bigint Unix nanoseconds
 // (PORTING.md section 8; zeroTime when the backend reports none).
-// TODO(port): move to internal/types/types.ts when that file ports;
-// the shape is frozen here so callers do not fork it (D-22 seam rule)
+// The shape is frozen here. Convergence with internal/types is integration-owned.
 //
 // Close contract (Go's io.ReadCloser): the caller owns the file and
 // must call close() exactly as Go callers defer Reader.Close() —
@@ -171,9 +162,9 @@ export interface Store {
   presignPut(ctx: AbortSignal, key: string): Promise<UploadRequest>;
 }
 
-// UploadRequest describes a PUT, including any per-file authorization
+// UploadRequest describes a PUT, including optional per-file authorization
 // headers. headers is null exactly when Go's map is nil (omitempty).
-// TODO(port): marshal/decode pair is D-21 generated, not hand-written
+// The D-21 generated marshal/decode pair lives in store.marshal.ts.
 export class UploadRequest {
   url: string;
   method: string;
@@ -215,18 +206,15 @@ export const modeGcs: Mode = "gcs";
 export const modeAzure: Mode = "azure";
 export const modeLocal: Mode = "local";
 
-// ObjectStoreDeps is the composition-root seam. Every field is
-// optional; absent data-plane seams fail closed per driver, while
-// signing falls back to the config environment exactly as the Go
-// providers read it.
-export interface ObjectStoreDeps {
-  // Signing clock (presign/SAS expiry); system clock by default.
-  clock?: Clock;
+// Optional composition-root overrides for storage and cloud transport.
+export interface ObjectStoreDeps extends AwsTransportDeps {
   // Platform filesystem for the local driver.
   localFs?: LocalFileSystem;
   // Cloud data-plane clients.
   s3Client?: S3Client;
   gcsClient?: GcsClient;
+  // Platform path for the well-known GCS ADC file.
+  adcFilePath?: string;
   azureClient?: AzureClient;
   // Working directory for filepath.Abs in sameLocation; mirrored
   // code cannot read it. Absent: relative locations still compare
@@ -239,13 +227,8 @@ export interface ObjectStoreDeps {
   // non-finite value also falls back to 8 rather than unbounding
   // the fan-out.
   concurrencyLimit?: number;
-  // Azure copy poll sleep; setTimeout by default. Must reject when
-  // the signal aborts.
-  sleep?: (ms: number, ctx: AbortSignal) => Promise<void>;
-  // AWS credentials beyond the static env pair (instance role, SSO):
-  // consulted only when AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY are
-  // not both set, mirroring providers/aws. Resolves null when the
-  // chain finds nothing.
+  // Static S3 env keys take precedence. Otherwise an injected provider
+  // overrides the default chain, including when it returns null.
   awsCredentialsProvider?: () => Promise<AwsCredentials | null>;
   // GCS signing credentials beyond GOOGLE_APPLICATION_CREDENTIALS_B64.
   // An empty clientEmail or privateKey is refused, exactly as the
