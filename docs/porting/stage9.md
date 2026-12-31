@@ -128,3 +128,23 @@ inventory regenerated deterministically.
   jobs) and `eoas-e2e.yml` (flips the 68 eoas ledger rows).
 - Real-hosting conformance and the hosted load gate, unchanged
   from stage 8.
+
+## Addendum: first CI executions (2027-01-01, after PR #30 merge)
+
+Both owed first executions ran on `main` (87d20e2) via
+`workflow_dispatch` and passed:
+
+- `release-dry-run.yml` run 53033419985: dry-run, docker, and
+  helm jobs all success — helm lint/template/package and the
+  no-push docker build with version stamp and artifact scan are
+  now measured, not just defined.
+- `eoas-e2e.yml` run 53033416791: success on the first attempt
+  (no cold-cache flake). That closes the last eoas ledger gate:
+  the 68 `apps/eoas/**` rows flip `pending` -> `ported` in the
+  follow-up change carrying this addendum.
+
+Final ledger after the flip: ported 730, stub 266, excluded 87,
+pending 5, generated 4, ts-only 144. The 5 remaining pending
+rows are the 4 ee-feature screenshots (legal retain/remove) and
+`test/load/loadtest.js` (hosted load gate) — both external
+gates, recorded per row.

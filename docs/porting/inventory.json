@@ -177,12 +177,12 @@
       "loc": 7728
     },
     "pending": {
-      "files": 73,
-      "loc": 23564
+      "files": 5,
+      "loc": 3657
     },
     "ported": {
-      "files": 662,
-      "loc": 146015
+      "files": 730,
+      "loc": 165922
     },
     "stub": {
       "files": 266,
