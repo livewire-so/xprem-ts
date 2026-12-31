@@ -1,16 +1,13 @@
 // Port of internal/repository/rollout_postgres.go.
-// TODO(port): internal/database/database.ts, the generated
-// internal/database/postgres/pgdb layer (database shard) and
-// internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the database shard contract.
-// Import paths are the Go signatures' paths.
 
 import {
   isNoRows,
   isUniqueViolation,
   type Engine,
 } from "../database/database.ts";
+import type { Queries } from "../database/postgres/pgdb/db.ts";
 import { errorf, sprintf } from "../gostd/fmt.ts";
+import { PortError } from "../types/errors.ts";
 import { formatInt } from "../gostd/strconv.ts";
 import {
   ChannelRollout,
@@ -223,41 +220,200 @@ export class PostgresRolloutRepository {
 
   // SetUpdateRolloutPercentage sets the new percentage on every active rollout row for
   // (branch, rtv). Returns the number of rows updated: 0 means the rollout ended in a
-  // concurrent edit. Monotonic-increase and stale-tab validation belong to the service.
+  // concurrent edit. Monotonic-increase validation belongs to the service; the
+  // expectedUpdateId stale-tab guard is bound to the write by
+  // guardedRolloutWrite, so the claim cannot land on a replacement rollout.
   async setUpdateRolloutPercentage(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
     percentage: bigint,
+    expectedUpdateId: string | null,
   ): Promise<bigint> {
     const pct = toInt32(percentage);
-    return this.engine.queries.setUpdateRolloutPercentage(ctx, {
-      appId: uuidParam(appId),
-      name: branchName,
-      version: runtimeVersion,
-      rolloutPercentage: pct,
-    });
+    return this.guardedRolloutWrite(
+      ctx,
+      appId,
+      branchName,
+      runtimeVersion,
+      expectedUpdateId,
+      (q) =>
+        q.setUpdateRolloutPercentage(ctx, {
+          appId: uuidParam(appId),
+          name: branchName,
+          version: runtimeVersion,
+          rolloutPercentage: pct,
+        }),
+    );
   }
 
   // ClearUpdateRollout ends the per-update rollout for (branch, rtv) by clearing the
-  // rollout state on every active row. Returns the number of rows cleared.
+  // rollout state on every active row. Returns the number of rows cleared. The
+  // expectedUpdateId guard binds the claim as in setUpdateRolloutPercentage.
   async clearUpdateRollout(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
+    expectedUpdateId: string | null,
   ): Promise<bigint> {
-    return this.engine.queries.clearUpdateRollout(ctx, {
-      appId: uuidParam(appId),
-      name: branchName,
-      version: runtimeVersion,
-    });
+    return this.guardedRolloutWrite(
+      ctx,
+      appId,
+      branchName,
+      runtimeVersion,
+      expectedUpdateId,
+      (q) =>
+        q.clearUpdateRollout(ctx, {
+          appId: uuidParam(appId),
+          name: branchName,
+          version: runtimeVersion,
+        }),
+    );
   }
+
+  // guardedRolloutWrite runs one pinned rollout write (set/clear)
+  // inside a transaction that first locks every active rollout row
+  // for (branch, rtv) FOR UPDATE and, when the caller stated an
+  // expectedUpdateId, verifies that update is still one of the
+  // locked rows before writing. The pinned queries.sql text is
+  // upstream-frozen (check-db-contract), so the stale-tab guard
+  // cannot live in the UPDATE; it lives here, in the TS layer,
+  // around the pinned write.
+  //
+  // Why this is race-free under READ COMMITTED (the pool default
+  // the pinned queries already assume):
+  //   - Every set/clear path takes the same row locks in the same
+  //     order (ORDER BY id, locks taken in returned order) before
+  //     writing, so concurrent progressions/ends serialize on the
+  //     rollout rows instead of interleaving, and two guarded
+  //     writes cannot deadlock each other. A writer that bypasses
+  //     this guard can still deadlock against it; Postgres aborts
+  //     one side (40P01) and the error propagates — a failed
+  //     request, never a silent write to the wrong rollout.
+  //   - A lock wait re-evaluates the predicate against the newest
+  //     committed row version: a rollout cleared while this
+  //     transaction waited drops out of the locked set, and a
+  //     replacement inserted by that same concurrent transaction
+  //     is not in this statement's snapshot, so it cannot sneak
+  //     into the locked set either. Either way the expected id is
+  //     absent and the write is refused.
+  //   - Once the locks are held, no concurrent clear/set can move
+  //     these rows, and a replacement rollout cannot be activated
+  //     alongside them: activation requires the old rollout to be
+  //     cleared first (the publish guard refuses while one is
+  //     active), and clearing needs the locks held here. So the
+  //     pinned UPDATE that follows can only touch the verified
+  //     rollout's rows. Its own guards (active predicate, monotonic
+  //     percentage) still apply unchanged.
+  //
+  // A mismatch aborts the transaction (rollback; nothing was
+  // written) and returns 0 rows, which the service already maps to
+  // the 409 stale-tab response — the same observable outcome the
+  // zero-row UPDATE produced. Null expectedUpdateId states no
+  // expectation: the lock still runs, so guarded and unguarded
+  // writes serialize in one lock order.
+  async guardedRolloutWrite(
+    ctx: AbortSignal,
+    appId: string,
+    branchName: string,
+    runtimeVersion: string,
+    expectedUpdateId: string | null,
+    write: (q: Queries) => Promise<bigint>,
+  ): Promise<bigint> {
+    // Parse before opening the transaction: a non-numeric
+    // expectation is refused outright, never read as no expectation.
+    const expected = expectedUpdateIdParam(expectedUpdateId);
+    let rows = 0n;
+    try {
+      await this.engine.withTx(ctx, async (q) => {
+        const locked = await q.db.query(
+          lockActiveRolloutUpdatesSql,
+          [uuidParam(appId), branchName, runtimeVersion],
+          ctx,
+        );
+        if (
+          expected !== null &&
+          !locked.rows.some((row) => lockedUpdateId(row) === expected)
+        ) {
+          throw errExpectedRolloutMismatch;
+        }
+        rows = await write(q);
+      });
+    } catch (err) {
+      if (err === errExpectedRolloutMismatch) {
+        return 0n;
+      }
+      throw err;
+    }
+    return rows;
+  }
+}
+
+// lockActiveRolloutUpdatesSql locks the active per-update rollout
+// rows for (branch, rtv) — the GetActiveRolloutUpdates predicate
+// verbatim, plus FOR UPDATE OF u so only the updates rows lock (not
+// the joined branch/runtime-version rows) and ORDER BY id so every
+// guarded write locks in one order. This is TS-layer inline SQL
+// (the advisory_lock.ts precedent): the pinned sqlc queries stay
+// byte-identical to upstream, and this statement only reads ids
+// under lock; the write itself is the pinned query.
+const lockActiveRolloutUpdatesSql = `SELECT u.id
+FROM updates u
+JOIN branches b ON u.branch_id = b.id
+JOIN runtime_versions rv ON u.runtime_version_id = rv.id
+WHERE b.app_id = $1
+  AND b.name = $2
+  AND rv.version = $3
+  AND u.rollout_percentage IS NOT NULL
+  AND u.checked_at IS NOT NULL
+ORDER BY u.id ASC
+FOR UPDATE OF u`;
+
+// errExpectedRolloutMismatch aborts the guarded transaction when
+// the expected update is no longer an active rollout row. It never
+// escapes guardedRolloutWrite, which converts it to the 0-rows
+// result the service maps to 409.
+const errExpectedRolloutMismatch = new PortError(
+  "the rollout changed since it was loaded",
+  { code: "ErrExpectedRolloutMismatch" },
+);
+
+// lockedUpdateId reads one locked row's id. The driver contract
+// (pgdb/runtime.ts D-4) delivers int8 as an exact string; anything
+// else fails closed instead of comparing unequal and masquerading
+// as a stale tab.
+function lockedUpdateId(row: unknown[]): bigint {
+  const value = row[0];
+  if (typeof value === "bigint") {
+    return value;
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value)) {
+    return BigInt(value);
+  }
+  throw new PortError(
+    "active rollout lock query returned a non-integer update id",
+  );
 }
 
 export function newPostgresRolloutRepository(
   engine: Engine,
 ): PostgresRolloutRepository {
   return new PostgresRolloutRepository(engine);
+}
+
+// expectedUpdateIdParam parses the service's expected update id (a
+// decimal row id, as getActiveRolloutUpdates spells it) for the
+// locked-row verification. A non-numeric expectation can match no
+// row; it is refused here rather than silently read as "no
+// expectation", which would drop the stale-tab guard.
+function expectedUpdateIdParam(expectedUpdateId: string | null): bigint | null {
+  if (expectedUpdateId === null) {
+    return null;
+  }
+  if (!/^-?\d+$/.test(expectedUpdateId)) {
+    throw errorf("invalid expected update id %q", expectedUpdateId);
+  }
+  return BigInt(expectedUpdateId);
 }

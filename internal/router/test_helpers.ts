@@ -10,6 +10,13 @@ import {
 import { sprintf } from "../gostd/fmt.ts";
 import type { Handler, RequestScope } from "../middleware/http.ts";
 import { newRequestScope } from "../middleware/http.ts";
+import type { AppRepository } from "../services/app_service.ts";
+import type { CliAuthService } from "../services/cli_auth_service.ts";
+import {
+  DashboardPrincipal,
+  type DashboardAuthService,
+} from "../services/dashboard_auth_service.ts";
+import { CliCredential } from "../services/request_context.ts";
 import { PortError } from "../types/errors.ts";
 import { decodeRawTargetPath, type MuxRouter } from "./router.ts";
 import {
@@ -72,37 +79,41 @@ export function makeContainer(
   const deps: InitDependenciesDeps = {
     authHandler: group<AuthHandler>("authHandler", ["loginHandler", "refreshTokenHandler"]),
     dashboardAuthService: {
-      async authenticateSession(_scope, token) {
+      async authenticateSession(_scope: unknown, token: string) {
         if (token === "valid-session") {
-          return {
+          return new DashboardPrincipal({
             userId: "user-1",
             email: "admin@example.com",
             isAdmin: true,
             sessionVersion: 0,
-          };
+          });
         }
         if (token === "member-session") {
-          return {
+          return new DashboardPrincipal({
             userId: "user-2",
             email: "member@example.com",
             isAdmin: false,
             sessionVersion: 0,
-          };
+          });
         }
         throw new PortError("invalid token");
       },
-    },
+    } as unknown as DashboardAuthService,
     cliAuthService: {
-      async authenticateCliCredential(_scope, appId, auth) {
+      async authenticateCliCredential(
+        _scope: unknown,
+        appId: string,
+        auth: { token: string },
+      ) {
         if (auth.token === "keyed-token") {
-          return { appId, keyId: 42n, keyName: "ci" };
+          return new CliCredential({ appId, keyId: 42n, keyName: "ci" });
         }
         if (auth.token === "stateless-token") {
-          return { appId, keyId: 0n, keyName: "" };
+          return new CliCredential({ appId, keyId: 0n, keyName: "" });
         }
         throw new PortError("invalid credential");
       },
-    },
+    } as unknown as CliAuthService,
     apiKeyHandler: group<ApiKeyHandler>("apiKeyHandler", [
       "getApiKeysHandler",
       "createApiKeyHandler",
@@ -121,13 +132,13 @@ export function makeContainer(
       "retireSigningKeyHandler",
     ]),
     appRepo: {
-      async getAppById(_signal, id) {
+      async getAppById(_signal: AbortSignal, id: string) {
         if (id === "app-1" || id === "my-app") {
           return new AppConfig({ id });
         }
         throw new PortError("app not found");
       },
-    },
+    } as unknown as AppRepository,
     expoImportHandler: group<ExpoImportHandler>("expoImportHandler", [
       "listExpoAppsHandler",
       "previewExpoImportHandler",

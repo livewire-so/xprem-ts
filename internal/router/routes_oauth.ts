@@ -1,29 +1,27 @@
 // Port of internal/router/routes_oauth.go.
-//
-// TODO(port): internal/oauth is not yet landed. OAuthHandler is the surface
-// this file registers, read from the MIT call site; withCors is oauth.WithCORS
-// reduced to its observable contract (Access-Control-Allow-Origin: * on the
-// discovery/registration/token responses, preflight answered 204), which the
-// Go public-path test pins. Integration replaces both with the mirrored
-// oauth package.
 
 import { newDashboardOnlyMiddleware } from "../middleware/auth_middleware.ts";
 import { newBodyLimitMiddleware } from "../middleware/body_limit_middleware.ts";
-import { newReadDeadlineMiddleware } from "../middleware/read_deadline_middleware.ts";
-import type {
-  Handler,
-  RequestScope,
+import {
+  serviceContextOf,
+  type Handler,
+  type RequestScope,
 } from "../middleware/http.ts";
+import { newReadDeadlineMiddleware } from "../middleware/read_deadline_middleware.ts";
 import type { MuxRouter } from "./router.ts";
 import type { AppContainer } from "./wire.ts";
 
-export interface OAuthHandler {
-  protectedResourceMetadataHandler: Handler;
-  authorizationServerMetadataHandler: Handler;
-  registerHandler: Handler;
-  tokenHandler: Handler;
-  authorizeHandler: Handler;
-  consentHandler: Handler;
+// adapt is the route-table shape of one OAuth endpoint (the
+// container's oauthHandler, the oauth package's OAuthHandler): the handler
+// takes the ServiceContext the scope carries (principal for consent,
+// peer address and raw target for the credential endpoints).
+function adapt(
+  endpoint: (
+    request: Request,
+    context: ReturnType<typeof serviceContextOf>,
+  ) => Promise<Response>,
+): Handler {
+  return (request, scope) => endpoint(request, serviceContextOf(scope));
 }
 
 // Unauthenticated credential endpoints (dynamic registration, token
@@ -80,27 +78,27 @@ export function registerOAuthRoutes(
   // the fallback non-conforming clients probe.
   r.handleFunc(
     "/.well-known/oauth-protected-resource/mcp",
-    withCors(h.protectedResourceMetadataHandler),
+    withCors(adapt(() => h.protectedResourceMetadata())),
   ).methods("GET", "OPTIONS");
   r.handleFunc(
     "/.well-known/oauth-protected-resource",
-    withCors(h.protectedResourceMetadataHandler),
+    withCors(adapt(() => h.protectedResourceMetadata())),
   ).methods("GET", "OPTIONS");
   r.handleFunc(
     "/.well-known/oauth-authorization-server",
-    withCors(h.authorizationServerMetadataHandler),
+    withCors(adapt(() => h.authorizationServerMetadata())),
   ).methods("GET", "OPTIONS");
 
   r.handleFunc(
     "/oauth/register",
-    boundedCredentialHandler(h.registerHandler),
+    boundedCredentialHandler(adapt((req, ctx) => h.registerClient(req, ctx))),
   ).methods("POST", "OPTIONS");
-  r.handleFunc("/oauth/token", boundedCredentialHandler(h.tokenHandler)).methods(
+  r.handleFunc("/oauth/token", boundedCredentialHandler(adapt((req, ctx) => h.token(req, ctx)))).methods(
     "POST",
     "OPTIONS",
   );
   // Top-level browser navigation, no CORS involved.
-  r.handleFunc("/oauth/authorize", h.authorizeHandler).methods("GET");
+  r.handleFunc("/oauth/authorize", adapt((req, ctx) => h.authorize(req, ctx))).methods("GET");
 }
 
 // registerOAuthWellKnownInserted serves RFC 8414 / 9728 path-inserted discovery
@@ -118,15 +116,15 @@ export function registerOAuthWellKnownInserted(
   const h = container.oauthHandler;
   r.handleFunc(
     "/.well-known/oauth-protected-resource" + prefix + "/mcp",
-    withCors(h.protectedResourceMetadataHandler),
+    withCors(adapt(() => h.protectedResourceMetadata())),
   ).methods("GET", "OPTIONS");
   r.handleFunc(
     "/.well-known/oauth-protected-resource" + prefix,
-    withCors(h.protectedResourceMetadataHandler),
+    withCors(adapt(() => h.protectedResourceMetadata())),
   ).methods("GET", "OPTIONS");
   r.handleFunc(
     "/.well-known/oauth-authorization-server" + prefix,
-    withCors(h.authorizationServerMetadataHandler),
+    withCors(adapt(() => h.authorizationServerMetadata())),
   ).methods("GET", "OPTIONS");
 }
 
@@ -139,9 +137,10 @@ export function registerOAuthApiRoutes(
   if (container.oauthHandler === null) {
     return;
   }
+  const h = container.oauthHandler;
   const consentRouter = api.pathPrefix("/oauth").subrouter();
   consentRouter.use(newDashboardOnlyMiddleware());
   consentRouter
-    .handleFunc("/consent", container.oauthHandler.consentHandler)
+    .handleFunc("/consent", adapt((req, ctx) => h.consent(req, ctx)))
     .methods("POST");
 }

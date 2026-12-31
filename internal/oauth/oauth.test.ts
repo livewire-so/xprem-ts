@@ -26,12 +26,12 @@ import {
   AuthorizationRequest,
 } from "./authorize.ts";
 import { OAuthHandler } from "./handler.ts";
+import { DashboardPrincipal } from "../services/dashboard_auth_service.ts";
+import type { ServiceContext } from "../services/request_context.ts";
 import {
-  DashboardPrincipal,
   errInvalidClientMetadata,
   OAuthService,
   validateRedirectUri,
-  type PrincipalContext,
 } from "./service.ts";
 import {
   authenticateMcpToken,
@@ -158,7 +158,7 @@ function setup(): { repos: FakeRepos; service: OAuthService; handler: OAuthHandl
   return { repos, service, handler: new OAuthHandler(service, null) };
 }
 
-const ctx = (principal: DashboardPrincipal | null = null): PrincipalContext => ({
+const ctx = (principal: DashboardPrincipal | null = null): ServiceContext => ({
   principal,
   signal: new AbortController().signal,
   peerAddress: "127.0.0.1:1234",

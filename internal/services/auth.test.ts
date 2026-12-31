@@ -12,12 +12,13 @@ import { User } from "../repository/user_postgres.ts";
 import { errorsIs, PortError } from "../types/errors.ts";
 import { Auth, BucketFile, Update, UpdateAssetMapping, ShapedAsset } from "../types/types.ts";
 import { bytesReader } from "../bucket/bucket.ts";
+import { errAlreadyRunning } from "../jobs/client.ts";
 import {
   BsDiffComputeArgs,
   BsDiffService,
-  errAlreadyRunning,
   errBundleDiffingUnavailable,
   errUpdateHasNoBundle,
+  type BsDiffJobsClient,
   type BundlePatchRepository,
 } from "./bsdiff_service.ts";
 import {
@@ -351,7 +352,7 @@ function bsdiffService(options: {
         if (options.enqueueError !== undefined) throw options.enqueueError;
         return "job-1";
       },
-    },
+    } as unknown as BsDiffJobsClient,
     {} as UpdateService,
     updateRepo,
     options.patches,

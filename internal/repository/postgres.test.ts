@@ -534,3 +534,69 @@ test("getAppById copies the signing-keys map and its keys", async () => {
   assert.equal(rowKeys.get("k1")?.createdAt, 5n);
   assert.equal(rowKeys.has("k2"), false);
 });
+
+test("rollout set/clear verify expectedUpdateId under the row lock", async () => {
+  // The locked active rows: one rollout, one row per platform,
+  // int8 ids as exact strings (the D-4 driver contract).
+  const locked = { rows: [["41"], ["42"]], rowCount: 2 };
+  const { engine, calls } = makeFakeEngine({
+    rawQuery: () => locked,
+    setUpdateRolloutPercentage: () => 2n,
+    clearUpdateRollout: () => 2n,
+  });
+  const repo = newPostgresRolloutRepository(engine);
+  assert.equal(
+    await repo.setUpdateRolloutPercentage(testCtx, testAppId, "main", "1.0", 50n, "42"),
+    2n,
+  );
+  assert.equal(
+    await repo.clearUpdateRollout(testCtx, testAppId, "main", "1.0", null),
+    2n,
+  );
+  // Each write is preceded by the FOR UPDATE lock over the active
+  // rows, and the pinned write itself carries no expectation.
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["rawQuery", "setUpdateRolloutPercentage", "rawQuery", "clearUpdateRollout"],
+  );
+  const lockArg = calls[0].arg as { text: string; params: unknown[] };
+  assert.match(lockArg.text, /FOR UPDATE OF u/);
+  assert.deepEqual(lockArg.params, [testAppId, "main", "1.0"]);
+  assert.deepEqual(calls[1].arg, {
+    appId: testAppId,
+    name: "main",
+    version: "1.0",
+    rolloutPercentage: 50,
+  });
+  // A non-numeric expectation is refused before any query, never
+  // read as no expectation.
+  const before = calls.length;
+  await assert.rejects(
+    repo.clearUpdateRollout(testCtx, testAppId, "main", "1.0", "not-an-id"),
+  );
+  assert.equal(calls.length, before);
+});
+
+test("rollout set/clear refuse a replaced rollout without writing", async () => {
+  // The active rows are a replacement rollout (ids 51/52); the
+  // caller's expected 42 is gone, so both writes return 0 rows
+  // (the service's 409) and the pinned write never runs.
+  const { engine, calls } = makeFakeEngine({
+    rawQuery: () => ({ rows: [["51"], ["52"]], rowCount: 2 }),
+    setUpdateRolloutPercentage: () => 2n,
+    clearUpdateRollout: () => 2n,
+  });
+  const repo = newPostgresRolloutRepository(engine);
+  assert.equal(
+    await repo.setUpdateRolloutPercentage(testCtx, testAppId, "main", "1.0", 50n, "42"),
+    0n,
+  );
+  assert.equal(
+    await repo.clearUpdateRollout(testCtx, testAppId, "main", "1.0", "42"),
+    0n,
+  );
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["rawQuery", "rawQuery"],
+  );
+});

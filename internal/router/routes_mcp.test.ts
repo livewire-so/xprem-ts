@@ -1,9 +1,10 @@
-// Port of internal/router/routes_mcp_test.go at the seams this shard
-// declares (MCP handler and OAuth service are fakes).
+// Port of internal/router/routes_mcp_test.go (the MCP handler is a
+// fake; the OAuth service is real but never reached without a token).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PortError } from "../types/errors.ts";
+import type { McpHandler } from "../mcp/handler.ts";
+import { OAuthService } from "../oauth/service.ts";
 import { MuxRouter } from "./router.ts";
 import { registerMcpRoutes } from "./routes_mcp.ts";
 import { makeContainer, serve, setupConfig } from "./test_helpers.ts";
@@ -16,15 +17,25 @@ test("mcp endpoint CORS", async () => {
   const container = makeContainer({
     mcpHandler: {
       globalHandler: async () => new Response(null, { status: 200 }),
-    },
-    oauthService: {
-      scopeMcp: "mcp",
-      resourceMetadataUrl: () =>
-        "https://ota.example.com/.well-known/oauth-protected-resource/mcp",
-      async authenticateMcpToken() {
-        throw new PortError("invalid token");
+    } as unknown as McpHandler,
+    oauthService: new OAuthService(
+      {
+        insertOAuthClient: async () => undefined,
+        getOAuthClient: async () => {
+          throw new Error("not found");
+        },
       },
-    },
+      {
+        insertOAuthAuthorizationCode: async () => undefined,
+        consumeOAuthAuthorizationCode: async () => {
+          throw new Error("not found");
+        },
+        deleteExpiredOAuthAuthorizationCodes: async () => undefined,
+      },
+      null,
+      null,
+      { secret: "test-secret" },
+    ),
   });
   const router = new MuxRouter();
   registerMcpRoutes(router, container);

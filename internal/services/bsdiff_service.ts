@@ -1,11 +1,8 @@
 // Port of internal/services/bsdiff_service.go.
 //
-// The River job client is not ported yet (internal/jobs is a later
-// shard): BsDiffJobsClient is the pending seam, with Go's queue,
-// uniqueness and cancel semantics named on the args type. Enqueue
-// failures other than errAlreadyRunning propagate; a missing client
-// fails closed at construction time in the composition root, never
-// silently drops patch planning here.
+// Enqueue failures other than jobs' errAlreadyRunning propagate; a
+// missing client fails closed at construction time in the
+// composition root, never silently drops patch planning here.
 
 import {
   bundleDiffingMaxBundleSize,
@@ -26,7 +23,18 @@ import {
   readAllBytes,
   requireReader,
 } from "../bucket/bucket.ts";
+import { jsonQuote, jsonUnmarshal } from "../gostd/encoding_json.ts";
 import { sprintf } from "../gostd/fmt.ts";
+import {
+  addWorker,
+  errAlreadyRunning,
+  jobCancel,
+  JobCancelError,
+  queueBsdiff,
+  type Client as JobsClient,
+  type InsertOpts,
+  type Workers,
+} from "../jobs/client.ts";
 import { strconvParseInt } from "../gostd/strconv.ts";
 import { errorsIs, PortError } from "../types/errors.ts";
 import {
@@ -101,63 +109,14 @@ export const errUpdateHasNoBundle = new PortError(
   { code: "ErrUpdateHasNoBundle" },
 );
 
-// errAlreadyRunning mirrors jobs.ErrAlreadyRunning until the jobs
-// shard lands; the composition root must throw this sentinel (or
-// wire the jobs one into enqueuePatch's check) for the uniqueness
-// contract to hold.
-export const errAlreadyRunning = new PortError(
-  "a job of this kind is already running for this scope",
-  { code: "ErrAlreadyRunning" },
-);
+// BsDiffJobsClient is the jobs client the service enqueues through
+// (Go's *jobs.Client); errAlreadyRunning is that package's sentinel,
+// the identical object the client throws on a unique-constraint
+// refusal, so errorsIs is the whole check.
+export type BsDiffJobsClient = JobsClient;
 
-// isAlreadyRunning recognizes the uniqueness refusal wherever it
-// sits in the cause tree: this sentinel by identity (errorsIs
-// walks causes), and the jobs shard's own ErrAlreadyRunning
-// sentinel by code, since that shard defines its sentinel in its
-// own file and identity cannot match across the seam. The code
-// match is scoped to this one seam; everywhere else identity is
-// the check.
 export function isAlreadyRunning(err: unknown): boolean {
-  if (errorsIs(err, errAlreadyRunning)) {
-    return true;
-  }
-  const seen = new Set<unknown>();
-  const walk = (value: unknown): boolean => {
-    if (value === null || typeof value !== "object" || seen.has(value)) {
-      return false;
-    }
-    seen.add(value);
-    if (value instanceof PortError) {
-      if (value.code === errAlreadyRunning.code) {
-        return true;
-      }
-      return value.causes.some(walk);
-    }
-    if (value instanceof Error && value.cause !== undefined) {
-      return walk(value.cause);
-    }
-    return false;
-  };
-  return walk(err);
-}
-
-export const queueBsDiff = "bsdiff";
-
-export interface BsDiffJobsClient {
-  enqueue(ctx: AbortSignal, args: BsDiffComputeArgs): Promise<string>;
-}
-
-// JobCancelError mirrors river.JobCancelError: a failure a retry
-// cannot fix.
-export class JobCancelError extends PortError {
-  constructor(message: string, causes?: unknown[]) {
-    super(message, { code: "JobCancelError", causes });
-  }
-}
-
-export function jobCancel(err: unknown): JobCancelError {
-  const detail = err instanceof Error ? err.message : String(err);
-  return new JobCancelError(detail, [err]);
+  return errorsIs(err, errAlreadyRunning);
 }
 
 export class BsDiffService {
@@ -714,49 +673,94 @@ export class BsDiffComputeArgs {
     return bsDiffComputeJobKind;
   }
 
-  insertOpts(): {
-    queue: string;
-    maxAttempts: number;
-    uniqueByArgs: string[];
-    uniqueByState: string[];
-  } {
+  insertOpts(): InsertOpts {
     return {
-      queue: queueBsDiff,
+      queue: queueBsdiff,
       maxAttempts: 5,
-      uniqueByArgs: ["appId", "targetUpdateUUID", "sourceUpdateUUID"],
-      uniqueByState: ["available", "pending", "scheduled", "running", "retryable"],
+      uniqueOpts: {
+        byArgs: true,
+        // Unique only while the job is alive: a finished pair can be
+        // recomputed.
+        byState: ["available", "pending", "scheduled", "running", "retryable"],
+      },
     };
   }
-}
 
-// BsDiffComputeWorker is the job worker registration shape; the
-// runner (jobs shard) calls work with the job's attempt counters.
-export class BsDiffComputeWorker {
-  serviceInternal: BsDiffService;
-
-  constructor(service: BsDiffService) {
-    this.serviceInternal = service;
+  uniqueArgKeys(): string[] {
+    return ["appId", "sourceUpdateUUID", "targetUpdateUUID"];
   }
 
-  timeoutMs(): number {
-    return 15 * 60_000;
-  }
-
-  async work(
-    ctx: ServiceContext,
-    args: BsDiffComputeArgs,
-    attempt: number,
-    maxAttempts: number,
-  ): Promise<void> {
-    return this.serviceInternal.runPatchJob(ctx, args, attempt, maxAttempts);
+  // encodeArgs is Go's json.Marshal of bsDiffComputeArgs, field
+  // order and key spelling as the struct tags declare.
+  encodeArgs(): string {
+    return (
+      `{"appId":${jsonQuote(this.appId)},` +
+      `"targetUpdateUUID":${jsonQuote(this.targetUpdateUuid)},` +
+      `"sourceUpdateUUID":${jsonQuote(this.sourceUpdateUuid)},` +
+      `"branch":${jsonQuote(this.branch)},` +
+      `"targetUpdateId":${jsonQuote(this.targetUpdateId)},` +
+      `"sourceUpdateId":${jsonQuote(this.sourceUpdateId)}}`
+    );
   }
 }
 
+// decodeBsDiffComputeArgs is Go's json.Unmarshal into
+// bsDiffComputeArgs: case-insensitive field fallback, unknown fields
+// ignored, wrong types throw.
+export function decodeBsDiffComputeArgs(
+  encodedArgs: Uint8Array,
+): BsDiffComputeArgs {
+  const decoded = jsonUnmarshal(encodedArgs);
+  if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) {
+    throw new PortError("json: cannot unmarshal into bsDiffComputeArgs");
+  }
+  const record = decoded as Record<string, unknown>;
+  const field = (tag: string): string => {
+    let value = record[tag];
+    if (value === undefined) {
+      const lower = tag.toLowerCase();
+      for (const key of Object.keys(record)) {
+        if (key.toLowerCase() === lower) {
+          value = record[key];
+          break;
+        }
+      }
+    }
+    if (value === undefined || value === null) return "";
+    if (typeof value !== "string") {
+      throw new PortError(`json: cannot unmarshal into ${tag}`);
+    }
+    return value;
+  };
+  return new BsDiffComputeArgs({
+    appId: field("appId"),
+    targetUpdateUuid: field("targetUpdateUUID"),
+    sourceUpdateUuid: field("sourceUpdateUUID"),
+    branch: field("branch"),
+    targetUpdateId: field("targetUpdateId"),
+    sourceUpdateId: field("sourceUpdateId"),
+  });
+}
+
+// registerBsDiffWorker is Go's RegisterBSDiffWorker: the worker
+// timeout is 15 minutes (bigint nanoseconds), and work runs the
+// patch job with the runner's attempt counters.
 export function registerBsDiffWorker(
-  register: (kind: string, worker: BsDiffComputeWorker) => void,
+  workers: Workers,
   service: BsDiffService,
 ): void {
-  register(bsDiffComputeJobKind, new BsDiffComputeWorker(service));
+  addWorker(workers, {
+    kind: bsDiffComputeJobKind,
+    decodeArgs: decodeBsDiffComputeArgs,
+    timeout: () => 15n * 60n * 1_000_000_000n,
+    work: (ctx, job) =>
+      service.runPatchJob(
+        { signal: ctx },
+        job.args,
+        job.attempt,
+        job.maxAttempts,
+      ),
+  });
 }
 
 // maxPatchSources is how many earlier updates of the same platform

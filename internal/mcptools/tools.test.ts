@@ -261,7 +261,7 @@ test("inputSchemaValidation", async () => {
     const entry = server.tools.get(name);
     assert.ok(entry, name);
     return entry.handler(
-      new AbortController().signal,
+      { signal: new AbortController().signal },
       callToolRequestFor(makePrincipal({ userId: "user-1" }), args, name),
     );
   };
@@ -345,7 +345,7 @@ test("validationOrderAndRendering", async () => {
     const entry = server.tools.get(name);
     assert.ok(entry, name);
     const result = (await entry.handler(
-      new AbortController().signal,
+      { signal: new AbortController().signal },
       callToolRequestFor(makePrincipal(), args, name),
     )) as { content: Array<{ text: string }>; isError?: boolean };
     assert.equal(result.isError, true, name);
@@ -469,7 +469,7 @@ test("int64RoundTrip", async () => {
   const entry = server.tools.get("get_runtime_versions");
   assert.ok(entry);
   const result = (await entry.handler(
-    new AbortController().signal,
+    { signal: new AbortController().signal },
     callToolRequestFor(
       makePrincipal(),
       { appId: "app-1", branch: "main" },
@@ -490,14 +490,16 @@ test("int64RoundTrip", async () => {
   assert.match(result.content[0].text, /"numberOfUpdates":9007199254740992/);
 });
 
-// A malformed principal registers no tools at all: empty userId/email or
-// a NaN sessionVersion fails closed at session build.
+// A malformed principal registers no tools at all: empty email, a NaN
+// sessionVersion, or an empty userId outside the stateless-admin shape
+// fails closed at session build.
 test("configuratorRejectsMalformedPrincipal", async () => {
   const deps = readDeps();
   deps.canUseSomewhere = async () => true;
   for (const principal of [
     null,
     makePrincipal({ userId: "" }),
+    makePrincipal({ userId: "", isAdmin: true, sessionVersion: 3 }),
     makePrincipal({ email: "" }),
     makePrincipal({ sessionVersion: Number.NaN }),
     makePrincipal({ sessionVersion: Number.POSITIVE_INFINITY }),
@@ -509,6 +511,19 @@ test("configuratorRejectsMalformedPrincipal", async () => {
   assert.ok(server.tools.size > 0);
 });
 
+// The stateless deployment's admin principal has no users-table row:
+// userId "", isAdmin, sessionVersion 0. That exact shape is accepted
+// (principal.ts), so stateless mode is not locked out of every tool.
+test("configuratorAcceptsStatelessAdminPrincipal", async () => {
+  const deps = readDeps();
+  deps.canUseSomewhere = async () => true;
+  const server = await registeredTools(
+    deps,
+    makePrincipal({ userId: "", isAdmin: true, sessionVersion: 0 }),
+  );
+  assert.ok(server.tools.size > 0);
+});
+
 // A value the schema admits but Go's decoder rejects (int64 overflow)
 // surfaces the decoder's Go unmarshal message, capped.
 test("decodeFailureMessage", async () => {
@@ -517,7 +532,7 @@ test("decodeFailureMessage", async () => {
   const entry = server.tools.get("get_updates");
   assert.ok(entry);
   const result = (await entry.handler(
-    new AbortController().signal,
+    { signal: new AbortController().signal },
     callToolRequestFor(
       makePrincipal(),
       { appId: "app-1", limit: 1e30 },

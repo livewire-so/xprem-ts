@@ -1,17 +1,13 @@
 // Port of internal/expoimport/service.go.
 //
-// Pending seams: services.AppService/BranchService/ChannelService/
-// UpdateRepository and services.ValidateBranchName are declared here
-// structurally with Go's signatures; they move to internal/services
-// at integration. Provider calls are injectable deps defaulting to
-// the real expo provider (TS test seam; Go calls the package).
+// Provider calls are injectable deps defaulting to the real expo
+// provider (TS test seam; Go calls the package).
 
 import { isDbMode, configLogger } from "../../config/config.ts";
 import { AppConfig, type KeysConfig } from "../../config/apps.ts";
 import { errorf, sprintf } from "../gostd/fmt.ts";
 import { jsonEncodeAny, jsonQuote } from "../gostd/encoding_json.ts";
 import { trimSpace } from "../gostd/strings.ts";
-import { reservedBranchName } from "../bucket/keys.ts";
 import type { BlobStore } from "../bucket/blobs.ts";
 import type { UpdateStore } from "../bucket/updates.ts";
 import type { Client as JobsClient } from "../jobs/client.ts";
@@ -30,63 +26,19 @@ import {
   type ServedManifest,
 } from "../providers/expo/history.ts";
 import { errNotSupportedInStatelessMode } from "../repository/errors.ts";
-import type { ImportUpdateParams } from "../repository/update_postgres.ts";
+import type { AppService } from "../services/app_service.ts";
+import {
+  validateBranchName,
+  type BranchService,
+} from "../services/branch_service.ts";
+import type { ChannelService } from "../services/channel_service.ts";
+import type { ServiceContext } from "../services/request_context.ts";
+import type { UpdateRepository } from "../services/update_service.ts";
 import type { Auth } from "../types/types.ts";
 import { parseUuid } from "../update/failed_ids.ts";
 import * as validation from "../validation/validation.ts";
 import { errorsAs } from "../types/errors.ts";
 import { maxHistoryImportGroups, startHistoryImport } from "./history.ts";
-
-// Pending seam (services.AppService).
-export interface AppServiceLike {
-  getAppById(ctx: AbortSignal, id: string): Promise<AppConfig>;
-  createAppWithId(
-    ctx: AbortSignal,
-    appId: string,
-    displayName: string,
-    keysConfig: KeysConfig,
-  ): Promise<string>;
-  deleteApp(ctx: AbortSignal, app: AppConfig): Promise<void>;
-}
-
-// Pending seam (services.BranchService).
-export interface BranchServiceLike {
-  createBranch(
-    ctx: AbortSignal,
-    appId: string,
-    name: string,
-  ): Promise<bigint>;
-  upsertBranchAndRuntimeVersion(
-    ctx: AbortSignal,
-    appId: string,
-    branch: string,
-    runtimeVersion: string,
-  ): Promise<void>;
-}
-
-// Pending seam (services.ChannelService).
-export interface ChannelServiceLike {
-  createChannel(
-    ctx: AbortSignal,
-    appId: string,
-    branchName: string | null,
-    name: string,
-  ): Promise<bigint>;
-}
-
-// Pending seam (services.UpdateRepository, the slice used here).
-export interface UpdateRepositoryLike {
-  updateExists(
-    ctx: AbortSignal,
-    appId: string,
-    branchName: string,
-    updateId: bigint,
-  ): Promise<boolean>;
-  importUpdate(
-    ctx: AbortSignal,
-    params: ImportUpdateParams,
-  ): Promise<boolean>;
-}
 
 export interface ServiceDeps {
   fetchAccountApps?: (
@@ -113,26 +65,25 @@ export interface ServiceDeps {
     url: string,
     headers: Record<string, string>,
   ) => Promise<Uint8Array>;
-  randomBytes?: (length: number) => Uint8Array;
 }
 
 // Service creates a local app from an existing Expo project, under
 // the same project UUID. The Expo credential is never stored.
 export class Service {
-  readonly apps: AppServiceLike;
-  readonly branches: BranchServiceLike;
-  readonly channels: ChannelServiceLike;
-  readonly updateRepo: UpdateRepositoryLike;
+  readonly apps: AppService;
+  readonly branches: BranchService;
+  readonly channels: ChannelService;
+  readonly updateRepo: UpdateRepository;
   readonly jobs: JobsClient | null;
   readonly blobStore: BlobStore;
   readonly updateStore: UpdateStore;
   readonly deps: ServiceDeps;
 
   constructor(
-    apps: AppServiceLike,
-    branches: BranchServiceLike,
-    channels: ChannelServiceLike,
-    updateRepo: UpdateRepositoryLike,
+    apps: AppService,
+    branches: BranchService,
+    channels: ChannelService,
+    updateRepo: UpdateRepository,
     jobsClient: JobsClient | null,
     blobStore: BlobStore,
     updateStore: UpdateStore,
@@ -190,18 +141,18 @@ export class Service {
   }
 
   async listImportableApps(
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     auth: Auth,
   ): Promise<AccountApps[] | null> {
     if (!isDbMode()) {
       throw errNotSupportedInStatelessMode;
     }
     requireExpoAuth(auth);
-    return this.fetchAccountApps(ctx, auth);
+    return this.fetchAccountApps(ctx.signal, auth);
   }
 
   async fetchImportStructure(
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     auth: Auth,
     expoAppId: string,
   ): Promise<{ parsedId: string; structure: ProjectStructure }> {
@@ -216,12 +167,12 @@ export class Service {
         "must be the Expo project UUID (app.json, extra.eas.projectId)",
       );
     }
-    const structure = await this.fetchProjectStructure(ctx, auth, parsedId);
+    const structure = await this.fetchProjectStructure(ctx.signal, auth, parsedId);
     return { parsedId, structure };
   }
 
   async previewImport(
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     auth: Auth,
     expoAppId: string,
   ): Promise<Plan> {
@@ -244,7 +195,7 @@ export class Service {
   // importApp executes the plan previewImport shows. Any failure past app
   // creation, the job not starting included, rolls the app back.
   async importApp(
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     auth: Auth,
     expoAppId: string,
     keysConfig: KeysConfig,
@@ -326,7 +277,7 @@ export class Service {
   }
 
   // App deletion cascades to branches and channels.
-  async rollback(ctx: AbortSignal, appId: string, name: string): Promise<void> {
+  async rollback(ctx: ServiceContext, appId: string, name: string): Promise<void> {
     try {
       await this.apps.deleteApp(ctx, new AppConfig({ id: appId, name }));
     } catch (err) {
@@ -340,10 +291,10 @@ export class Service {
 }
 
 export function newService(
-  apps: AppServiceLike,
-  branches: BranchServiceLike,
-  channels: ChannelServiceLike,
-  updateRepo: UpdateRepositoryLike,
+  apps: AppService,
+  branches: BranchService,
+  channels: ChannelService,
+  updateRepo: UpdateRepository,
   jobsClient: JobsClient | null,
   blobStore: BlobStore,
   updateStore: UpdateStore,
@@ -455,15 +406,6 @@ export function marshalPlan(plan: Plan): string {
 export function requireExpoAuth(auth: Auth): void {
   if (!hasCredential(auth)) {
     throw validation.errorf("accessToken", "provide an Expo access token");
-  }
-}
-
-// validateBranchName is the pending seam for services.ValidateBranchName:
-// the name rules plus the reserved bucket prefixes.
-export function validateBranchName(name: string): void {
-  validation.name("branchName", name);
-  if (reservedBranchName(name)) {
-    throw validation.errorf("branchName", "%q is reserved", name);
   }
 }
 

@@ -10,7 +10,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { McpHandler } from "../mcp/handler.ts";
 import { newRequestScope, type Handler } from "../middleware/http.ts";
+import type { OAuthHandler } from "../oauth/handler.ts";
+import { OAuthService } from "../oauth/service.ts";
 import { decodeRawTargetPath, MuxRouter, newRouter } from "./router.ts";
 import { makeContainer, serve, setupConfig } from "./test_helpers.ts";
 
@@ -260,22 +263,33 @@ test("production order: MatchErr state machine decides 404 vs 405", async () => 
   const handler: Handler = async () => new Response("ok");
   const router = newRouter(
     makeContainer({
-      mcpHandler: { globalHandler: handler },
-      oauthService: {
-        scopeMcp: "mcp",
-        resourceMetadataUrl: () => "https://ota.example.com/.well-known/x",
-        async authenticateMcpToken() {
-          throw new Error("invalid token");
+      mcpHandler: { globalHandler: handler } as unknown as McpHandler,
+      oauthService: new OAuthService(
+        {
+          insertOAuthClient: async () => undefined,
+          getOAuthClient: async () => {
+            throw new Error("not found");
+          },
         },
-      },
+        {
+          insertOAuthAuthorizationCode: async () => undefined,
+          consumeOAuthAuthorizationCode: async () => {
+            throw new Error("not found");
+          },
+          deleteExpiredOAuthAuthorizationCodes: async () => undefined,
+        },
+        null,
+        null,
+        { secret: "test-secret" },
+      ),
       oauthHandler: {
-        protectedResourceMetadataHandler: handler,
-        authorizationServerMetadataHandler: handler,
-        registerHandler: handler,
-        tokenHandler: handler,
-        authorizeHandler: handler,
-        consentHandler: handler,
-      },
+        protectedResourceMetadata: handler,
+        authorizationServerMetadata: handler,
+        registerClient: handler,
+        token: handler,
+        authorize: handler,
+        consent: handler,
+      } as unknown as OAuthHandler,
       dashboardAssets: {
         enabled: true,
         dashboardPath: "/srv/dashboard",

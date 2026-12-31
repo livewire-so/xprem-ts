@@ -1,45 +1,49 @@
 // Port of internal/middleware/auth_middleware_test.go. The dashboard/cli
-// services are fakes at the seam this shard declares (the Go test logs in
-// through the real DashboardAuthService, which is the services shard).
+// services are fakes (the Go test logs in through the real
+// DashboardAuthService).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PortError } from "../types/errors.ts";
+import type { CliAuthService } from "../services/cli_auth_service.ts";
+import {
+  DashboardPrincipal,
+  errAuthUnavailable,
+  type DashboardAuthService,
+} from "../services/dashboard_auth_service.ts";
+import { CliCredential } from "../services/request_context.ts";
 import {
   newAdminMiddleware,
   newAuthMiddleware,
-  type CliAuthService,
-  type DashboardAuthService,
 } from "./auth_middleware.ts";
 import {
-  errAuthUnavailable,
   newRequestScope,
   type Handler,
   type RequestScope,
 } from "./http.ts";
 
-const dashboardAuth: DashboardAuthService = {
-  async authenticateSession(_scope, token) {
+const dashboardAuth = {
+  async authenticateSession(_scope: unknown, token: string) {
     if (token === "valid-session") {
-      return {
+      return new DashboardPrincipal({
         userId: "",
         email: "admin@example.com",
         isAdmin: true,
         sessionVersion: 0,
-      };
+      });
     }
     if (token === "outage") {
       throw new PortError("wrapped", { causes: [errAuthUnavailable] });
     }
     throw new PortError("invalid token");
   },
-};
+} as unknown as DashboardAuthService;
 
-const cliAuth: CliAuthService = {
-  async authenticateCliCredential(_scope, appId) {
-    return { appId, keyId: 0n, keyName: "" };
+const cliAuth = {
+  async authenticateCliCredential(_scope: unknown, appId: string) {
+    return new CliCredential({ appId, keyId: 0n, keyName: "" });
   },
-};
+} as unknown as CliAuthService;
 
 async function runAuth(
   configure: (headers: Headers) => void,
@@ -124,12 +128,12 @@ test("admin middleware refuses member and anonymous, admits admin", async () => 
   const member = await handler(
     request,
     newRequestScope({
-      principal: {
+      principal: new DashboardPrincipal({
         userId: "member-1",
         email: "",
         isAdmin: false,
         sessionVersion: 0,
-      },
+      }),
     }),
   );
   assert.equal(member.status, 403);
@@ -138,12 +142,12 @@ test("admin middleware refuses member and anonymous, admits admin", async () => 
   const admin = await handler(
     request,
     newRequestScope({
-      principal: {
+      principal: new DashboardPrincipal({
         userId: "admin-1",
         email: "",
         isAdmin: true,
         sessionVersion: 0,
-      },
+      }),
     }),
   );
   assert.equal(admin.status, 201);
@@ -160,11 +164,11 @@ test("empty bearer token is refused before the session service", async () => {
 });
 
 test("cli credential for another app is refused", async () => {
-  const wrongApp: CliAuthService = {
+  const wrongApp = {
     async authenticateCliCredential() {
-      return { appId: "other-app", keyId: 0n, keyName: "" };
+      return new CliCredential({ appId: "other-app", keyId: 0n, keyName: "" });
     },
-  };
+  } as unknown as CliAuthService;
   const response = await newAuthMiddleware(dashboardAuth, wrongApp)(
     async () => new Response(null, { status: 200 }),
   )(

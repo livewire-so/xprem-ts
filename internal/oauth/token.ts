@@ -22,9 +22,8 @@ import {
   DashboardPrincipal,
   errAuthUnavailable,
   errSessionRevoked,
-  scopeMcp,
-  type OAuthService,
-} from "./service.ts";
+} from "../services/dashboard_auth_service.ts";
+import { scopeMcp, type OAuthService } from "./service.ts";
 
 // mcpSubject is what separates an MCP access token from every other JWT this
 // server signs with the same secret; the dashboard tokens carry their own sub

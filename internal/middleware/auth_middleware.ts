@@ -1,41 +1,27 @@
 // Port of internal/middleware/auth_middleware.go.
 //
-// TODO(port): services.DashboardAuthService / CliAuthService are the services
-// shard, not yet landed. The interfaces below are the methods this file
-// calls, with Go shapes (context -> scope, error -> throw); integration
-// replaces them with the mirrored services types. Fail-closed throughout:
-// every credential failure refuses, and an unavailable account store is a
-// 500, never an allow and never a dead-session 401.
+// Fail-closed throughout: every credential failure refuses, and an
+// unavailable account store is a 500, never an allow and never a
+// dead-session 401.
 
 import { errorsIs } from "../types/errors.ts";
-import type { Auth } from "../types/types.ts";
 import { getAuth, getBearerToken } from "../helpers/auth.ts";
+import type { CliAuthService } from "../services/cli_auth_service.ts";
 import {
   errAuthUnavailable,
+  type DashboardAuthService,
+  type DashboardPrincipal,
+} from "../services/dashboard_auth_service.ts";
+import type { CliCredential } from "../services/request_context.ts";
+import {
   httpError,
   renderCliAuthError,
+  serviceContextOf,
   withScope,
-  type CliCredential,
-  type DashboardPrincipal,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
 } from "./http.ts";
-
-export interface DashboardAuthService {
-  authenticateSession(
-    scope: RequestScope,
-    bearerToken: string,
-  ): Promise<DashboardPrincipal>;
-}
-
-export interface CliAuthService {
-  authenticateCliCredential(
-    scope: RequestScope,
-    appId: string,
-    auth: Auth,
-  ): Promise<CliCredential>;
-}
 
 // NewAuthMiddleware guards a route with one of two unrelated credentials,
 // picked by the Use-Cli-Auth header: a CLI credential scoped to an app, or the
@@ -59,7 +45,7 @@ export function newAuthMiddleware(
         let credential: CliCredential;
         try {
           credential = await cliAuthService.authenticateCliCredential(
-            scope,
+            serviceContextOf(scope),
             appId,
             auth,
           );
@@ -94,7 +80,7 @@ export function newAuthMiddleware(
       let principal: DashboardPrincipal;
       try {
         principal = await dashboardAuthService.authenticateSession(
-          scope,
+          serviceContextOf(scope),
           bearerToken,
         );
       } catch (err) {

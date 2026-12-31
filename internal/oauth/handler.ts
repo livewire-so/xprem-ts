@@ -1,11 +1,8 @@
 // Port of internal/oauth/handler.go. Go's (ResponseWriter, *Request)
-// handlers become (Request, PrincipalContext) => Promise<Response>;
-// the router shard adapts at integration.
-//
-// Pending seams: the Render* helpers mirror internal/handlers/errors.go
-// and the Limiter/Decision pair mirrors internal/ratelimit/ratelimit.go;
-// neither shard is in this base. They are declared here with Go's exact
-// wire behavior and move to their home packages at integration.
+// handlers become (Request, ServiceContext) => Promise<Response>;
+// the router adapts its RequestScope at the route table. The
+// Render* helpers delegate to internal/handlers/errors.ts, their
+// home package.
 
 import { baseUrl, getEnv } from "../../config/config.ts";
 import {
@@ -15,7 +12,23 @@ import {
 } from "../gostd/encoding_json.ts";
 import { parseQuery } from "../gostd/net_url.ts";
 import { utf8Bytes } from "../gostd/strings.ts";
+import {
+  renderError as handlersRenderError,
+  renderJson as handlersRenderJson,
+  renderThrottled as handlersRenderThrottled,
+} from "../handlers/errors.ts";
+import { newRequestScope as newHandlersRequestScope } from "../handlers/http_seam.ts";
 import { clientIp } from "../helpers/client_ip.ts";
+import {
+  limiterCheckOAuthToken,
+  limiterRecordOAuthTokenFailure,
+  limiterReserveOAuthRegister,
+  type Limiter,
+} from "../ratelimit/ratelimit.ts";
+import {
+  principalFromContext,
+  type ServiceContext,
+} from "../services/request_context.ts";
 import type { Addr } from "../gostd/net_netip.ts";
 import { errorsIs, PortError } from "../types/errors.ts";
 import {
@@ -28,10 +41,8 @@ import {
 } from "./authorize.ts";
 import {
   errInvalidClientMetadata,
-  principalFromContext,
   scopeMcp,
   type OAuthService,
-  type PrincipalContext,
 } from "./service.ts";
 import {
   errInvalidGrant,
@@ -52,34 +63,9 @@ const maxRegisterRequestBody = 16 * 1024;
 // the consent handler sets no MaxBytesReader of its own.
 const maxConsentFormBody = 10 * 1024 * 1024;
 
-// Pending seam (ratelimit.Decision): retryAfter is a time.Duration,
-// bigint nanoseconds.
-export interface LimiterDecision {
-  allowed: boolean;
-  retryAfter: bigint;
-}
-
-// Pending seam (ratelimit.Limiter): the two OAuth buckets. Go's nil
-// *Limiter allows everything; a null limiter here does the same.
-//
-// Atomicity seam: check and record are separate calls, so the
-// handler cannot make check-then-record atomic across concurrent
-// requests. The implementation behind this seam must serialize the
-// pair per IP (one in-process critical section, or a single atomic
-// store operation) — otherwise parallel requests all pass the check
-// before any of them records, and the bucket only bounds sequential
-// abuse. Until the ratelimit shard lands, that guarantee is the
-// implementer's, recorded here so integration does not lose it.
-export interface OAuthLimiter {
-  checkOAuthRegister(ip: Addr): Promise<LimiterDecision>;
-  recordOAuthRegister(ip: Addr): Promise<void>;
-  checkOAuthToken(ip: Addr): Promise<LimiterDecision>;
-  recordOAuthTokenFailure(ip: Addr): Promise<void>;
-}
-
 export type OAuthHandlerFunc = (
   request: Request,
-  context: PrincipalContext,
+  context: ServiceContext,
 ) => Promise<Response>;
 
 // OAuthHandler serves the authorization-server endpoints and the MCP resource
@@ -87,9 +73,11 @@ export type OAuthHandlerFunc = (
 // other dashboard route.
 export class OAuthHandler {
   readonly service: OAuthService;
-  readonly limiter: OAuthLimiter | null;
+  // Go's nil *ratelimit.Limiter allows everything; a null limiter
+  // here does the same (the ratelimit nil-guard functions).
+  readonly limiter: Limiter | null;
 
-  constructor(service: OAuthService, limiter: OAuthLimiter | null) {
+  constructor(service: OAuthService, limiter: Limiter | null) {
     this.service = service;
     this.limiter = limiter;
   }
@@ -150,13 +138,17 @@ export class OAuthHandler {
   // registerClient is RFC 7591 dynamic client registration, public clients only.
   async registerClient(
     request: Request,
-    context: PrincipalContext,
+    context: ServiceContext,
   ): Promise<Response> {
     const ip = requestClientIp(request, context);
-    if (this.limiter !== null) {
-      const decision = await this.limiter.checkOAuthRegister(ip);
-      if (!decision.allowed) return renderThrottled(decision.retryAfter);
-    }
+    // Reserve, not check-then-record: registration is unauthenticated
+    // row creation, so bounding attempts is the point, and the
+    // atomic increment closes the gap where N concurrent requests
+    // all pass the check before any records. The trade against Go
+    // (which records successes only) is that failed attempts also
+    // consume the bucket -- stricter, never looser.
+    const decision = await limiterReserveOAuthRegister(this.limiter, ip);
+    if (!decision.allowed) return renderThrottled(decision.retryAfterNs);
     let body: {
       clientName: string;
       redirectUris: string[] | null;
@@ -190,9 +182,6 @@ export class OAuthHandler {
       }
       return renderError(500, "Could not register the client, try again later");
     }
-    if (this.limiter !== null) {
-      await this.limiter.recordOAuthRegister(ip);
-    }
     return renderJson(201, {
       client_id: client.id,
       client_name: client.name,
@@ -211,7 +200,7 @@ export class OAuthHandler {
   // its redirect_uri is exactly what cannot be trusted yet.
   async authorize(
     request: Request,
-    context: PrincipalContext,
+    context: ServiceContext,
   ): Promise<Response> {
     let req: AuthorizationRequest;
     try {
@@ -267,7 +256,7 @@ export class OAuthHandler {
   // should go next; the dashboard navigates there itself.
   async consent(
     request: Request,
-    context: PrincipalContext,
+    context: ServiceContext,
   ): Promise<Response> {
     const principal = principalFromContext(context);
     // A stateless principal (userId "") has no account to consent
@@ -316,7 +305,7 @@ export class OAuthHandler {
   // token serves the authorization_code and refresh_token grants.
   async token(
     request: Request,
-    context: PrincipalContext,
+    context: ServiceContext,
   ): Promise<Response> {
     const response = await this.tokenInner(request, context);
     const headers = new Headers(response.headers);
@@ -330,13 +319,17 @@ export class OAuthHandler {
 
   private async tokenInner(
     request: Request,
-    context: PrincipalContext,
+    context: ServiceContext,
   ): Promise<Response> {
     const ip = requestClientIp(request, context);
-    if (this.limiter !== null) {
-      const decision = await this.limiter.checkOAuthToken(ip);
-      if (!decision.allowed) return renderThrottled(decision.retryAfter);
-    }
+    // Check-then-record-failure, deliberately not reserve: this
+    // bucket counts failed guesses only, and reserve would count
+    // every successful refresh too, throttling legitimate clients
+    // behind one NAT address. The accepted cost is bounded
+    // overshoot: concurrent guesses already in flight when the
+    // bucket fills still complete, then record.
+    const decision = await limiterCheckOAuthToken(this.limiter, ip);
+    if (!decision.allowed) return renderThrottled(decision.retryAfterNs);
     const form = await parseFormBody(request, maxTokenRequestBody, context);
     if (form === null) {
       return renderTokenError("invalid_request", "request body is not a valid form");
@@ -373,9 +366,7 @@ export class OAuthHandler {
       }
     } catch (err) {
       if (errorsIs(err, errInvalidGrant)) {
-        if (this.limiter !== null) {
-          await this.limiter.recordOAuthTokenFailure(ip);
-        }
+        await limiterRecordOAuthTokenFailure(this.limiter, ip);
         return renderTokenError(
           "invalid_grant",
           "the grant is invalid, expired, or was already used",
@@ -395,12 +386,12 @@ export class OAuthHandler {
 
 export function newOAuthHandler(
   service: OAuthService,
-  limiter: OAuthLimiter | null,
+  limiter: Limiter | null,
 ): OAuthHandler {
   return new OAuthHandler(service, limiter);
 }
 
-function requestClientIp(request: Request, context: PrincipalContext): Addr {
+function requestClientIp(request: Request, context: ServiceContext): Addr {
   return clientIp(
     request,
     context.peerAddress ?? null,
@@ -408,7 +399,7 @@ function requestClientIp(request: Request, context: PrincipalContext): Addr {
   );
 }
 
-function rawQueryOf(request: Request, context?: PrincipalContext): string {
+function rawQueryOf(request: Request, context?: ServiceContext): string {
   // Prefer the raw target: request.url is normalized by the runtime
   // and can rewrite the query the client actually sent.
   const rawTarget = context?.rawTarget ?? null;
@@ -421,7 +412,7 @@ function rawQueryOf(request: Request, context?: PrincipalContext): string {
 
 export function authorizationRequestFromQuery(
   request: Request,
-  context: PrincipalContext,
+  context: ServiceContext,
 ): AuthorizationRequest {
   const { values, error } = parseQuery(rawQueryOf(request, context));
   if (error !== null) throw error;
@@ -461,7 +452,7 @@ export function formGet(values: Map<string, string[]>, key: string): string {
 export async function parseFormBody(
   request: Request,
   cap: number = maxTokenRequestBody,
-  context?: PrincipalContext,
+  context?: ServiceContext,
 ): Promise<Map<string, string[]> | null> {
   const query = parseQuery(rawQueryOf(request, context));
   if (query.error !== null) return null;
@@ -598,57 +589,34 @@ function renderTokenError(error: string, description: string): Response {
   return renderJson(400, { error, error_description: description });
 }
 
-// --- Pending seam: internal/handlers/errors.go -----------------------
+// --- handlers.Render* delegation -----------------------------------
+//
+// Go's oauth handler renders through handlers.RenderJSON /
+// RenderError / RenderThrottled with the ResponseWriter carrying
+// preset headers. These handlers receive a ServiceContext, not a
+// scope, and preset no headers of their own (CORS is merged by
+// withCors, scope headers by the router), so the delegated
+// renderers get an empty-preset scope. They copy the preset and
+// never mutate the scope, so one shared instance is safe. When the
+// RequestScope shapes unify (handlers http_seam), the router's
+// real scope threads through and this adapter goes.
+const renderScope = newHandlersRequestScope();
 
-const statusTexts: Record<number, string> = {
-  400: "Bad Request",
-  401: "Unauthorized",
-  403: "Forbidden",
-  404: "Not Found",
-  405: "Method Not Allowed",
-  409: "Conflict",
-  429: "Too Many Requests",
-  500: "Internal Server Error",
-};
-
-export function statusText(status: number): string {
-  return statusTexts[status] ?? "";
+// renderJson is handlers.RenderJSON: the payload marshals inside
+// the thunk (map keys sorted by Go's map marshal), so a marshal
+// failure renders the generic 500 problem, as in Go.
+function renderJson(status: number, body: unknown): Response {
+  return handlersRenderJson(renderScope, status, () => jsonEncodeAny(body));
 }
 
-// renderJson is handlers.RenderJSON: map keys sorted by Go's map
-// marshal, no trailing newline, application/json.
-export function renderJson(status: number, body: unknown): Response {
-  let text: string;
-  try {
-    text = jsonEncodeAny(body);
-  } catch {
-    return renderError(500, "An internal error occurred.");
-  }
-  return new Response(text, {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-// renderError is handlers.RenderError: RFC 9457 problem+json with the
-// json.Encoder trailing newline.
-export function renderError(status: number, detail: string): Response {
-  const body =
-    jsonEncodeAny({ title: statusText(status), status, detail }) + "\n";
-  return new Response(body, {
-    status,
-    headers: { "Content-Type": "application/problem+json; charset=utf-8" },
-  });
+// renderError is handlers.RenderError: RFC 9457 problem+json.
+function renderError(status: number, detail: string): Response {
+  return handlersRenderError(renderScope, status, detail);
 }
 
 // renderThrottled is handlers.RenderThrottled.
-export function renderThrottled(retryAfterNs: bigint): Response {
-  let seconds = Number(retryAfterNs / 1_000_000_000n);
-  if (seconds < 1) seconds = 1;
-  const response = renderError(429, "Too many attempts. Try again later.");
-  const headers = new Headers(response.headers);
-  headers.set("Retry-After", String(seconds));
-  return new Response(response.body, { status: 429, headers });
+function renderThrottled(retryAfterNs: bigint): Response {
+  return handlersRenderThrottled(renderScope, retryAfterNs);
 }
 
 export { resourceMetadataUrl };

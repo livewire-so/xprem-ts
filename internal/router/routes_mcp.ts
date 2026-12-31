@@ -1,22 +1,16 @@
 // Port of internal/router/routes_mcp.go.
-//
-// TODO(port): internal/mcp is not yet landed; McpHandler is the one method
-// this file registers, with the Go shape.
 
 import { newBodyLimitMiddleware } from "../middleware/body_limit_middleware.ts";
 import { newOAuthMiddleware } from "../middleware/oauth_middleware.ts";
 import { newReadDeadlineMiddleware } from "../middleware/read_deadline_middleware.ts";
-import type {
-  Handler,
-  MiddlewareFunc,
-  RequestScope,
+import {
+  serviceContextOf,
+  type Handler,
+  type MiddlewareFunc,
+  type RequestScope,
 } from "../middleware/http.ts";
 import type { MuxRouter } from "./router.ts";
 import type { AppContainer } from "./wire.ts";
-
-export interface McpHandler {
-  globalHandler: Handler;
-}
 
 // mcpCORS opens the MCP endpoint to browser-based clients (MCP Inspector,
 // web agents). It must run BEFORE the auth middleware: a preflight carries no
@@ -68,6 +62,7 @@ export function registerMcpRoutes(
   if (container.mcpHandler === null || container.oauthService === null) {
     return;
   }
+  const mcpHandler = container.mcpHandler;
   const mcpRouter = r.pathPrefix("/mcp").subrouter();
   mcpRouter.use(mcpCors);
   // Bound the body before authentication: a rejected request's body
@@ -78,6 +73,8 @@ export function registerMcpRoutes(
   // POST carries the JSON-RPC messages; the handler is stateless, so GET
   // and DELETE get a spec-compliant 405 from the SDK.
   mcpRouter
-    .handleFunc("", container.mcpHandler.globalHandler)
+    .handleFunc("", (request, scope) =>
+      mcpHandler.globalHandler(request, serviceContextOf(scope)),
+    )
     .methods("POST", "GET", "DELETE", "OPTIONS");
 }

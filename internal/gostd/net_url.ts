@@ -412,3 +412,17 @@ export function urlString(url: Url): string {
   }
   return out;
 }
+
+// urlHostname is url.URL.Hostname: the host without its port, IPv6
+// brackets stripped.
+export function urlHostname(host: string): string {
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    return end === -1 ? host : host.slice(1, end);
+  }
+  const colon = host.lastIndexOf(":");
+  if (colon !== -1 && /^\d*$/.test(host.slice(colon + 1))) {
+    return host.slice(0, colon);
+  }
+  return host;
+}

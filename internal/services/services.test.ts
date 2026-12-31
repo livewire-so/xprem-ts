@@ -50,11 +50,8 @@ import {
   updateByUuidCacheKey,
 } from "./protocol_cache.ts";
 import { isBareEmailAddress } from "./user_service.ts";
-import {
-  errAlreadyRunning,
-  gzippedSize,
-  isAlreadyRunning,
-} from "./bsdiff_service.ts";
+import { errAlreadyRunning } from "../jobs/client.ts";
+import { gzippedSize, isAlreadyRunning } from "./bsdiff_service.ts";
 import { HeaderDictionary } from "./header_dictionary.ts";
 import { PatchCache } from "./patch_cache.ts";
 import {
@@ -716,19 +713,20 @@ test("isBareEmailAddress matches Go mail.ParseAddress bare form", () => {
   }
 });
 
-test("isAlreadyRunning walks causes and the jobs sentinel code", () => {
+test("isAlreadyRunning is sentinel identity, not code matching", () => {
   assert.ok(isAlreadyRunning(errAlreadyRunning));
   const wrapped = new (class extends Error {
     cause = errAlreadyRunning;
   })("wrap");
   assert.ok(isAlreadyRunning(wrapped));
-  const jobsSentinel = new PortError("already running", {
+  assert.ok(
+    isAlreadyRunning(new PortError("wrap", { causes: [errAlreadyRunning] })),
+  );
+  // A same-code lookalike is not the jobs sentinel.
+  const lookalike = new PortError("already running", {
     code: "ErrAlreadyRunning",
   });
-  assert.ok(isAlreadyRunning(jobsSentinel));
-  assert.ok(
-    isAlreadyRunning(new PortError("wrap", { causes: [jobsSentinel] })),
-  );
+  assert.ok(!isAlreadyRunning(lookalike));
   assert.ok(!isAlreadyRunning(new Error("nope")));
   assert.ok(!isAlreadyRunning(null));
 });

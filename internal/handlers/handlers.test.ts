@@ -10,6 +10,7 @@ import {
   resetConfigForTest,
 } from "../../config/config.ts";
 import { FileUploadRequest } from "../bucket/bucket.ts";
+import { errCliAccessDenied } from "../services/cli_auth_service.ts";
 import { SurfableBranchList, Update } from "../types/types.ts";
 import { PortError } from "../types/errors.ts";
 import { handleAssets } from "./assets_handler.ts";
@@ -54,7 +55,6 @@ import {
   RequestUploadUrlResponse,
   UpdateDecision,
   errActiveRolloutBlocksPublish,
-  errCliAccessDenied,
   errNoChangesDetected,
   errPublishGroupNotFound,
 } from "./services_seam.ts";

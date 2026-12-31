@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { errCliAccessDenied, newRequestScope } from "../middleware/http.ts";
+import { newRequestScope } from "../middleware/http.ts";
+import { errCliAccessDenied } from "../services/cli_auth_service.ts";
 import { PortError } from "../types/errors.ts";
 import {
   actionRead,
