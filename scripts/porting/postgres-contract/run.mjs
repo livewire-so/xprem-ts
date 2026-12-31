@@ -16,26 +16,41 @@
 //   POOLER_URL=postgres://postgres@host:16432/placeholder \
 //   node scripts/porting/postgres-contract/run.mjs [--update-snapshot]
 //
-// Ownership (review finding 18): CONTRACT_ADMIN_URL is required --
-// there is no default admin URL, so a bare invocation cannot touch
-// any database. The harness creates uniquely named databases
+// Ownership (review finding 18, re-review blocker): CONTRACT_ADMIN_URL
+// is required -- there is no default admin URL, so a bare invocation
+// cannot touch any database. Both URLs are validated before anything
+// connects: query parameters that could redirect a connection
+// (dbname/database/host/port/user/password, runtime GUC settings
+// such as search_path/options/role, duplicates) are rejected,
+// because pgx applies query settings after the URL path and
+// rewriting the pathname alone does not pin the target database.
+// The harness creates uniquely named databases
 // (xprem_contract_<runid>_{a..e}, runid random per run or
 // CONTRACT_RUN_ID) with plain CREATE DATABASE: if a name already
-// exists the run fails and that database is left untouched. Only
-// databases this run created are dropped, at the end (set
-// CONTRACT_KEEP_DBS=1 to keep them for debugging). POOLER_URL's
-// database name is rewritten to this run's contract_a equivalent;
+// exists the run fails and that database is left untouched. Each
+// created database is recorded with its OID, owner, and a random
+// ownership comment; every connection to it (harness clients, pool
+// checkouts, pooler clients, and the Go migrator itself) verifies
+// current_database() + OID against that record before writing, and
+// cleanup revalidates OID/owner/comment before dropping -- a
+// database replaced under an owned name is refused, never dropped
+// (set CONTRACT_KEEP_DBS=1 to keep owned databases for debugging).
+// POOLER_URL's database name is rewritten to this run's database a;
 // the pooler must route arbitrary database names (start-pgbouncer.sh
 // uses a wildcard entry) and run in transaction mode with
 // max_prepared_statements > 0, both verified via SHOW CONFIG.
-// Without POOLER_URL the pooler checks FAIL (no green without pooler
-// evidence) unless CONTRACT_ALLOW_NO_POOLER=1 explicitly opts out,
-// in which case the summary states pooler evidence was not claimed.
-// GO_BIN overrides `go`. CONTRACT_DEADLINE_MS bounds the whole run
-// (default 10 min); every migrator invocation and blocking wait has
-// its own deadline too.
+// Without POOLER_URL the pooler checks FAIL. CONTRACT_ALLOW_NO_POOLER=1
+// lets the rest of the harness run but the evidence is incomplete
+// and the exit code is 3, never green (finding 29). GO_BIN overrides
+// `go`. CONTRACT_DEADLINE_MS bounds the whole run (default 10 min);
+// every migrator invocation and blocking wait has its own deadline.
 //
-// Exit code: 0 all checks passed, 1 any FAIL, 2 harness error.
+// Catalog definitions are stored verbatim (finding 16): no SQL
+// normalization tokenizer. Pure helpers and their mutation controls
+// live in lib.mjs / selftest.mjs.
+//
+// Exit code: 0 all checks passed with complete evidence, 1 any FAIL,
+// 2 harness error, 3 evidence incomplete (pooler opt-out).
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -46,6 +61,17 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import {
+  catalogDefinition,
+  exitCodeFor,
+  identifyRaceSessions,
+  loserTerminationOk,
+  ownershipMatches,
+  raceOutcomeOk,
+  urlDatabaseName,
+  urlForDatabase,
+  validateConnectionUrl,
+} from "./lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..", "..");
@@ -62,6 +88,17 @@ if (!adminUrl) {
 }
 const poolerUrlRaw = process.env.POOLER_URL ?? null;
 const goBin = process.env.GO_BIN ?? "go";
+// Reject redirecting URL parameters before building or connecting to
+// anything (finding 18): a dbname/database/host/GUC override must
+// fail here, not silently retarget migrations or seed writes.
+let adminDbName;
+try {
+  adminDbName = urlDatabaseName(adminUrl, "CONTRACT_ADMIN_URL");
+  if (poolerUrlRaw) validateConnectionUrl(poolerUrlRaw, "POOLER_URL");
+} catch (err) {
+  console.error(err.message);
+  process.exit(2);
+}
 
 const runId = process.env.CONTRACT_RUN_ID ?? randomBytes(4).toString("hex");
 if (!/^[a-z0-9]{4,16}$/.test(runId)) {
@@ -75,7 +112,8 @@ const DB = {
   d: `xprem_contract_${runId}_d`,
   e: `xprem_contract_${runId}_e`,
 };
-const ownedDbs = [];
+// name -> { name, oid, owner, comment } recorded at creation.
+const ownedDbs = new Map();
 
 const deadlineMs = Number(process.env.CONTRACT_DEADLINE_MS ?? 600_000);
 const watchdog = setTimeout(() => {
@@ -103,30 +141,90 @@ function pgClient(opts) {
   c.on("error", (err) => console.log(`     (client error: ${err.message})`));
   return c;
 }
-function dbUrl(name) {
-  const u = new URL(adminUrl);
-  u.pathname = `/${name}`;
-  return u.toString();
+function dbUrl(name, applicationName = "contract-harness") {
+  return urlForDatabase(adminUrl, name, applicationName, "CONTRACT_ADMIN_URL");
 }
 
 // Exclusive creation: plain CREATE DATABASE. A pre-existing database
 // with our (unique) name is never terminated, dropped, or reused.
+// Immediately after creation the database's OID/owner are recorded
+// and a random ownership comment is stamped; cleanup requires all
+// three to still match (finding 18).
 async function createOwnedDb(admin, name) {
   await admin.query(`CREATE DATABASE "${name}"`);
-  ownedDbs.push(name);
+  const { rows } = await admin.query(
+    "SELECT oid, datdba AS owner FROM pg_database WHERE datname = $1",
+    [name],
+  );
+  if (rows.length !== 1) throw new Error(`created database ${name} not found in pg_database`);
+  const comment = `xprem-contract:${runId}:${randomBytes(8).toString("hex")}`;
+  const record = { name, oid: rows[0].oid, owner: rows[0].owner, comment };
+  ownedDbs.set(name, record);
+  // COMMENT takes no bind parameter; the comment is harness-generated
+  // from [a-z0-9:-] only, asserted here before inlining.
+  if (!/^[a-z0-9:-]+$/.test(comment)) throw new Error(`unsafe ownership comment ${comment}`);
+  await admin.query(`COMMENT ON DATABASE "${name}" IS '${comment}'`);
+  const current = await currentOwnership(admin, name);
+  if (!ownershipMatches(record, current)) {
+    throw new Error(`ownership stamp on ${name} did not verify: ${JSON.stringify(current)}`);
+  }
 }
+async function currentOwnership(admin, name) {
+  const { rows } = await admin.query(
+    `SELECT d.datname AS name, d.oid, d.datdba AS owner,
+            shobj_description(d.oid, 'pg_database') AS comment
+     FROM pg_database d WHERE d.datname = $1`,
+    [name],
+  );
+  return rows[0] ?? null;
+}
+// Returns the number of databases whose cleanup was refused/failed.
+// A replaced database (OID/comment mismatch) is left untouched and
+// reported; DROP ... WITH (FORCE) avoids a terminate-then-drop
+// window in which the name could change hands.
 async function dropOwnedDbs(admin) {
   if (process.env.CONTRACT_KEEP_DBS === "1") {
-    console.log(`keeping owned databases: ${ownedDbs.join(", ")}`);
-    return;
+    console.log(`keeping owned databases: ${[...ownedDbs.keys()].join(", ")}`);
+    return 0;
   }
-  for (const name of ownedDbs) {
-    await admin.query(
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
-      [name],
+  let failures = 0;
+  for (const record of ownedDbs.values()) {
+    const current = await currentOwnership(admin, record.name);
+    if (!ownershipMatches(record, current)) {
+      failures++;
+      console.error(
+        `cleanup REFUSED for ${record.name}: ownership revalidation failed ` +
+          `(recorded oid=${record.oid} owner=${record.owner} comment=${record.comment}; ` +
+          `current ${JSON.stringify(current)}); database left untouched`,
+      );
+      continue;
+    }
+    await admin.query(`DROP DATABASE "${record.name}" WITH (FORCE)`);
+  }
+  return failures;
+}
+
+// Verify a connected client is actually on the owned database it is
+// about to write to (name + OID), not merely on a URL that named it.
+async function verifyClientIdentity(client, name) {
+  const record = ownedDbs.get(name);
+  if (!record) throw new Error(`no ownership record for ${name}`);
+  const { rows } = await client.query(
+    `SELECT current_database() AS db,
+            (SELECT oid FROM pg_database WHERE datname = current_database()) AS oid`,
+  );
+  if (rows[0].db !== name || String(rows[0].oid) !== String(record.oid)) {
+    throw new Error(
+      `connection identity mismatch: connected to ${rows[0].db} (oid ${rows[0].oid}), ` +
+        `expected owned database ${name} (oid ${record.oid}); refusing to write`,
     );
-    await admin.query(`DROP DATABASE IF EXISTS "${name}"`);
   }
+}
+async function connectOwned(name, opts = {}) {
+  const client = pgClient({ connectionString: dbUrl(name), ...opts });
+  await client.connect();
+  await verifyClientIdentity(client, name);
+  return client;
 }
 
 // Local bucket the backfill migration reads (production wiring:
@@ -151,14 +249,24 @@ async function buildMigrate() {
 // Returns { promise, kill }. The promise always resolves (never
 // rejects) with { code, out, timedOut }; a migrator that exceeds its
 // deadline is SIGKILLed so the harness cannot hang (finding 29).
-function startMigrate(database, { to = 0, timeoutMs = 180_000 } = {}) {
+function startMigrate(database, { to = 0, timeoutMs = 180_000, label = database } = {}) {
   const args = [];
   if (to > 0) args.push("-to", String(to));
+  // application_name attributes every session of this migrator
+  // process in pg_stat_activity (finding 13); the EXPECTED_* values
+  // make the migrator verify its connected database identity before
+  // the lock or any migration writes (finding 18).
+  const applicationName = `contract-migrator-${label}`;
+  const record = ownedDbs.get(database);
+  if (!record) throw new Error(`migrator target ${database} has no ownership record`);
   const child = spawn(migrateBin, args, {
     cwd: repoRoot,
     env: {
       ...process.env,
-      DATABASE_URL: dbUrl(database),
+      DATABASE_URL: dbUrl(database, applicationName),
+      EXPECTED_DATABASE: database,
+      EXPECTED_DATABASE_OID: String(record.oid),
+      EXPECTED_APPLICATION_NAME: applicationName,
       ADMIN_EMAIL: "admin@example.com",
       ADMIN_PASSWORD: "Contract-Test-123!",
       EXPO_APP_ID: "",
@@ -223,48 +331,23 @@ async function checkExactVersions(name, client, expected) {
 }
 const versionsUpTo = (v) => expectedVersions.filter((x) => x <= v);
 
-// Normalize catalog SQL for the snapshot WITHOUT rewriting string
-// literals or quoted identifiers (finding 16: the old regex rewrote
-// whitespace and `public.` inside literals). Only non-literal text
-// gets whitespace collapsed and the public. qualifier stripped.
-export function normSql(s) {
-  if (s == null) return null;
-  let out = "";
-  let i = 0;
-  while (i < s.length) {
-    const ch = s[i];
-    if (ch === "'" || ch === '"') {
-      let j = i + 1;
-      while (j < s.length) {
-        if (s[j] === ch) {
-          if (s[j + 1] === ch) { j += 2; continue; }
-          j++;
-          break;
-        }
-        j++;
-      }
-      out += s.slice(i, j);
-      i = j;
-    } else if (ch === "$" && /^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/.test(s.slice(i))) {
-      const tag = s.slice(i).match(/^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/)[0];
-      const end = s.indexOf(tag, i + tag.length);
-      const j = end === -1 ? s.length : end + tag.length;
-      out += s.slice(i, j);
-      i = j;
-    } else {
-      let j = i;
-      while (j < s.length && s[j] !== "'" && s[j] !== '"' && s[j] !== "$") j++;
-      out += s
-        .slice(i, j)
-        .replace(/(?<![A-Za-z0-9_.])public\./g, "")
-        .replace(/\s+/g, " ");
-      i = j;
-    }
-  }
-  return out.trim();
-}
+// Catalog definitions are preserved verbatim (finding 16). The old
+// normalization tokenizer rewrote escaped literals and hung on '$'
+// in identifiers; pg_get_*def output is deterministic given the
+// server version and search_path, which catalogSnapshot pins.
 
 async function catalogSnapshot(client) {
+  // Pin search_path so ruleutils qualification in pg_get_*def output
+  // is deterministic; definitions themselves are stored verbatim.
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL search_path = public");
+    return await catalogSnapshotPinned(client);
+  } finally {
+    await client.query("COMMIT").catch(() => client.query("ROLLBACK").catch(() => {}));
+  }
+}
+async function catalogSnapshotPinned(client) {
   const q = async (sql) => (await client.query(sql)).rows;
   const columns = await q(`
     SELECT c.relname AS table_name, a.attname AS column_name,
@@ -340,11 +423,11 @@ async function catalogSnapshot(client) {
     WHERE c.relkind IN ('v','m')
     ORDER BY 1`);
   return {
-    columns: columns.map((r) => ({ ...r, default_expr: normSql(r.default_expr) })),
-    constraints: constraints.map((r) => ({ ...r, definition: normSql(r.definition) })),
-    indexes: indexes.map((r) => ({ ...r, definition: normSql(r.definition) })),
-    triggers: triggers.map((r) => ({ ...r, definition: normSql(r.definition) })),
-    functions: functions.map((r) => ({ ...r, definition: normSql(r.definition) })),
+    columns: columns.map((r) => ({ ...r, default_expr: catalogDefinition(r.default_expr) })),
+    constraints: constraints.map((r) => ({ ...r, definition: catalogDefinition(r.definition) })),
+    indexes: indexes.map((r) => ({ ...r, definition: catalogDefinition(r.definition) })),
+    triggers: triggers.map((r) => ({ ...r, definition: catalogDefinition(r.definition) })),
+    functions: functions.map((r) => ({ ...r, definition: catalogDefinition(r.definition) })),
     sequences: sequences.map((r) => ({
       ...r,
       start_value: String(r.start_value), min_value: String(r.min_value),
@@ -352,7 +435,7 @@ async function catalogSnapshot(client) {
       cache_size: String(r.cache_size),
     })),
     enums,
-    views: views.map((r) => ({ ...r, definition: normSql(r.definition) })),
+    views: views.map((r) => ({ ...r, definition: catalogDefinition(r.definition) })),
   };
 }
 
@@ -387,26 +470,42 @@ async function main() {
   await buildMigrate();
   const admin = pgClient({ connectionString: adminUrl });
   await admin.connect();
+  let cleanupFailures = 0;
   try {
+    const { rows: adminId } = await admin.query(
+      "SELECT current_database() AS db",
+    );
+    if (adminId[0].db !== adminDbName) {
+      throw new Error(
+        `admin connection identity mismatch: connected to ${adminId[0].db}, ` +
+          `CONTRACT_ADMIN_URL names ${adminDbName}; refusing to create databases`,
+      );
+    }
     const { rows: ver } = await admin.query("SHOW server_version");
     console.log(
       `Postgres ${ver[0].server_version}; ${expectedVersions.length} migrations in tree; run ${runId}`,
     );
     for (const name of Object.values(DB)) await createOwnedDb(admin, name);
 
-    // 0. Normalization must not rewrite SQL literals (finding 16).
-    check(
-      "catalog normalization preserves SQL literals",
-      normSql("CHECK (x = 'a  public. b' AND public.t.y = 'it''s  ok')") ===
-        "CHECK (x = 'a  public. b' AND t.y = 'it''s  ok')",
-      normSql("CHECK (x = 'a  public. b' AND public.t.y = 'it''s  ok')"),
-    );
+    // 0. Catalog definitions verbatim (finding 16), including the
+    // re-review inputs that collided / hung the old tokenizer.
+    {
+      const eString = "SELECT E'it\\'s  public.a'";
+      const eStringOther = "SELECT E'it\\'s a'";
+      const dollarIdent = "SELECT test$1";
+      check(
+        "catalog definitions preserved verbatim (E-string escape, $ identifier; no collision, no hang)",
+        catalogDefinition(eString) === eString &&
+          catalogDefinition(eStringOther) === eStringOther &&
+          catalogDefinition(eString) !== catalogDefinition(eStringOther) &&
+          catalogDefinition(dollarIdent) === dollarIdent,
+      );
+    }
 
     // 1. Fresh apply + replay (idempotent no-op).
     let r = await runMigrate(DB.a);
     check("fresh apply exits 0", r.code === 0, r.code === 0 ? "" : r.out.slice(-500));
-    const a = pgClient({ connectionString: dbUrl(DB.a) });
-    await a.connect();
+    const a = await connectOwned(DB.a);
     await checkExactVersions("all migrations recorded applied (exact set)", a, expectedVersions);
     const catalogA1 = await catalogSnapshot(a);
     const tables = new Set(catalogA1.columns.map((c) => c.table_name));
@@ -459,8 +558,7 @@ async function main() {
     // that ignores -to fails here, before seeding (finding 14).
     r = await runMigrate(DB.b, { to: UPGRADE_FROM });
     check(`apply up to ${UPGRADE_FROM}`, r.code === 0, r.code === 0 ? "" : r.out.slice(-500));
-    const b = pgClient({ connectionString: dbUrl(DB.b) });
-    await b.connect();
+    const b = await connectOwned(DB.b);
     await checkExactVersions(
       `intermediate applied set is exactly versions <= ${UPGRADE_FROM}`,
       b, versionsUpTo(UPGRADE_FROM),
@@ -533,8 +631,7 @@ async function main() {
     // (documented), rollback/unchecked rows are excluded.
     r = await runMigrate(DB.d, { to: PRE_BACKFILL });
     check(`apply up to ${PRE_BACKFILL} (pre-backfill)`, r.code === 0, r.code === 0 ? "" : r.out.slice(-500));
-    const d = pgClient({ connectionString: dbUrl(DB.d) });
-    await d.connect();
+    const d = await connectOwned(DB.d);
     await checkExactVersions("pre-backfill applied set exact", d, versionsUpTo(PRE_BACKFILL));
     check(
       "pre-backfill schema: asset_mapping column exists, backfill not applied",
@@ -590,8 +687,7 @@ async function main() {
     // migration below the current version.
     r = await runMigrate(DB.e, { to: PRE_OUT_OF_ORDER });
     check(`apply up to ${PRE_OUT_OF_ORDER}`, r.code === 0, r.code === 0 ? "" : r.out.slice(-500));
-    const e = pgClient({ connectionString: dbUrl(DB.e) });
-    await e.connect();
+    const e = await connectOwned(DB.e);
     await e.query(
       "INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)",
       [OUT_OF_ORDER_VERSION],
@@ -628,15 +724,21 @@ async function main() {
     // the lock to poll, both runners complete and the first branch
     // passes instead.
     //
-    // Detection is by blocker graph + wait events, not query text
-    // alone (finding 13): the advisory waiter must be Lock/advisory
-    // blocked by the CIC backend, and the CIC backend must be waiting
-    // on virtualxid blocked by (among others) the waiter. The loser's
-    // exit must be the server-termination failure, and the exact
-    // applied set is verified BEFORE the retry.
+    // Detection is by blocker graph + wait events + per-migrator
+    // session identity (finding 13): each migrator runs under its own
+    // application_name, every session on the raced database must be
+    // attributable to one of the two, the lock session and the CIC
+    // backend must belong to the same migrator, and the waiter to
+    // the other. The loser's exit must match the strict
+    // lock-acquisition termination reason. EVERY successful outcome
+    // -- both-succeed and deadlock-resolved -- is gated on the exact
+    // applied version set AND catalog equality with the fresh-apply
+    // catalog; exit codes alone never pass (two no-op migrators on
+    // an empty database are the mutation control in selftest.mjs).
     {
-      const m1 = startMigrate(DB.c);
-      const m2 = startMigrate(DB.c);
+      const labels = ["contract-migrator-m1", "contract-migrator-m2"];
+      const m1 = startMigrate(DB.c, { label: "m1" });
+      const m2 = startMigrate(DB.c, { label: "m2" });
       const both = Promise.all([m1.promise, m2.promise]);
       let finished = false;
       both.then(() => (finished = true));
@@ -644,86 +746,103 @@ async function main() {
       const pollDeadline = Date.now() + 90_000;
       while (!finished && Date.now() < pollDeadline) {
         const { rows } = await admin.query(
-          `SELECT pid, state, wait_event_type, wait_event, query,
-                  pg_blocking_pids(pid) AS blockers
+          `SELECT pid, application_name, state, wait_event_type, wait_event,
+                  query, pg_blocking_pids(pid) AS blockers
            FROM pg_stat_activity
            WHERE datname = $1 AND pid <> pg_backend_pid()`,
           [DB.c],
         );
-        const waiter = rows.find(
-          (w) => w.state === "active" && w.query.includes("pg_advisory_lock") &&
-            w.wait_event_type === "Lock" && w.wait_event === "advisory",
-        );
-        const cic = rows.find(
-          (w) => w.state === "active" &&
-            w.query.includes("CREATE INDEX CONCURRENTLY") &&
-            w.wait_event === "virtualxid",
-        );
-        const blockersOf = (w) => (w.blockers ?? []).map(Number);
-        // The holder process has two backends: the idle session
-        // holding the advisory lock (the waiter's blocker) and the
-        // goose connection running CREATE INDEX CONCURRENTLY (blocked
-        // by the waiter's open transaction). The cycle is
-        // waiter -> lock session (same process as CIC) and
-        // CIC -> waiter.
-        const lockSession = waiter
-          ? rows.find((w) => blockersOf(waiter).includes(Number(w.pid)) &&
-              w.query.includes("pg_advisory_lock"))
-          : null;
-        if (
-          waiter && cic && lockSession &&
-          Number(cic.pid) !== Number(waiter.pid) &&
-          blockersOf(cic).includes(Number(waiter.pid))
-        ) {
-          deadlock = { waiter, cic, lockSession };
-          break;
-        }
+        deadlock = identifyRaceSessions(rows, labels);
+        if (deadlock) break;
         await sleep(500);
       }
+      const maxVersion = expectedVersions.at(-1);
       if (finished) {
         const [r1, r2] = await both;
+        const c = await connectOwned(DB.c);
+        // A no-op migrator pair leaves no goose table at all; that is
+        // an empty applied set (FAIL below), not a harness error.
+        const versions = (await tableExists(c, "goose_db_version"))
+          ? (await gooseRows(c)).filter((r) => r.applied).map((r) => r.version)
+          : [];
+        const catalogC = await catalogSnapshot(c);
         check(
-          "concurrent migrators both succeed (lock fixed upstream?)",
-          r1.code === 0 && r2.code === 0,
-          `exits ${r1.code}/${r2.code}`,
+          "concurrent migrators both succeed AND exact applied set + catalog verified (lock fixed upstream?)",
+          raceOutcomeOk({
+            mode: "both-succeed",
+            resultsByLabel: { [labels[0]]: r1, [labels[1]]: r2 },
+            versions,
+            expectedVersions,
+            catalogMatches: stable(catalogC) === stable(catalogA1),
+            maxVersion,
+          }),
+          `exits ${r1.code}/${r2.code}; versions ${versions.length}/${expectedVersions.length}; ` +
+            `catalog==fresh ${stable(catalogC) === stable(catalogA1)}`,
         );
+        await c.end();
       } else if (!deadlock) {
         check(
           "concurrent migrators reach the measured deadlock within 90s",
           false,
-          "neither completion nor blocker-graph deadlock observed; killing runners",
+          "neither completion nor identified blocker-graph deadlock observed; killing runners",
         );
         m1.kill(); m2.kill();
         await both;
       } else {
         check(
-          "deadlock proven by blocker graph + wait events (advisory waiter <-> CIC virtualxid)",
+          "deadlock proven by blocker graph + wait events + migrator session identity",
           true,
-          `waiter pid=${deadlock.waiter.pid} Lock/advisory blocked by lock-session pid=${deadlock.lockSession.pid} | ` +
-            `cic pid=${deadlock.cic.pid} ${deadlock.cic.wait_event_type}/${deadlock.cic.wait_event} blockers=[${deadlock.cic.blockers}]`,
+          `${deadlock.holderLabel} sessions=[${deadlock.sessionsByLabel[deadlock.holderLabel]}] ` +
+            `(lock-session pid=${deadlock.lockSession.pid}, cic pid=${deadlock.cic.pid} ` +
+            `${deadlock.cic.wait_event_type}/${deadlock.cic.wait_event} blockers=[${deadlock.cic.blockers}]) | ` +
+            `${deadlock.waiterLabel} sessions=[${deadlock.sessionsByLabel[deadlock.waiterLabel]}] ` +
+            `(waiter pid=${deadlock.waiter.pid} Lock/advisory blocked by pid=${deadlock.lockSession.pid})`,
         );
         // Simulate advisoryLockWaitTimeout firing for the waiter.
         await admin.query("SELECT pg_terminate_backend($1)", [deadlock.waiter.pid]);
         const [r1, r2] = await both;
-        const loser = r1.code === 0 ? r2 : r1;
-        const winner = r1.code === 0 ? r1 : r2;
+        const resultsByLabel = { [labels[0]]: r1, [labels[1]]: r2 };
+        const loser = resultsByLabel[deadlock.waiterLabel];
+        const winner = resultsByLabel[deadlock.holderLabel];
+        const c = await connectOwned(DB.c);
+        const versionsBeforeRetry = (await gooseRows(c))
+          .filter((r) => r.applied)
+          .map((r) => r.version);
+        const catalogBeforeRetry = await catalogSnapshot(c);
         check(
-          "after waiter timeout, holder completes; waiter fails by backend termination",
-          winner.code === 0 && loser.code !== 0 && !loser.timedOut &&
-            /terminat|connection.*(closed|reset|lost)|FATAL/i.test(loser.out),
-          `exits ${r1.code}/${r2.code}; loser output tail: ${loser.out.slice(-200).replace(/\s+/g, " ")}`,
+          "after waiter timeout, identified holder completes; identified waiter fails by strict lock-termination reason; exact set + catalog complete BEFORE retry",
+          raceOutcomeOk({
+            mode: "deadlock-resolved",
+            resultsByLabel,
+            waiterLabel: deadlock.waiterLabel,
+            holderLabel: deadlock.holderLabel,
+            versions: versionsBeforeRetry,
+            expectedVersions,
+            catalogMatches: stable(catalogBeforeRetry) === stable(catalogA1),
+            maxVersion,
+          }) && loserTerminationOk(loser.out),
+          `holder ${deadlock.holderLabel} exit=${winner.code}; waiter ${deadlock.waiterLabel} exit=${loser.code}; ` +
+            `versions ${versionsBeforeRetry.length}/${expectedVersions.length}; ` +
+            `catalog==fresh ${stable(catalogBeforeRetry) === stable(catalogA1)}; ` +
+            `loser output tail: ${loser.out.slice(-200).replace(/\s+/g, " ")}`,
         );
-        const c = pgClient({ connectionString: dbUrl(DB.c) });
-        await c.connect();
         await checkExactVersions(
           "exact applied set complete BEFORE retry (holder finished all)",
           c, expectedVersions,
         );
-        const retry = await runMigrate(DB.c);
-        check("waiter retry after holder finishes is a no-op success", retry.code === 0);
+        const retry = await runMigrate(DB.c, { label: "retry" });
+        check(
+          "waiter retry after holder finishes is a no-op success",
+          retry.code === 0 && retry.out.includes(`MIGRATED version=${maxVersion}`),
+        );
         await checkExactVersions(
           "raced migrations applied exactly once (exact set, no duplicates)",
           c, expectedVersions,
+        );
+        const catalogAfterRetry = await catalogSnapshot(c);
+        check(
+          "raced catalog == fresh catalog after retry",
+          stable(catalogAfterRetry) === stable(catalogA1),
         );
         await c.end();
       }
@@ -814,10 +933,8 @@ async function main() {
     // 7. Advisory lock contention (session-scoped, dedicated connections).
     {
       const lockId = 823672941; // MigrationLockID
-      const c1 = pgClient({ connectionString: dbUrl(DB.a) });
-      const c2 = pgClient({ connectionString: dbUrl(DB.a) });
-      await c1.connect();
-      await c2.connect();
+      const c1 = await connectOwned(DB.a);
+      const c2 = await connectOwned(DB.a);
       const t1 = (await c1.query("SELECT pg_try_advisory_lock($1) AS ok", [lockId])).rows[0].ok;
       const t2 = (await c2.query("SELECT pg_try_advisory_lock($1) AS ok", [lockId])).rows[0].ok;
       check("advisory try-lock: holder wins, contender refused", t1 === true && t2 === false);
@@ -845,10 +962,8 @@ async function main() {
         [app3],
       );
       const branchId = rows[0].id;
-      const c1 = pgClient({ connectionString: dbUrl(DB.a) });
-      const c2 = pgClient({ connectionString: dbUrl(DB.a) });
-      await c1.connect();
-      await c2.connect();
+      const c1 = await connectOwned(DB.a);
+      const c2 = await connectOwned(DB.a);
       await c1.query("BEGIN");
       await c1.query("SELECT id FROM branches WHERE id = $1 FOR UPDATE", [branchId]);
       await c2.query("BEGIN");
@@ -978,6 +1093,7 @@ async function main() {
     {
       const pool = new pg.Pool({ connectionString: dbUrl(DB.a), max: 4 });
       const clients = await Promise.all([0, 1, 2, 3].map(() => pool.connect()));
+      for (const c of clients) await verifyClientIdentity(c, DB.a);
       try {
         const pids = [];
         for (const c of clients) {
@@ -1013,28 +1129,26 @@ async function main() {
     await a.end();
 
     // 11. Transaction-pooler checks (PgBouncer transaction mode).
-    // Missing pooler evidence is a FAIL, not a green SKIP, unless the
-    // operator explicitly opts out (finding 29).
+    // Missing pooler evidence is a FAIL. CONTRACT_ALLOW_NO_POOLER=1
+    // records a SKIP and the run exits 3 (incomplete evidence); it
+    // never exits green without pooler evidence (finding 29).
     if (!poolerUrlRaw) {
       if (process.env.CONTRACT_ALLOW_NO_POOLER === "1") {
-        skip("transaction-pooler checks", "POOLER_URL not set and CONTRACT_ALLOW_NO_POOLER=1; NO pooler evidence claimed");
+        skip("transaction-pooler checks", "POOLER_URL not set and CONTRACT_ALLOW_NO_POOLER=1; NO pooler evidence claimed; exit will be 3 (incomplete), not green");
       } else {
         check("transaction-pooler evidence present (POOLER_URL set)", false,
-          "POOLER_URL not set; refusing to exit green without pooler evidence (CONTRACT_ALLOW_NO_POOLER=1 to opt out explicitly)");
+          "POOLER_URL not set; refusing to exit green without pooler evidence (CONTRACT_ALLOW_NO_POOLER=1 runs the rest but exits 3)");
       }
     } else {
-      const pooler = new URL(poolerUrlRaw);
-      pooler.pathname = `/${DB.a}`;
-      const poolerUrl = pooler.toString();
-      const consoleUrl = new URL(poolerUrlRaw);
-      consoleUrl.pathname = "/pgbouncer";
+      const poolerUrl = urlForDatabase(poolerUrlRaw, DB.a, "contract-pooler", "POOLER_URL");
+      const consoleUrl = urlForDatabase(poolerUrlRaw, "pgbouncer", "contract-pooler-console", "POOLER_URL");
 
       // Verify it really is PgBouncer in transaction mode with
       // prepared-statement support -- direct Postgres or session
       // pooling must not be able to pass this section (finding 15).
       let poolMode = null, poolSize = null, maxPrepared = null;
       try {
-        const console_ = pgClient({ connectionString: consoleUrl.toString(), query_timeout: 10_000 });
+        const console_ = pgClient({ connectionString: consoleUrl, query_timeout: 10_000 });
         await console_.connect();
         const { rows: cfg } = await console_.query("SHOW CONFIG");
         const get = (k) => cfg.find((row) => row.key === k)?.value;
@@ -1059,6 +1173,9 @@ async function main() {
       const mkClient = async () => {
         const c = pgClient({ connectionString: poolerUrl, query_timeout: 15_000 });
         await c.connect();
+        // Identity through the pooler too: the backend must be on
+        // this run's owned database a (name + OID) before any write.
+        await verifyClientIdentity(c, DB.a);
         return c;
       };
       const backendPid = async (c) =>
@@ -1190,18 +1307,30 @@ async function main() {
       await p2.end();
     }
   } finally {
-    await dropOwnedDbs(admin).catch((err) =>
-      console.error(`cleanup of owned databases failed: ${err.message}`));
+    cleanupFailures = await dropOwnedDbs(admin).catch((err) => {
+      console.error(`cleanup of owned databases failed: ${err.message}`);
+      return 1;
+    });
     await admin.end().catch(() => {});
+  }
+  if (cleanupFailures > 0) {
+    check(
+      "owned database cleanup revalidated and dropped every owned database",
+      false,
+      `${cleanupFailures} database(s) refused/failed cleanup (see above)`,
+    );
   }
 
   const failed = results.filter((r) => r.status === "FAIL");
   const skipped = results.filter((r) => r.status === "SKIP");
+  const exitCode = exitCodeFor(results);
   console.log(
     `\n${results.length - failed.length - skipped.length}/${results.length} checks passed` +
-      (skipped.length ? `, ${skipped.length} skipped` : ""),
+      (skipped.length
+        ? `, ${skipped.length} skipped -- EVIDENCE INCOMPLETE, exit ${exitCode} (not green)`
+        : ""),
   );
-  process.exit(failed.length ? 1 : 0);
+  process.exit(exitCode);
 }
 
 main().catch((e) => {

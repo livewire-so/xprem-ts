@@ -3,7 +3,8 @@ name: Postgres contract
 # Stage-1 gate 3: Postgres-backed verification of the unchanged
 # upstream schema/migrations (apply, replay, catalog snapshot, seeded
 # upgrade, rollback, lock contention, driver type round-trips) plus a
-# transaction-mode PgBouncer smoke test. See
+# transaction-mode PgBouncer smoke test, the harness mutation
+# self-test, and the bounded-hash spike. See
 # scripts/porting/postgres-contract/run.mjs.
 
 on:
@@ -45,6 +46,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Mutation controls for the harness helpers (race outcome,
+      # URL identity, ownership, verbatim catalog, incomplete-
+      # evidence exit) and the bounded-hash spike checks; neither
+      # needs a database.
+      - name: Harness mutation self-test + bounded-hash spike
+        run: |
+          node scripts/porting/postgres-contract/selftest.mjs
+          node scripts/porting/spike-bounded-hash.mjs
       - name: Install harness driver (node-postgres)
         working-directory: scripts/porting/postgres-contract
         run: npm ci --no-audit --no-fund

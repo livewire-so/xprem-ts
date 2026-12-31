@@ -39,22 +39,35 @@ Date: 2026-12-31. Base: stage 1 merged at `f61ac5c`. Upstream pin:
    unauthorized publish matrix 5 routes x 5 credential kinds = 25
    attempts, zero DB/object diff each. Negative controls are real
    mutations and go red.
-3. Postgres contract: 53/53 locally (PG 16.4 + PgBouncer 1.22) —
+3. Postgres contract: 54/54 locally (PG 16.4 + PgBouncer 1.22) —
    migration apply/replay, catalog snapshot (incl. index validity,
    triggers, functions, sequences), seeded upgrade with intermediate
    assertions, production `SetEngine` backfill actually executed,
    out-of-order `WithAllowMissing`, rollback, lock contention,
    parameterized type round-trips, transaction-pooler smoke with
    verified `pool_mode=transaction` and forced backend reassignment.
+   Catalog definitions are stored verbatim (no normalization
+   tokenizer); connection URLs reject dbname/database/host/GUC
+   overrides, every connection verifies the owned database's
+   name+OID before writing, cleanup revalidates OID/owner/ownership
+   comment before dropping, and pooler opt-out exits 3 (incomplete
+   evidence), never green. Harness mutation controls are committed
+   (`postgres-contract/selftest.mjs`, 24/24).
    Measured upstream defect: concurrent migrators deadlock (blocking
    advisory lock vs `CREATE INDEX CONCURRENTLY`), resolved only by the
    5-minute lock timeout; single-migrator enforcement is load-bearing.
+   Both race outcomes (both-succeed and deadlock-resolved) are gated
+   on exact applied set + catalog equality, with each migrator's
+   sessions identified by `application_name` in the blocker graph.
    Supavisor/Hyperdrive deployed smokes remain runtime-stage work.
 4. Edge streaming: bounded-memory strategy decided (pure-TS incremental
    SHA-256+MD5 single pass on edge, native `createHash` on Node/Bun,
    128 KiB slices, periodic yield, abort always rejects). Local:
    64 MiB streamed at <=2.4 MiB peak-RSS delta vs 66 MiB buffered,
-   abort latency 646 ms -> 14 ms after slicing. Real HTTP-to-storage
+   abort latency 646 ms -> ~15 ms after slicing. `sliceBytes` /
+   `yieldEveryBytes` are validated positive integers, and yields
+   fire on a read-count budget as well as bytes, so an empty-chunk
+   source cannot starve abort delivery (spike 14/14). Real HTTP-to-storage
    proof per deployed edge runtime remains open (6 items listed in
    `docs/porting/spikes/streaming-bounded-memory.md`).
 
@@ -67,7 +80,14 @@ unpinned seeded identity, fixture coverage loss, header/digest
 normalization holes), authorization assertions, stateful sequences, and
 the Postgres harness. All must-fix and should-fix findings were fixed
 in three parallel shards, each fix verified by re-running the original
-mutation to red. Review cost: 348,817 tokens.
+mutation to red. Review cost: 348,817 tokens. A second adversarial
+re-review of that fix round returned do-not-merge again (15 closed,
+13 partially closed, 1 not closed); its Postgres-contract and
+bounded-hash items (findings 13, 16, 18, 20, 29) were addressed in a
+second fix round with committed mutation controls and local
+PG 16.4 + PgBouncer re-runs. Remaining re-review items are owned by
+the other shards/coordinator; this document does not claim overall
+closure until they land and CI runs.
 
 ## Effort measurements (pilot-gate input)
 
@@ -77,7 +97,8 @@ mutation to red. Review cost: 348,817 tokens.
 - Codex: one xhigh adversarial review, 348,817 tokens. Weekly quota
   percentage still not readable from the TUI; implementation stayed on
   Muse, Codex used only for the D4 review.
-- Rework: 30 review findings (19 must-fix), all addressed; notable
+- Rework: 30 review findings (19 must-fix), addressed in round 1 and
+  re-reviewed (see above); notable
   discoveries were the concurrent-migrator deadlock and the
   CPU-bound-hash abort starvation, both now pinned by tests.
 

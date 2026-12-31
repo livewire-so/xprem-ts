@@ -311,11 +311,19 @@ asset-mapping backfill actually copies). Everything else goes
 through node-postgres. The harness requires an explicit
 `CONTRACT_ADMIN_URL` (no default), creates uniquely named databases
 exclusively, and drops only its own; without `POOLER_URL` it fails
-rather than exiting green. Local run against PostgreSQL 16.4 +
-PgBouncer 1.22: **53/53 checks, ~8 s** (strengthened after the D4
-adversarial review; the earlier 30/30 run's deadlock, upgrade,
-prepared/pooler, catalog, and type checks were shown to admit false
-passes and have been replaced). Covered: fresh apply (52/52 exact
+rather than exiting green (`CONTRACT_ALLOW_NO_POOLER=1` runs the
+rest but exits 3, incomplete evidence). Connection URLs reject
+dbname/database/host/GUC query overrides (pgx applies them after
+the path), every connection verifies the owned database's name+OID
+before writing, and cleanup revalidates OID/owner/ownership comment
+before dropping. Local run against PostgreSQL 16.4 +
+PgBouncer 1.22: **54/54 checks, ~11 s**, plus the committed
+mutation self-test (`postgres-contract/selftest.mjs`, 24/24)
+(strengthened after two adversarial reviews; the earlier 30/30
+run's deadlock, upgrade, prepared/pooler, catalog, and type checks
+were shown to admit false passes and have been replaced). Catalog
+definitions are stored verbatim; the previous normalization
+tokenizer rewrote escaped literals and hung on `$` in identifiers. Covered: fresh apply (52/52 exact
 applied set), replay no-op, catalog snapshot vs committed baseline
 (30 tables incl. `goose_db_version`, 242 columns, 78 constraints,
 76 indexes with validity, 5 triggers, 35 functions, 8 sequences
@@ -349,8 +357,10 @@ Findings that change earlier estimates:
   (the `AcquireMigrationLock` comment) is not what happens when the
   holder runs a concurrent-index migration. The harness asserts this
   measured semantics (simulating the timeout by terminating the
-  waiter backend) and passes the both-succeed branch if upstream
-  fixes the lock. DB code stays unchanged; single-migrator
+  waiter backend, identified by `application_name` in the blocker
+  graph) and passes the both-succeed branch if upstream fixes the
+  lock; both branches require the exact applied set and catalog
+  equality, so two no-op migrators cannot pass. DB code stays unchanged; single-migrator
   enforcement (open question 5) is therefore load-bearing, not
   cosmetic.
 - **Session advisory lock through transaction pooling is not just
