@@ -412,7 +412,9 @@ docker-compose.yml	docker-compose.yml	pending	mit	D0		6c8db842db761fffe1c7552476
 	docs/porting/inventory.json	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 	docs/porting/inventory.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 	docs/porting/ledger-stage4.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
+	docs/porting/ledger-stage5.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 	docs/porting/license-inventory.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
+	docs/porting/stage5.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 ee/LICENSE	ee/LICENSE	excluded	ee	D0	ee excluded from parity guarantee	6c8db842db761fffe1c755247623b8df1b59048c	ee: not ported; ts_path is the clean-room stub candidate path, stubs only at interface points
 ee/README.md	ee/README.md	excluded	ee	D0	ee excluded from parity guarantee	6c8db842db761fffe1c755247623b8df1b59048c	ee: not ported; ts_path is the clean-room stub candidate path, stubs only at interface points
 ee/apikeyrestrictions/acl.go	ee/apikeyrestrictions/acl.ts	excluded	ee	D0	ee excluded from parity guarantee	6c8db842db761fffe1c755247623b8df1b59048c	ee: not ported; ts_path is the clean-room stub candidate path, stubs only at interface points
@@ -764,18 +766,36 @@ internal/expoimport/history.go	internal/expoimport/history.ts	pending	mit	D3		6c
 internal/expoimport/history_test.go	internal/expoimport/history.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/expoimport/service.go	internal/expoimport/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
+	internal/gostd/bytes.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/bytes.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart; equalFold inherits strings fold table	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: bytes surface landed golden-tested; ToUpper/ToLower invalid byte U+FFFD expansion per Go
 	internal/gostd/crypto_md5.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/crypto_md5.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/crypto_sha256.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/crypto_sha256.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/crypto_sha512.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/crypto_sha512.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: D-9 incremental SHA-512
 	internal/gostd/encoding_base64.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/encoding_base64.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/encoding_hex.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/encoding_hex.ts	ts-only	mit	D0	port-only artifact; hex decode throws and discards Go partial bytes	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
 	internal/gostd/encoding_json.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/encoding_json.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/fmt.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/fmt.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/math.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/math.ts	ts-only	mit	D0	port-only artifact; NaN payload/sign may be engine-normalized	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
+	internal/gostd/net_netip.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/net_netip.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: Addr/Prefix parse/format/predicates; error text golden-scoped
 	internal/gostd/net_url.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/net_url.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
+	internal/gostd/path.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/path.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 POSIX path surface
+	internal/gostd/path_filepath.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/path_filepath.ts	ts-only	mit	D0	port-only artifact; POSIX target only, Windows volume/UNC/backslash semantics not implemented	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
+	internal/gostd/regexp.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/regexp.ts	ts-only	mit	D0	port-only artifact; not a general RE2 engine, unsupported constructs throw; replaceAll byte path Latin-1 view	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: RE2 subset for 5 production patterns
+	internal/gostd/sort.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
+	internal/gostd/sort.ts	ts-only	mit	D0	port-only artifact; sort.Slice index-less becomes value-less; stable order fixed where Go unspecified	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
 	internal/gostd/strconv.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/strconv.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/strings.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
@@ -1133,21 +1153,3 @@ test/uploaded_content_headers_test.go	test/uploaded_content_headers.test.ts	pend
 test/url_encoding_test.go	test/url_encoding.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 updates/.keep	updates/.keep	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 updates/DO_NOT_USE/.keep	updates/DO_NOT_USE/.keep	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
-	internal/gostd/bytes.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart; equalFold inherits strings fold table	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: bytes surface landed golden-tested; ToUpper/ToLower invalid byte U+FFFD expansion per Go
-	internal/gostd/bytes.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/encoding_hex.ts	ts-only	mit	D0	port-only artifact; hex decode throws and discards Go partial bytes	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
-	internal/gostd/encoding_hex.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/net_netip.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: Addr/Prefix parse/format/predicates; error text golden-scoped
-	internal/gostd/net_netip.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/sort.ts	ts-only	mit	D0	port-only artifact; sort.Slice index-less becomes value-less; stable order fixed where Go unspecified	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
-	internal/gostd/sort.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/math.ts	ts-only	mit	D0	port-only artifact; NaN payload/sign may be engine-normalized	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
-	internal/gostd/math.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/path.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 POSIX path surface
-	internal/gostd/path.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/path_filepath.ts	ts-only	mit	D0	port-only artifact; POSIX target only, Windows volume/UNC/backslash semantics not implemented	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1
-	internal/gostd/path_filepath.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/regexp.ts	ts-only	mit	D0	port-only artifact; not a general RE2 engine, unsupported constructs throw; replaceAll byte path Latin-1 view	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: RE2 subset for 5 production patterns
-	internal/gostd/regexp.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
-	internal/gostd/crypto_sha512.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: D-9 incremental SHA-512
-	internal/gostd/crypto_sha512.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
