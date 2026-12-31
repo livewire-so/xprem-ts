@@ -21,8 +21,10 @@
 package livekit
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -32,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -380,14 +383,16 @@ func Seed(ctx context.Context, dbURL, bucketDir, signingFixturePath string) (*Se
 	// CURRENT_TIMESTAMP; without this the two sides would differ in rows
 	// the wire can surface (branch list lastUpdateAt comes from updates,
 	// already fixed, but snapshot comparison wants the whole row set).
+	// Scoped to the judge apps only: seeding must never rewrite rows it
+	// does not own, even in a database it created.
 	for _, stmt := range []string{
-		`UPDATE apps SET created_at=$1, updated_at=$1`,
-		`UPDATE branches SET created_at=$1`,
-		`UPDATE channels SET created_at=$1`,
-		`UPDATE runtime_versions SET created_at=$1, updated_at=$1`,
-		`UPDATE api_keys SET created_at=$1`,
+		`UPDATE apps SET created_at=$1, updated_at=$1 WHERE id IN ($2,$3)`,
+		`UPDATE branches SET created_at=$1 WHERE app_id IN ($2,$3)`,
+		`UPDATE channels SET created_at=$1 WHERE app_id IN ($2,$3)`,
+		`UPDATE runtime_versions SET created_at=$1, updated_at=$1 WHERE app_id IN ($2,$3)`,
+		`UPDATE api_keys SET created_at=$1 WHERE app_id IN ($2,$3)`,
 	} {
-		if _, err := pool.Exec(ctx, stmt, SeedTime); err != nil {
+		if _, err := pool.Exec(ctx, stmt, SeedTime, AppID, OtherAppID); err != nil {
 			return nil, fmt.Errorf("pin timestamps (%s): %w", stmt, err)
 		}
 	}
@@ -495,8 +500,15 @@ func SnapshotDB(ctx context.Context, pool *pgxpool.Pool) (DBSnapshot, error) {
 			return nil, fmt.Errorf("snapshot table %s: %w", table, err)
 		}
 		var tableRows []map[string]any
-		if err := json.Unmarshal(raw, &tableRows); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&tableRows); err != nil {
 			return nil, err
+		}
+		for _, row := range tableRows {
+			for key, value := range row {
+				row[key] = exactNumbers(value)
+			}
 		}
 		if tableRows == nil {
 			tableRows = []map[string]any{}
@@ -506,11 +518,61 @@ func SnapshotDB(ctx context.Context, pool *pgxpool.Pool) (DBSnapshot, error) {
 	return snapshot, nil
 }
 
-// NormalizeSeedSnapshot returns a copy with seed-volatile values replaced:
-// AES-GCM sealed key ciphertexts (random nonce), the first-admin user's
-// password hash and timestamps, and the server-instance row the boot
-// creates. Two independently seeded databases must match after this.
-func NormalizeSeedSnapshot(snapshot DBSnapshot) DBSnapshot {
+// exactNumbers rewrites JSON numbers that a float64 (and therefore the JS
+// orchestrator's JSON.parse) cannot represent exactly into a tagged string
+// form, so a one-unit change in a >2^53 integer stays visible across the
+// Go -> JSON -> JS snapshot path instead of rounding away.
+func exactNumbers(value any) any {
+	switch typed := value.(type) {
+	case json.Number:
+		if integer, err := strconv.ParseInt(typed.String(), 10, 64); err == nil {
+			if integer > 1<<53-1 || integer < -(1<<53-1) {
+				return map[string]any{"$int64": typed.String()}
+			}
+			return integer
+		}
+		if unsigned, err := strconv.ParseUint(typed.String(), 10, 64); err == nil {
+			if unsigned > 1<<53-1 {
+				return map[string]any{"$uint64": typed.String()}
+			}
+			return unsigned
+		}
+		if float, err := typed.Float64(); err == nil {
+			return float
+		}
+		return map[string]any{"$number": typed.String()}
+	case map[string]any:
+		for key, item := range typed {
+			typed[key] = exactNumbers(item)
+		}
+		return typed
+	case []any:
+		for i, item := range typed {
+			typed[i] = exactNumbers(item)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+// NormalizeSeedSnapshot returns a copy with seed-volatile values replaced
+// by shape-checked markers -- and nothing else:
+//
+//   - Sealed signing keys (AES-GCM, random nonce) are replaced by the
+//     SHA-256 of the DECRYPTED PEM, so two seeds match only if the keys
+//     they actually hold are identical; a sealed blob that does not
+//     decrypt under the judge master key is an error, not a marker.
+//   - The first-admin user's random UUID, salted password hash and
+//     timestamps are replaced only when they have the expected shape
+//     (UUID / bcrypt / RFC3339); anything else is left verbatim so it
+//     diffs. Email, admin flag, enabled flag and session version are
+//     compared exactly.
+//   - The server-instance row a boot creates: identity/timestamp fields
+//     get the same shape-checked treatment.
+//
+// Every other value in every table is compared byte for byte.
+func NormalizeSeedSnapshot(snapshot DBSnapshot) (DBSnapshot, error) {
 	out := DBSnapshot{}
 	for table, rows := range snapshot {
 		copied := make([]map[string]any, len(rows))
@@ -521,38 +583,172 @@ func NormalizeSeedSnapshot(snapshot DBSnapshot) DBSnapshot {
 			}
 			switch table {
 			case "apps":
-				for _, col := range []string{"sealed_public_key", "sealed_private_key"} {
-					if next[col] != nil {
-						next[col] = "<sealed>"
-					}
-				}
-				if keys, ok := next["additional_signing_keys"].(map[string]any); ok {
-					for _, entry := range keys {
-						if entryMap, ok := entry.(map[string]any); ok {
-							if inner, ok := entryMap["keys"].(map[string]any); ok {
-								for _, col := range []string{"sealedPublicKey", "sealedPrivateKey"} {
-									if inner[col] != nil {
-										inner[col] = "<sealed>"
-									}
-								}
-							}
-						}
-					}
+				if err := normalizeAppRow(next); err != nil {
+					return nil, err
 				}
 			case "users":
-				// The first-admin seed migration mints a random user UUID
-				// and a salted password hash at migration time.
-				for _, col := range []string{"id", "password_hash", "created_at", "updated_at"} {
-					if _, ok := next[col]; ok {
-						next[col] = "<volatile>"
-					}
+				normalizeVolatile(next, "id", isUUIDShape, "<uuid>")
+				normalizeVolatile(next, "password_hash", isBcryptShape, "<bcrypt>")
+				normalizeVolatile(next, "created_at", isTimestampShape, "<timestamp>")
+				normalizeVolatile(next, "updated_at", isTimestampShape, "<timestamp>")
+				normalizeVolatile(next, "last_connected_at", isTimestampShape, "<timestamp>")
+			case "river_leader", "river_migration", "river_queue", "river_job", "river_notification":
+				// Job-queue bookkeeping a boot creates: election and
+				// migration timestamps and the leader identity (hostname +
+				// boot instant) are volatile; names, versions, lines,
+				// metadata and pause state compare exactly.
+				for _, col := range []string{"created_at", "updated_at", "elected_at", "expires_at", "paused_at", "scheduled_at", "attempted_at", "finalized_at"} {
+					normalizeVolatile(next, col, isTimestampShape, "<timestamp>")
+				}
+				normalizeVolatile(next, "leader_id", isLeaderIDShape, "<leader>")
+			case "server_instance":
+				for _, col := range []string{"id", "instance_id"} {
+					normalizeVolatile(next, col, isUUIDShape, "<uuid>")
+				}
+				for _, col := range []string{"created_at", "updated_at", "last_seen_at", "heartbeat_at"} {
+					normalizeVolatile(next, col, isTimestampShape, "<timestamp>")
 				}
 			}
 			copied[i] = next
 		}
 		out[table] = copied
 	}
-	return out
+	return out, nil
+}
+
+// normalizeAppRow replaces each sealed key in an apps row with the digest
+// of its decrypted PEM, reading through the production keyStore path.
+func normalizeAppRow(row map[string]any) error {
+	appID, _ := row["id"].(string)
+	app := config.AppConfig{Id: appID}
+	if sealed, ok := row["sealed_public_key"].(string); ok && sealed != "" {
+		app.Keys.Mode = config.KeysModeDatabase
+		app.Keys.SealedPublicKey = sealed
+	}
+	if sealed, ok := row["sealed_private_key"].(string); ok && sealed != "" {
+		app.Keys.Mode = config.KeysModeDatabase
+		app.Keys.SealedPrivateKey = sealed
+	}
+	if app.Keys.SealedPublicKey != "" {
+		digest, err := sealedDigest(app, config.MainSigningKeyID, true)
+		if err != nil {
+			return fmt.Errorf("app %s main public key: %w", appID, err)
+		}
+		row["sealed_public_key"] = digest
+	}
+	if app.Keys.SealedPrivateKey != "" {
+		digest, err := sealedDigest(app, config.MainSigningKeyID, false)
+		if err != nil {
+			return fmt.Errorf("app %s main private key: %w", appID, err)
+		}
+		row["sealed_private_key"] = digest
+	}
+	additional, _ := row["additional_signing_keys"].(map[string]any)
+	for keyID, entry := range additional {
+		entryMap, _ := entry.(map[string]any)
+		inner, _ := entryMap["keys"].(map[string]any)
+		if inner == nil {
+			continue
+		}
+		keyApp := config.AppConfig{Id: appID, AdditionalSigningKeys: config.SigningKeys{}}
+		keys := config.KeysConfig{Mode: config.KeysModeDatabase}
+		if sealed, ok := inner["sealedPublicKey"].(string); ok {
+			keys.SealedPublicKey = sealed
+		}
+		if sealed, ok := inner["sealedPrivateKey"].(string); ok {
+			keys.SealedPrivateKey = sealed
+		}
+		keyApp.AdditionalSigningKeys[keyID] = config.SigningKey{Keys: keys}
+		if keys.SealedPublicKey != "" {
+			digest, err := sealedDigest(keyApp, keyID, true)
+			if err != nil {
+				return fmt.Errorf("app %s key %s public: %w", appID, keyID, err)
+			}
+			inner["sealedPublicKey"] = digest
+		}
+		if keys.SealedPrivateKey != "" {
+			digest, err := sealedDigest(keyApp, keyID, false)
+			if err != nil {
+				return fmt.Errorf("app %s key %s private: %w", appID, keyID, err)
+			}
+			inner["sealedPrivateKey"] = digest
+		}
+	}
+	return nil
+}
+
+func sealedDigest(app config.AppConfig, keyID string, public bool) (string, error) {
+	var pem string
+	var err error
+	if public {
+		pem, err = keyStore.ReadPublicKey(app, keyID, keyStore.ReadSecret)
+	} else {
+		pem, err = keyStore.ReadPrivateKey(app, keyID, keyStore.ReadSecret)
+	}
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(pem))
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func normalizeVolatile(row map[string]any, col string, shape func(string) bool, marker string) {
+	value, ok := row[col].(string)
+	if ok && shape(value) {
+		row[col] = marker
+	}
+}
+
+func isUUIDShape(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for i, r := range value {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isBcryptShape(value string) bool {
+	return len(value) == 60 &&
+		(strings.HasPrefix(value, "$2a$") || strings.HasPrefix(value, "$2b$") ||
+			strings.HasPrefix(value, "$2y$"))
+}
+
+// isLeaderIDShape matches "<hostname>_<boot timestamp>" leader identities.
+func isLeaderIDShape(value string) bool {
+	at := strings.LastIndex(value, "_20")
+	if at <= 0 || len(value) < at+1+19 {
+		return false
+	}
+	stamp := value[at+1:]
+	if _, err := time.Parse("2006_01_02T15_04_05", stamp[:19]); err != nil {
+		return false
+	}
+	rest := stamp[19:]
+	if len(rest) < 2 || rest[0] != '_' {
+		return false
+	}
+	for _, r := range rest[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isTimestampShape(value string) bool {
+	_, err := time.Parse(time.RFC3339Nano, value)
+	return err == nil
 }
 
 // BucketSnapshot is relative path -> content digest and size. Mtimes are
@@ -562,9 +758,12 @@ func NormalizeSeedSnapshot(snapshot DBSnapshot) DBSnapshot {
 type BucketSnapshot map[string]BucketObject
 
 type BucketObject struct {
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
-	MtimeNs int64  `json:"mtimeNs"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	// Decimal string, not a JSON number: nanosecond epochs exceed 2^53,
+	// so a numeric spelling would round in the JS orchestrator and a
+	// one-nanosecond change would vanish.
+	MtimeNs string `json:"mtimeNs"`
 }
 
 // SnapshotBucket walks a local bucket directory.
@@ -593,7 +792,7 @@ func SnapshotBucket(bucketDir string) (BucketSnapshot, error) {
 		snapshot[filepath.ToSlash(rel)] = BucketObject{
 			Size:    int64(len(content)),
 			SHA256:  hex.EncodeToString(sum[:]),
-			MtimeNs: info.ModTime().UnixNano(),
+			MtimeNs: strconv.FormatInt(info.ModTime().UnixNano(), 10),
 		}
 		return nil
 	})
@@ -601,35 +800,6 @@ func SnapshotBucket(bucketDir string) (BucketSnapshot, error) {
 		return nil, err
 	}
 	return snapshot, nil
-}
-
-// DiffDBSnapshots describes row-level differences, one string per changed
-// table. Empty means identical.
-func DiffDBSnapshots(before, after DBSnapshot) []string {
-	var diffs []string
-	tables := map[string]bool{}
-	for table := range before {
-		tables[table] = true
-	}
-	for table := range after {
-		tables[table] = true
-	}
-	names := make([]string, 0, len(tables))
-	for table := range tables {
-		names = append(names, table)
-	}
-	sort.Strings(names)
-	for _, table := range names {
-		beforeJSON, _ := json.Marshal(before[table])
-		afterJSON, _ := json.Marshal(after[table])
-		if string(beforeJSON) != string(afterJSON) {
-			diffs = append(diffs, fmt.Sprintf(
-				"table %s: %d rows -> %d rows\n  before: %s\n  after:  %s",
-				table, len(before[table]), len(after[table]),
-				truncate(string(beforeJSON), 600), truncate(string(afterJSON), 600)))
-		}
-	}
-	return diffs
 }
 
 // DiffBucketSnapshots describes object-level differences.
@@ -662,15 +832,11 @@ func DiffBucketSnapshots(before, after BucketSnapshot) []string {
 	return diffs
 }
 
-func truncate(text string, max int) string {
-	if len(text) <= max {
-		return text
-	}
-	return text[:max] + "...<truncated>"
-}
-
 // EnsureDatabase creates the named database when missing, connecting to the
-// maintenance database named by adminURL.
+// maintenance database named by adminURL. It is for the stateful judge's
+// dedicated TEST_DATABASE_URL only; the live judge uses the owned-database
+// pair below so it can never seed into or drop a database it did not
+// create in this run.
 func EnsureDatabase(ctx context.Context, adminURL, name string) error {
 	if !validDBName(name) {
 		return fmt.Errorf("invalid database name %q", name)
@@ -692,22 +858,69 @@ func EnsureDatabase(ctx context.Context, adminURL, name string) error {
 	return err
 }
 
-// DropDatabase terminates connections and drops the named database.
-func DropDatabase(ctx context.Context, adminURL, name string) error {
+// ownedMarkerPrefix prefixes the database comment that records ownership.
+const ownedMarkerPrefix = "xprem-judge-owned:"
+
+// CreateOwnedDatabase creates the named database exclusively -- it fails
+// if the database already exists, whoever created it -- and stamps it
+// with a random ownership token in its database comment. The returned
+// token is the only credential DropOwnedDatabase accepts.
+func CreateOwnedDatabase(ctx context.Context, adminURL, name string) (string, error) {
+	if !validDBName(name) {
+		return "", fmt.Errorf("invalid database name %q", name)
+	}
+	pool, err := OpenPool(ctx, adminURL)
+	if err != nil {
+		return "", err
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`CREATE DATABASE %q`, name)); err != nil {
+		return "", fmt.Errorf("create owned database %s (refusing to reuse an existing one): %w", name, err)
+	}
+	tokenBytes := make([]byte, 16)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(tokenBytes)
+	// COMMENT takes no bind parameters; the token is hex we just minted.
+	if _, err := pool.Exec(ctx,
+		fmt.Sprintf(`COMMENT ON DATABASE %q IS '%s%s'`, name, ownedMarkerPrefix, token)); err != nil {
+		return "", fmt.Errorf("stamp ownership on %s: %w", name, err)
+	}
+	return token, nil
+}
+
+// DropOwnedDatabase drops the named database only when its ownership
+// comment carries exactly the token CreateOwnedDatabase returned for it.
+// A database created by anyone else -- or by an earlier judge run whose
+// token is gone -- is refused, never terminated or dropped.
+func DropOwnedDatabase(ctx context.Context, adminURL, name, token string) error {
 	if !validDBName(name) {
 		return fmt.Errorf("invalid database name %q", name)
+	}
+	if token == "" {
+		return fmt.Errorf("refusing to drop %s without an ownership token", name)
 	}
 	pool, err := OpenPool(ctx, adminURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	var comment *string
+	if err := pool.QueryRow(ctx,
+		`SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname=$1`,
+		name).Scan(&comment); err != nil {
+		return fmt.Errorf("read ownership of %s: %w", name, err)
+	}
+	if comment == nil || *comment != ownedMarkerPrefix+token {
+		return fmt.Errorf("refusing to drop %s: ownership token does not match", name)
+	}
 	if _, err := pool.Exec(ctx,
 		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid <> pg_backend_pid()`,
 		name); err != nil {
 		return err
 	}
-	_, err = pool.Exec(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS %q`, name))
+	_, err = pool.Exec(ctx, fmt.Sprintf(`DROP DATABASE %q`, name))
 	return err
 }
 

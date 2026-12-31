@@ -19,7 +19,12 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { compareResponses, loadCases, runBlackbox } from "./blackbox.mjs";
+import {
+  compareResponses,
+  loadCases,
+  responseFingerprint,
+  runBlackbox,
+} from "./blackbox.mjs";
 import { fixtures } from "./lib/golden.mjs";
 import { signRSASHA256Node } from "./lib/reference.mjs";
 import {
@@ -49,15 +54,47 @@ function makeServer(options = {}) {
     wrongKeyidLabel = false,
     omitSignature = false,
     manifestStatus = 200,
+    manifestNull = false,
+    directiveNull = false,
+    corruptSignature = false,
+    wrongIdentity = false,
+    emptyBranchList = false,
+    duplicateHeader = null,
   } = options;
-  const manifestBody = JSON.stringify({
-    id: "11111111-2222-4333-8444-555555555555",
+  // The seeded identity the frozen fixture pins (livekit seed constants).
+  const seededManifest = (platform) => JSON.stringify({
+    id: platform === "android" || wrongIdentity
+      ? "22222222-2222-4222-8222-222222222222"
+      : "11111111-1111-4111-8111-111111111111",
     createdAt: "2026-01-01T00:00:00.000Z",
     runtimeVersion: "1.0.0",
-    metadata: {},
-    assets: [],
-    launchAsset: { hash: "abc", key: "bundle", contentType: "application/javascript" },
-    extra: { expoClient: { name: "app" }, branch },
+    metadata: { branch },
+    assets: [{
+      hash: "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU",
+      key: "588962ead0aaf0068269c5bf0dc7929c",
+      fileExtension: ".png",
+      contentType: "image/png",
+      url: "http://judge.invalid:3000/assets?ext=png&h=" +
+        "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=" + platform,
+    }],
+    launchAsset: wrongIdentity
+      ? { hash: "", key: "", fileExtension: ".bundle", contentType: "",
+          url: "http://judge.invalid:3000/assets?ext=bundle&h=&platform=" + platform }
+      : platform === "android"
+        ? { hash: "QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M",
+            key: "cead1ec10efca84f4835c8af24abf2a9", fileExtension: ".bundle",
+            contentType: "application/javascript",
+            url: "http://judge.invalid:3000/assets?ext=bundle&h=" +
+              "QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M&platform=android" }
+        : { hash: "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4",
+            key: "e58498d27536042c139b0945e2a6d999", fileExtension: ".bundle",
+            contentType: "application/javascript",
+            url: "http://judge.invalid:3000/assets?ext=bundle&h=" +
+              "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios" },
+    extra: {
+      expoClient: { name: "judge-app", slug: "judge-app", runtimeVersion: "1.0.0" },
+      branch,
+    },
   });
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -83,10 +120,12 @@ function makeServer(options = {}) {
         "content-type": "application/json",
         "cache-control": "private, max-age=0",
       });
-      res.end(JSON.stringify({
-        branches: [{ name: "qa", lastUpdateAt: "2026-01-01T00:00:00.000Z" }],
-        total: 1,
-      }));
+      res.end(JSON.stringify(emptyBranchList
+        ? { branches: [], total: 0 }
+        : {
+            branches: [{ name: "preview", lastUpdateAt: "2026-01-01T01:00:00Z" }],
+            total: 1,
+          }));
       return;
     }
     if (url.pathname === "/manifest") {
@@ -125,7 +164,9 @@ function makeServer(options = {}) {
         return;
       }
       const partName = isDirective ? "directive" : "manifest";
-      const partBody = isDirective ? '{"type":"noUpdateAvailable"}' : manifestBody;
+      const partBody = isDirective
+        ? (directiveNull ? "null" : '{"type":"noUpdateAvailable"}')
+        : (manifestNull ? "null" : seededManifest(platform));
       const boundary = "----judge" + randomBytes(12).toString("hex");
       const eol = lfFraming ? "\n" : "\r\n";
       const partHeaders = [
@@ -138,10 +179,11 @@ function makeServer(options = {}) {
       if (extraPartHeader) partHeaders.push("x-unexpected-part-header: 1");
       if (requestedKeyid && !omitSignature) {
         const signingKey = ignoreSigningKey ? keyById.main : keyById[requestedKeyid];
-        const signature = signRSASHA256Node(
+        let signature = signRSASHA256Node(
           Buffer.from(partBody, "utf8"),
           signingKey.privatePkcs1Pem,
         );
+        if (corruptSignature) signature = "???" + signature;
         const label = wrongKeyidLabel
           ? (requestedKeyid === "main" ? "secondary" : "main")
           : requestedKeyid;
@@ -164,6 +206,8 @@ function makeServer(options = {}) {
       if (!omitSfv) headers["expo-sfv-version"] = "0";
       if (!isDirective) headers["expo-manifest-filters"] = 'branch="' + branch + '"';
       if (extraResponseHeader) headers["x-unexpected-app-header"] = "1";
+      if (duplicateHeader === "two") headers["x-d4"] = ["a", "b"];
+      if (duplicateHeader === "one") headers["x-d4"] = "a, b";
       res.writeHead(manifestStatus, headers);
       res.end(body);
       return;
@@ -304,13 +348,28 @@ try {
     "content-type: application/json; charset=utf-8\r\n\r\n" +
     partBody + "\r\n--" + boundary + "--\r\n";
   const manifestJson = JSON.stringify({
-    id: "11111111-2222-4333-8444-555555555555",
+    id: "11111111-1111-4111-8111-111111111111",
     createdAt: "2026-01-01T00:00:00.000Z",
     runtimeVersion: "1.0.0",
-    metadata: {},
-    assets: [],
-    launchAsset: { hash: "abc", key: "bundle", contentType: "application/javascript" },
-    extra: { branch: "main" },
+    metadata: { branch: "main" },
+    assets: [{
+      hash: "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU",
+      key: "588962ead0aaf0068269c5bf0dc7929c",
+      fileExtension: ".png", contentType: "image/png",
+      url: "http://judge.invalid:3000/assets?ext=png&h=" +
+        "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios",
+    }],
+    launchAsset: {
+      hash: "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4",
+      key: "e58498d27536042c139b0945e2a6d999",
+      fileExtension: ".bundle", contentType: "application/javascript",
+      url: "http://judge.invalid:3000/assets?ext=bundle&h=" +
+        "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios",
+    },
+    extra: {
+      expoClient: { name: "judge-app", slug: "judge-app", runtimeVersion: "1.0.0" },
+      branch: "main",
+    },
   });
   const baseHeaders = {
     "content-type": "multipart/mixed; boundary=AAA",
@@ -352,6 +411,69 @@ try {
     JSON.stringify(boundaryInBody),
   );
 
+  // Adversarial-review mutations (stage-2 D4): each must go red on its own.
+  for (const [label, options, category] of [
+    ["both serve JSON null manifests (signed)", { manifestNull: true }, "protocol"],
+    ["both serve JSON null directives", { directiveNull: true }, "protocol"],
+    ["both serve the Android UUID + empty launch asset on iOS",
+      { wrongIdentity: true }, "protocol"],
+    ["both serve an empty branch list", { emptyBranchList: true }, "protocol"],
+    ["both prefix signatures with non-base64 characters",
+      { corruptSignature: true }, "invariant"],
+  ]) {
+    const x = await spawn(options);
+    const y = await spawn(options);
+    const outcome = await run(x, y);
+    expect(
+      label + " -> " + category + " diff (not a pass)",
+      outcome.status === "diff" && categories(outcome)[category] > 0,
+      JSON.stringify(outcome.summary),
+    );
+  }
+
+  const dupTwo = await spawn({ duplicateHeader: "two" });
+  const dupOne = await spawn({ duplicateHeader: "one" });
+  const dupOutcome = await run(dupTwo, dupOne);
+  expect(
+    "two x-d4 fields vs one comma-joined x-d4 is a differential diff",
+    dupOutcome.status === "diff" && categories(dupOutcome).differential > 0,
+    JSON.stringify(dupOutcome.summary),
+  );
+  const dupTwoAgain = await spawn({ duplicateHeader: "two" });
+  const dupSame = await run(dupTwo, dupTwoAgain);
+  expect(
+    "identical repeated headers on both sides still pass",
+    dupSame.status === "pass",
+    JSON.stringify(dupSame.summary),
+  );
+
+  // Fingerprint: boundary framing is normalized, body content and headers
+  // are not. Changing launchAsset.key together with the boundary, or any
+  // non-volatile header, must change the fingerprint.
+  const fpResponse = (boundary, key, extraHeaders = {}) => ({
+    status: 200,
+    rawHeaders: [
+      ["content-type", "multipart/mixed; boundary=" + boundary],
+      ...Object.entries(extraHeaders),
+    ],
+    headers: new Headers({ "content-type": "multipart/mixed; boundary=" + boundary }),
+    body: Buffer.from(multipartBody(boundary,
+      manifestJson.replace("e58498d27536042c139b0945e2a6d999", key)), "utf8"),
+  });
+  const fpBase = responseFingerprint(fpResponse("BNDY1", "BNDY1"));
+  expect(
+    "fingerprint ignores the boundary token in framing alone",
+    responseFingerprint(fpResponse("BNDY2", "BNDY1")) === fpBase,
+  );
+  expect(
+    "fingerprint catches a body key that changes with the boundary",
+    responseFingerprint(fpResponse("BNDY2", "BNDY2")) !== fpBase,
+  );
+  expect(
+    "fingerprint includes non-volatile response headers",
+    responseFingerprint(fpResponse("BNDY1", "BNDY1", { "x-d4": "changed" })) !== fpBase,
+  );
+
   // Fixture shrinkage must be rejected, not silently judged with less.
   const shrunkRollout = structuredClone(fixtures.rollout);
   shrunkRollout.bulk.devices = shrunkRollout.bulk.devices.slice(0, 10);
@@ -382,6 +504,22 @@ try {
     "fixture shrink rejected: blackbox secondary-signature case removed",
     blackboxErrors.length > 0,
     blackboxErrors[0] ?? "",
+  );
+  const swappedCase = structuredClone(blackboxRaw);
+  const hcCase = swappedCase.cases.find((c) => c.id === "hc");
+  const androidAt = swappedCase.cases.findIndex((c) => c.id === "manifest-v1-android");
+  swappedCase.cases[androidAt] = { ...structuredClone(hcCase), id: "manifest-v1-android" };
+  expect(
+    "fixture coverage swap rejected: manifest-v1-android replaced by health check",
+    validateBlackboxFixture(swappedCase).length > 0,
+    validateBlackboxFixture(swappedCase)[0] ?? "",
+  );
+  const gutted = structuredClone(blackboxRaw);
+  gutted.cases = gutted.cases.map((c, index) =>
+    index < 21 ? { ...structuredClone(hcCase), id: c.id } : c);
+  expect(
+    "fixture coverage swap rejected: 21 cases replaced by health checks",
+    validateBlackboxFixture(gutted).length > 0,
   );
   const noExpect = structuredClone(blackboxRaw);
   delete noExpect.cases[2].expect;

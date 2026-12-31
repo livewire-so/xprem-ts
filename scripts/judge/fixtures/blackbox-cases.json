@@ -63,12 +63,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -76,23 +94,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "11111111-1111-4111-8111-111111111111"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -169,12 +205,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=android"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -182,23 +236,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "22222222-2222-4222-8222-222222222222"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "cead1ec10efca84f4835c8af24abf2a9"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=QYkOmxvA5pQ14_d6hDyWwJj8TafYN3W76KEeWLFZg5M&platform=android"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -274,12 +346,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -287,23 +377,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "11111111-1111-4111-8111-111111111111"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -379,12 +487,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -392,23 +518,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "11111111-1111-4111-8111-111111111111"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -484,12 +628,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -497,23 +659,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "11111111-1111-4111-8111-111111111111"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -594,12 +774,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -607,23 +805,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "11111111-1111-4111-8111-111111111111"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -1047,12 +1263,30 @@
         ]
        ],
        "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
         "fields": {
          "assets": {
           "type": "array"
          },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
          "createdAt": {
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+          "exact": "2026-01-01T00:00:00.000Z"
          },
          "extra": {
           "type": "object"
@@ -1060,23 +1294,41 @@
          "extra.branch": {
           "exact": "${BRANCH}"
          },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
          "id": {
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          "exact": "11111111-1111-4111-8111-111111111111"
          },
          "launchAsset": {
           "type": "object"
          },
          "launchAsset.contentType": {
-          "type": "string"
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
          },
          "launchAsset.hash": {
-          "type": "string"
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
          },
          "launchAsset.key": {
-          "type": "string"
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
          },
          "metadata": {
           "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
          },
          "runtimeVersion": {
           "exact": "${RUNTIME}"
@@ -1134,10 +1386,9 @@
    "expect": {
     "body": {
      "json": {
-      "arrayLengthAtMostField": [
-       "branches",
-       "total"
-      ],
+      "arrayLengths": {
+       "branches": 1
+      },
       "exactKeys": [
        "branches",
        "total"
@@ -1146,18 +1397,14 @@
        "branches": {
         "type": "array"
        },
+       "branches.0.lastUpdateAt": {
+        "exact": "2026-01-01T01:00:00Z"
+       },
+       "branches.0.name": {
+        "exact": "preview"
+       },
        "total": {
-        "type": "integer"
-       }
-      },
-      "itemShape": {
-       "branches": {
-        "lastUpdateAt": {
-         "type": "string"
-        },
-        "name": {
-         "type": "string"
-        }
+        "exact": 1
        }
       }
      },
@@ -1193,10 +1440,9 @@
    "expect": {
     "body": {
      "json": {
-      "arrayLengthAtMostField": [
-       "branches",
-       "total"
-      ],
+      "arrayLengths": {
+       "branches": 1
+      },
       "exactKeys": [
        "branches",
        "total"
@@ -1205,18 +1451,14 @@
        "branches": {
         "type": "array"
        },
+       "branches.0.lastUpdateAt": {
+        "exact": "2026-01-01T01:00:00Z"
+       },
+       "branches.0.name": {
+        "exact": "preview"
+       },
        "total": {
-        "type": "integer"
-       }
-      },
-      "itemShape": {
-       "branches": {
-        "lastUpdateAt": {
-         "type": "string"
-        },
-        "name": {
-         "type": "string"
-        }
+        "exact": 1
        }
       }
      },
