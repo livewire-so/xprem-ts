@@ -24,9 +24,9 @@
 // files arrive as MigrationUnit values from the composition
 // root — mirrored code cannot read a filesystem — with SQL
 // units parsed from the exact file bytes by
-// parseGooseSqlMigration. TODO(port): composition root supplying
-// the embedded SQL migration units and the three Go migration
-// units in filename order (gap: wire/boot port)
+// parseGooseSqlMigration. platform/node/migrations.ts loadMigrationUnits()
+// supplies 49 SQL files parsed from exact bytes and 3 Go units in
+// filename/version order; migrations run from CI/Node per D-5.
 
 import { configLogger } from "../../../config/config.ts";
 import { sprintf } from "../../gostd/fmt.ts";

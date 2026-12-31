@@ -30,6 +30,8 @@ import { KeysConfig, SigningKey, type SigningKeys } from "../../../../config/app
 import { sprintf } from "../../../gostd/fmt.ts";
 import { stringFromUtf8, utf8Bytes } from "../../../gostd/strings.ts";
 import { PortError } from "../../../types/errors.ts";
+import { ShapedAsset, UpdateAssetMapping, type SourcemapIndexStatus } from "../../../types/types.ts";
+export type { ShapedAsset, UpdateAssetMapping, SourcemapIndexStatus } from "../../../types/types.ts";
 
 // --- Frozen executor interface (D-4, verbatim shape) ---------------
 
@@ -433,25 +435,6 @@ export function parsePgInterval(text: string): PgInterval {
 
 // --- JSONB-typed columns (sqlc overrides) ----------------------------
 
-// TODO(port): UpdateAssetMapping/ShapedAsset/SourcemapIndexStatus
-// move to internal/types/types.ts when that file ports; the shapes
-// are frozen here so the generated layer and its callers do not
-// fork them (gap: types.go not yet ported)
-export interface ShapedAsset {
-  hash: string;
-  key: string;
-  fileExtension: string;
-  contentType: string;
-}
-
-export interface UpdateAssetMapping {
-  launchAsset: ShapedAsset;
-  assets: ShapedAsset[] | null;
-  configFiles?: { path: string; hash: string }[] | null;
-}
-
-export type SourcemapIndexStatus = string;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -473,12 +456,12 @@ function decodeShapedAsset(value: unknown): ShapedAsset {
   if (!isRecord(value)) {
     throw new PortError("cannot scan jsonb value into ShapedAsset");
   }
-  return {
+  return new ShapedAsset({
     hash: decodeString(value["hash"]),
     key: decodeString(value["key"]),
     fileExtension: decodeString(value["fileExtension"]),
     contentType: decodeString(value["contentType"]),
-  };
+  });
 }
 
 export function decodeUpdateAssetMapping(
@@ -493,13 +476,13 @@ export function decodeUpdateAssetMapping(
   }
   const assets = parsed["assets"];
   const configFiles = parsed["configFiles"];
-  const mapping: UpdateAssetMapping = {
+  const mapping = new UpdateAssetMapping({
     launchAsset: decodeShapedAsset(parsed["launchAsset"]),
     assets:
       assets === null || assets === undefined
         ? null
         : (assets as unknown[]).map(decodeShapedAsset),
-  };
+  });
   if (configFiles !== null && configFiles !== undefined) {
     mapping.configFiles = (configFiles as unknown[]).map((entry) => {
       if (!isRecord(entry)) {

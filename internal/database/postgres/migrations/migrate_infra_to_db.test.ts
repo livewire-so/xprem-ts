@@ -59,9 +59,9 @@ function fakeDeps(
     throw new Error("unused seam");
   };
   return {
-    mainPublicKey: () => keys.publicKey,
-    mainPrivateKey: () => keys.privateKey,
-    readDbKeysMasterKey: () => master,
+    mainPublicKey: async () => keys.publicKey,
+    mainPrivateKey: async () => keys.privateKey,
+    readDbKeysMasterKey: async () => master,
     appKeyAad: (appId, publicKey) =>
       utf8Bytes(`${appId}|${publicKey ? "public" : "private"}`),
     getBranches: unused,
@@ -103,8 +103,8 @@ test("upMigrateEnvJson reuses the goose transaction, no second checkout", async 
   // transaction) deadlocks a pool of one under the D-5 runner.
   setEngine(null);
   const deps = fakeDeps({ publicKey: "", privateKey: "" });
-  deps.getBranches = async () => [];
-  deps.getChannels = async () => [];
+  deps.getBranches = async () => null;
+  deps.getChannels = async () => null;
   initMigrateInfraToDbMigration(deps);
   const statements: string[] = [];
   const gooseTx: Executor = {

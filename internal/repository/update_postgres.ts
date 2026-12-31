@@ -1,11 +1,5 @@
 // Port of internal/repository/update_postgres.go.
-// TODO(port): internal/database/database.ts, the generated
-// internal/database/postgres/pgdb layer (database shard),
-// internal/types/types.ts (types shard) and
-// internal/update/updates.ts (bucket shard) are not yet merged into
-// this base; see blob_postgres.ts for the database shard contract. Go's embedded Queries promotion (s.engine.InsertUpdate)
-// flattens to engine.queries.* here. Import paths are the Go
-// signatures' paths.
+// Go's embedded Queries promotion flattens to engine.queries.* here.
 
 import { convertSHA256HashToUUID } from "../crypto/crypto.ts";
 import { isNoRows, type Engine } from "../database/database.ts";

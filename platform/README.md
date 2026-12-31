@@ -1,13 +1,20 @@
 # platform/: runtime implementations behind mirrored interfaces
 
-Stage-4 skeleton. This directory holds the runtime-specific
-implementations; `cmd/api/*.ts` holds the thin entry points that wire
-them. No implementation lives here yet — this file freezes the
-structure and the isolation rules so stage-5 fan-out has exactly one
-place to put each runtime difference. The per-runtime Postgres
-driver decision (PORTING.md D-4) is owned by the stage-4 shard A
-document and is referenced, not restated, here; this file describes
-only where the chosen driver will sit.
+This directory holds the runtime-specific implementations;
+`cmd/api/*.ts` holds the thin entry points that wire them. The
+per-runtime Postgres driver decision (stage4-freeze.md D-4) is
+implemented here: the shared node-postgres core in
+`postgres/pg-executor.ts`, thin wrappers in `node/`, `bun/`,
+`workers/` (Hyperdrive, pool max 1, named statements) and `vercel/`
+(transaction-mode pooler, pool max 1), and the deno-postgres adapter
+in `supabase-edge/` (pool size 1, pinned `jsr:@db/postgres@0.19.5`).
+`node/migrations.ts` supplies the goose composition units (49 SQL
+files parsed from exact bytes + 3 Go units) and wires the migration
+deps; migrations run from CI/Node as the single release job (D-5).
+`node/pgtest.ts` wires the pgtest package lock. Real-hosting and
+pooler conformance (Hyperdrive/Supavisor pid identity, prepared
+statements under churn, deno-postgres timestamptz precision) is the
+stage-6 gate; local fake-client tests do not prove it.
 
 ## Isolation rules (PORTING.md sections 1 and 12)
 
@@ -39,6 +46,7 @@ only where the chosen driver will sit.
 ```
 platform/
   README.md          this file
+  postgres/          shared node-postgres executor core (no node:*)
   node/              Node.js implementations (node:* allowed)
   bun/               Bun implementations (web-standard first)
   workers/           Cloudflare Workers (bindings, waitUntil)

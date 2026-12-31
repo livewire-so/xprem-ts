@@ -11,6 +11,7 @@ import {
   passwordPolicyDescription,
   validatePasswordPolicy,
 } from "../../../crypto/password.ts";
+import { newUuidString } from "../../../repository/pgtypes.ts";
 import { PortError } from "../../../types/errors.ts";
 import type { MigrationUnit } from "../migrations.ts";
 import type { Executor } from "../pgdb/runtime.ts";
@@ -21,6 +22,10 @@ import type { Executor } from "../pgdb/runtime.ts";
 // migration fails closed rather than inventing an id source.
 export interface SeedAdminDeps {
   newUuid: () => string;
+}
+
+export function defaultSeedAdminDeps(): SeedAdminDeps {
+  return { newUuid: () => newUuidString() };
 }
 
 let deps: SeedAdminDeps | null = null;
@@ -99,8 +104,8 @@ export function resolveSeedAdminCredentials(): [string, string] {
       ),
     );
   }
-  // The first admin is a dashboard user like any other, hold its
-  // bootstrap password to the same policy users face in the UI, and
+  // Hold the first admin's bootstrap password to the same policy
+  // other dashboard users face in the UI, and
   // spell the whole policy out: the operator reading this log has
   // no checklist in front of them.
   try {
@@ -160,10 +165,7 @@ export async function upSeedFirstAdminUser(
   const [email, password] = resolveSeedAdminCredentials();
 
   if (deps === null) {
-    throw new PortError(
-      "seed first admin user: no UUID source is wired " +
-        "(TODO(port): composition-root entropy injection, section 8)",
-    );
+    throw new PortError("seed first admin user: no UUID source is wired");
   }
 
   const passwordHash = await hashPassword(password);
