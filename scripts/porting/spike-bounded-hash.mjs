@@ -228,7 +228,33 @@ const hex = (bytes) =>
 // one is hashed, so in-flight bytes <= one chunk + stream queue. The
 // AbortSignal cancels the reader, which propagates to the source (in
 // production: the storage fetch body).
-export async function hashStream(stream, { signal, yieldEveryBytes = 4 * 1024 * 1024 } = {}) {
+//
+// Cancellation semantics (explicit failure, never a partial digest):
+// reader.cancel() resolves a pending read with {done:true}, which is
+// indistinguishable from a clean EOF unless the signal is re-checked
+// after every read -- including the done read. A pre-aborted signal,
+// an abort while the source is stalled, and an abort mid-chunk all
+// reject with signal.reason. (Review finding 19: the previous loop
+// broke on done before checking the signal and resolved successfully
+// with 0 / 17 bytes in the pre-aborted and stalled cases.)
+//
+// Abort latency bound: a provider may deliver multi-MiB chunks, and
+// hashing one synchronously blocks the event loop, so neither the
+// abort timer nor signal.aborted can update until it finishes
+// (measured: one 12 MiB chunk delayed a 1 ms abort by ~1 s). Chunks
+// are therefore hashed in slices of at most sliceBytes, yielding to
+// the event loop every yieldEveryBytes, which bounds abort latency
+// to roughly yieldEveryBytes of hashing (~256 KiB at ~15 MiB/s dual
+// hash is ~17 ms) plus one timer turn, independent of chunk size.
+const yieldToEventLoop =
+  typeof setImmediate === "function"
+    ? () => new Promise((r) => setImmediate(r))
+    : () => new Promise((r) => setTimeout(r, 0));
+
+export async function hashStream(
+  stream,
+  { signal, sliceBytes = 128 * 1024, yieldEveryBytes = 256 * 1024, onBytes } = {},
+) {
   const sha = new Sha256();
   const md5 = new Md5();
   const reader = stream.getReader();
@@ -240,33 +266,49 @@ export async function hashStream(stream, { signal, yieldEveryBytes = 4 * 1024 * 
   let bytes = 0;
   let sinceYield = 0;
   try {
+    if (signal?.aborted) throw signal.reason;
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
+      // cancel() resolves the pending read as done; an aborted signal
+      // here means truncation, not EOF. Check before the done break.
       if (signal?.aborted) throw signal.reason;
-      sha.update(value);
-      md5.update(value);
-      bytes += value.length;
-      sinceYield += value.length;
-      // Pure-JS hashing is CPU-bound: with an always-ready source the
-      // read loop is microtask-only and starves timers/abort delivery
-      // (measured: a 50 ms abort never fired over 256 MiB). Yield to
-      // the event loop periodically so cancellation is observable.
-      // This does not reduce CPU time; it bounds abort latency.
-      if (yieldEveryBytes > 0 && sinceYield >= yieldEveryBytes) {
-        sinceYield = 0;
-        await new Promise((r) => setTimeout(r, 0));
+      if (done) break;
+      for (let off = 0; off < value.length; off += sliceBytes) {
         if (signal?.aborted) throw signal.reason;
+        const slice = value.subarray(off, Math.min(value.length, off + sliceBytes));
+        sha.update(slice);
+        md5.update(slice);
+        bytes += slice.length;
+        sinceYield += slice.length;
+        onBytes?.(bytes);
+        // Pure-JS hashing is CPU-bound: with an always-ready source
+        // the read loop is microtask-only and starves timers/abort
+        // delivery (measured: a 50 ms abort never fired over
+        // 256 MiB). Yield periodically so cancellation is
+        // observable. This does not reduce CPU time; it bounds
+        // abort latency (see header).
+        if (yieldEveryBytes > 0 && sinceYield >= yieldEveryBytes) {
+          sinceYield = 0;
+          await yieldToEventLoop();
+          if (signal?.aborted) throw signal.reason;
+        }
       }
     }
   } finally {
     signal?.removeEventListener("abort", onAbort);
     reader.releaseLock();
   }
+  if (signal?.aborted) throw signal.reason;
   return { sha256: sha.digest(), md5: md5.digest(), bytes };
 }
 
-// --- Checks -------------------------------------------------------------------
+// --- Checks ---
+// Guarded so importing hashStream (e.g. mutation/negative controls)
+// does not run the suite or call process.exit.
+const isMain =
+  process.argv[1] &&
+  import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (isMain) {
 const sizeMib = Number(
   process.argv.find((a) => a.startsWith("--size-mib="))?.split("=")[1] ?? 64,
 );
@@ -366,8 +408,17 @@ const CHUNK = 64 * 1024;
   const rssBefore = rssMiB();
   const buf = new Uint8Array(total);
   buf.set(randomBytes(1024 * 1024), 0);
+  // Sample while the buffer is held (not only after completion).
+  // Method limit, stated plainly: 5 ms RSS sampling cannot observe
+  // peaks inside a synchronous block, in either direction. RSS here
+  // is corroboration; the bound itself is structural (one chunk +
+  // one slice + hash state), evidenced by the produced-vs-consumed
+  // check in section 6, not by RSS.
+  let peak = rssMiB();
+  const sampler = setInterval(() => { peak = Math.max(peak, rssMiB()); }, 5);
   await crypto.subtle.digest("SHA-256", buf);
-  const delta = rssMiB() - rssBefore;
+  clearInterval(sampler);
+  const delta = Math.max(peak, rssMiB()) - rssBefore;
   console.log(`     buffered baseline RSS delta: ${delta.toFixed(1)} MiB (holds ${sizeMib} MiB asset)`);
   check("buffered baseline holds the asset (delta > size/2)", delta > sizeMib / 2);
 }
@@ -405,33 +456,102 @@ for (const chunk of [16 * 1024, 256 * 1024, 1024 * 1024]) {
   );
 }
 
-// 6. Backpressure: slow consumer, in-flight stays at the queue bound.
-// hashStream reads pull-based; simulate a slow hash step by wrapping the
-// source and counting enqueued-but-unread chunks via desiredSize.
+
+// 5b. Cancellation edge cases (finding 19): pre-aborted signal and
+// abort against a stalled source must reject, never resolve with a
+// partial digest. reader.cancel() resolves the pending read as
+// {done:true}; only the post-read signal check distinguishes that
+// from clean EOF.
 {
-  let maxQueued = 0;
-  let produced = 0;
+  const ac = new AbortController();
+  ac.abort(new Error("pre-aborted"));
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(c) { c.enqueue(new Uint8Array(10)); },
+    cancel() { cancelled = true; },
+  });
+  let rejected = null;
+  try { await hashStream(stream, { signal: ac.signal }); } catch (e) { rejected = e; }
+  check("pre-aborted signal rejects (no zero-byte digest)",
+    rejected?.message === "pre-aborted" && cancelled,
+    `rejected=${rejected?.message} sourceCancelled=${cancelled}`);
+}
+{
+  const ac = new AbortController();
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array(17).fill(7)); },
+    pull() { /* stall: never enqueue again */ },
+    cancel() { cancelled = true; },
+  });
+  const promise = hashStream(stream, { signal: ac.signal });
+  setTimeout(() => ac.abort(new Error("stall-abort")), 50);
+  let rejected = null;
+  try { await promise; } catch (e) { rejected = e; }
+  check("abort of stalled source rejects (no 17-byte partial digest)",
+    rejected?.message === "stall-abort" && cancelled,
+    `rejected=${rejected?.message} sourceCancelled=${cancelled}`);
+}
+
+// 5c. Abort latency against one huge chunk (finding 20): slicing +
+// periodic yields must bound it well under the ~1 s a single
+// synchronous 12 MiB hash took. Also verify the sliced path still
+// produces the correct digest for a multi-MiB single chunk.
+{
+  const big = randomBytes(12 * 1024 * 1024);
+  const oneChunk = () => new ReadableStream({
+    start(c) { c.enqueue(big); c.close(); },
+  });
+  const full = await hashStream(oneChunk());
+  check("single 12 MiB chunk digest == node:crypto (sliced path)",
+    hex(full.sha256) === createHash("sha256").update(big).digest("hex") &&
+    hex(full.md5) === createHash("md5").update(big).digest("hex") &&
+    full.bytes === big.length);
+  const ac = new AbortController();
+  const t0 = performance.now();
+  const promise = hashStream(oneChunk(), { signal: ac.signal });
+  setTimeout(() => ac.abort(new Error("huge-chunk-abort")), 5);
+  let rejected = null;
+  try { await promise; } catch (e) { rejected = e; }
+  const latencyMs = performance.now() - t0;
+  check("abort during single 12 MiB chunk rejects promptly (<300 ms)",
+    rejected?.message === "huge-chunk-abort" && latencyMs < 300,
+    `latency ${latencyMs.toFixed(0)} ms`);
+}
+
+// 6. Backpressure through hashStream itself (finding 20: the old
+// check bypassed hashStream and sampled queue depth before
+// enqueueing). The source enqueues on pull with HWM 1 and records
+// produced bytes; hashStream reports consumed bytes via onBytes.
+// Produced-minus-consumed is sampled after every enqueue and every
+// slice, and must stay within two chunks end to end.
+{
   const totalChunks = 40;
+  let producedChunks = 0;
+  let producedBytes = 0;
+  let consumedBytes = 0;
+  let maxInFlight = 0;
+  const sample = () => {
+    maxInFlight = Math.max(maxInFlight, producedBytes - consumedBytes);
+  };
   const stream = new ReadableStream(
     {
       pull(controller) {
-        if (produced >= totalChunks) return controller.close();
-        produced++;
-        maxQueued = Math.max(maxQueued, totalChunks - produced >= 0 ? 1 - controller.desiredSize : 0);
-        controller.enqueue(new Uint8Array(CHUNK).fill(produced));
+        if (producedChunks >= totalChunks) return controller.close();
+        producedChunks++;
+        producedBytes += CHUNK;
+        controller.enqueue(new Uint8Array(CHUNK).fill(producedChunks));
+        sample();
       },
     },
     { highWaterMark: 1 },
   );
-  const reader = stream.getReader();
-  let read = 0;
-  for (;;) {
-    const { done } = await reader.read();
-    if (done) break;
-    read++;
-    await new Promise((r) => setTimeout(r, 2)); // slow consumer
-  }
-  check("slow consumer: all chunks read, queue never exceeded HWM+1", read === totalChunks && maxQueued <= 2, `maxQueued=${maxQueued}`);
+  const { bytes } = await hashStream(stream, {
+    onBytes: (n) => { consumedBytes = n; sample(); },
+  });
+  check("hashStream backpressure: produced-consumed <= 2 chunks throughout",
+    bytes === totalChunks * CHUNK && maxInFlight <= 2 * CHUNK,
+    `maxInFlight=${(maxInFlight / 1024).toFixed(0)} KiB, chunk=${CHUNK / 1024} KiB`);
 }
 
 // 7. SHA-256-only throughput (publish promote verification path).
@@ -453,3 +573,4 @@ for (const chunk of [16 * 1024, 256 * 1024, 1024 * 1024]) {
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
 process.exit(failed.length ? 1 : 0);
+}

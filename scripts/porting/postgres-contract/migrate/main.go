@@ -1,8 +1,14 @@
 // Command migrate applies the upstream Postgres migrations exactly the
-// way internal/database/postgres.RunDBMigrations does (goose, postgres
-// dialect, WithAllowMissing, session advisory lock on a dedicated
-// connection), with one addition: -to stops at a version so the
-// contract harness can seed an old schema and then upgrade it.
+// way production does (goose, postgres dialect, WithAllowMissing,
+// session advisory lock on a dedicated connection, and -- like
+// internal/router/wire.go -- migrations.SetEngine with a real engine
+// before goose runs, so Go migrations that read through the engine,
+// e.g. the asset-mapping backfill, actually perform their work
+// instead of returning success on a nil engine), with one addition:
+// -to stops at a version so the contract harness can seed an old
+// schema and then upgrade it. The bucket the backfill reads is the
+// env-configured one; the harness points STORAGE_MODE=local at a
+// temp directory.
 //
 // It exists for scripts/porting/postgres-contract/run.mjs. It does not
 // modify any migration, schema, or SQL: the SQL files are read from
@@ -18,15 +24,19 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 
+	"xprem/internal/database"
 	"xprem/internal/database/postgres"
-	_ "xprem/internal/database/postgres/migrations"
+	"xprem/internal/database/postgres/migrations"
+	"xprem/internal/database/postgres/pgdb"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
@@ -45,6 +55,15 @@ func main() {
 		log.Fatalf("open: %v", err)
 	}
 	defer db.Close()
+
+	// Production wiring (wire.go): inject the engine before goose.
+	pool, err := pgxpool.New(context.Background(), dbURL)
+	if err != nil {
+		log.Fatalf("pool: %v", err)
+	}
+	defer pool.Close()
+	migrations.SetEngine(&database.Engine{Queries: pgdb.New(pool), DB: pool})
+	defer migrations.SetEngine(nil)
 
 	goose.SetBaseFS(os.DirFS(*root))
 	if err := goose.SetDialect("postgres"); err != nil {

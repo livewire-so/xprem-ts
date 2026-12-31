@@ -61,18 +61,26 @@ Rejected alternatives:
 
 ## Bounds and rules
 
-- **Peak memory:** O(chunk), independent of asset size.
-  `hashStream` holds one in-flight chunk (64 KiB design size), two
-  64-byte block tails, and ~200 B of hash state. The stream queue is
+- **Peak memory:** O(chunk), independent of asset size — a
+  structural bound, not an RSS measurement. `hashStream` holds one
+  in-flight chunk (64 KiB design size; a provider chunk larger than
+  that is hashed in 128 KiB slices but the chunk itself is already
+  resident, so the bound is really O(provider chunk)), two 64-byte
+  block tails, and ~200 B of hash state. The stream queue is
   `highWaterMark: 1` and the reader pulls the next chunk only after
-  hashing the current one, so in-flight bytes ≤ 2 chunks end to end.
-  Measured: streaming a 64 MiB asset dual-hash moved peak RSS by
-  **0.0–2.4 MiB** across runs; the buffered baseline (whole asset + WebCrypto
-  digest) moved it by **65.6 MiB**. Concurrency multiplies the bound
-  linearly: N concurrent hash operations ≤ N × ~128 KiB plus runtime
-  overhead — cap concurrent legacy-shaping/promote operations with a
-  semaphore sized per runtime (Workers 128 MB isolate, Supabase
-  256 MB worker) rather than relying on request concurrency limits.
+  hashing the current one; the spike asserts produced-minus-consumed
+  ≤ 2 chunks throughout, sampled after every enqueue and slice.
+  RSS is corroboration only: 5 ms sampling cannot observe peaks
+  inside a synchronous block, in either direction. Measured that
+  way, streaming a 64 MiB asset dual-hash moved peak RSS by
+  **0.0–2.4 MiB** across runs; the buffered baseline (whole asset +
+  WebCrypto digest, sampled while held) moved it by **~65 MiB**.
+  Concurrency multiplies the bound linearly: N concurrent hash
+  operations ≤ N × ~128 KiB plus runtime overhead at the design
+  chunk size — cap concurrent legacy-shaping/promote operations
+  with a semaphore sized per runtime (Workers 128 MB isolate,
+  Supabase 256 MB worker) rather than relying on request
+  concurrency limits.
 - **Chunk size:** 64 KiB. Measured dual-hash throughput is flat across
   16 KiB / 64 KiB / 256 KiB / 1 MiB chunks (roughly 10–18 MiB/s,
   run-to-run variance on shared CPU), so chunk size is chosen for
@@ -91,18 +99,30 @@ Rejected alternatives:
   Node/Bun use native hashing and are not CPU-bound here.
 - **Backpressure:** pull-based reader only; never `arrayBuffer()`,
   never a push loop that enqueues faster than the hasher drains. The
-  spike verifies a slow consumer keeps the queue at the HWM bound.
+  spike verifies this through `hashStream` itself
+  (produced-minus-consumed ≤ 2 chunks), not a stand-in consumer.
 - **Cancellation:** the caller's `AbortSignal` cancels the reader,
-  which propagates to the storage fetch body. Two measured details:
-  (a) abort after 50 ms stopped a 256 MiB source at 4.1 MiB produced;
-  (b) **without periodic event-loop yields, cancellation never
-  fires** — pure-JS hashing over an always-ready source is a
-  microtask-only loop that starves timers and abort delivery
-  (measured: a 50 ms abort did not fire over the full 256 MiB).
-  `hashStream` therefore yields every 4 MiB hashed. The yield bounds
-  abort latency; it does not reduce CPU time. On a real network
-  source the read itself yields, but the design must not depend on
-  that.
+  which propagates to the storage fetch body, and `hashStream`
+  **always rejects on abort — never resolves with a partial
+  digest**. `reader.cancel()` resolves a pending read as
+  `{done:true}`, indistinguishable from clean EOF, so the signal is
+  re-checked after every read (including the done read), before the
+  loop, between slices, and before returning. Pre-aborted and
+  stalled-source aborts are spike checks (an earlier version
+  resolved successfully with 0 / 17 bytes; fixed 2026-12-31).
+  Measured details: (a) abort after 50 ms stopped a 256 MiB source
+  at ~1–4 MiB produced; (b) **without periodic event-loop yields,
+  cancellation never fires** — pure-JS hashing over an always-ready
+  source is a microtask-only loop that starves timers and abort
+  delivery (measured: a 50 ms abort did not fire over the full
+  256 MiB); (c) one synchronous 12 MiB chunk delayed a 5 ms abort by
+  ~650 ms, so chunks are hashed in 128 KiB slices with a yield
+  every 256 KiB, bounding abort latency to roughly that much
+  hashing (~17 ms at dual-hash throughput) plus one timer turn,
+  independent of provider chunk size (spike asserts <300 ms;
+  measured 14 ms). The yield bounds abort latency; it does not
+  reduce CPU time. On a real network source the read itself yields,
+  but the design must not depend on that.
 - **Failure semantics unchanged:** digest mismatch, truncated read, or
   abort mid-hash is an error, never a partial manifest entry or a
   promoted blob. Byte count is returned and checked against the
@@ -110,8 +130,10 @@ Rejected alternatives:
 
 ## Measurement method (for the remaining proof)
 
-Peak memory on a real runtime is measured the same way the spike
-measures RSS, adapted per platform: Workers isolate memory metrics /
+Peak memory on a real runtime cannot be established by RSS-style
+sampling alone (it misses synchronous peaks); pair platform memory
+metrics with the structural produced-vs-consumed bound, adapted per
+platform: Workers isolate memory metrics /
 `performance.memory` where exposed, Supabase worker metrics, Vercel
 function memory reporting — sampled during a ≥32 MiB asset hash and
 stream, single and at target concurrency, against the buffered

@@ -17,6 +17,7 @@ permissions:
 jobs:
   postgres-contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -31,8 +32,9 @@ jobs:
           --health-retries 10
     env:
       CONTRACT_ADMIN_URL: postgres://postgres:contract@127.0.0.1:5432/postgres?sslmode=disable
-      POOLER_URL: postgres://postgres@127.0.0.1:6432/contract_a?sslmode=disable
-      POOLER_PREPARED: '1'
+      # Database name is rewritten by run.mjs to its uniquely named,
+      # exclusively created database; the pooler routes any name.
+      POOLER_URL: postgres://postgres@127.0.0.1:16432/placeholder?sslmode=disable
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,7 +51,7 @@ jobs:
       - name: Start transaction-mode PgBouncer
         env:
           PG_PORT: '5432'
-          PGBOUNCER_PORT: '6432'
+          PGBOUNCER_PORT: '16432'
           PGPASSWORD: contract
         run: bash scripts/porting/postgres-contract/start-pgbouncer.sh
       - name: Postgres contract checks

@@ -303,20 +303,35 @@ connection-path defect, never a reason to edit SQL silently.
 
 Gate 3 is implemented as `scripts/porting/postgres-contract/run.mjs`
 (CI: `.github/workflows/postgres-contract.yml`, Postgres 16 service +
-transaction-mode PgBouncer). Migrations run through goose exactly as
-production does (`migrate/main.go`: advisory lock, `WithAllowMissing`,
-NO TRANSACTION honored); everything else goes through node-postgres.
-Local run against PostgreSQL 16.16 + PgBouncer 1.22: **30/30 checks,
-~12 s**. Covered: fresh apply (52/52 recorded), replay no-op, catalog
-snapshot vs committed baseline (30 tables incl. `goose_db_version`,
-242 columns, 78 constraints, 76 indexes, 8 sequences), seeded upgrade
-from `20260724120000` with rows surviving and catalog identical to
-fresh, explicit + error-mid-transaction rollback, SQLSTATEs
-23505/23503, advisory-lock and `FOR UPDATE` contention (55P03),
-driver type round-trips, named prepared statements ×200 on a pool of
-4, and through the transaction pooler: atomicity, `FOR UPDATE`
-contention, named prepared statements ×50 across transactions
-(`max_prepared_statements=200`).
+transaction-mode PgBouncer, job timeout 15 min). Migrations run
+through goose exactly as production does (`migrate/main.go`:
+advisory lock, `WithAllowMissing`, NO TRANSACTION honored, and
+`migrations.SetEngine` with a real engine + local bucket, so the
+asset-mapping backfill actually copies). Everything else goes
+through node-postgres. The harness requires an explicit
+`CONTRACT_ADMIN_URL` (no default), creates uniquely named databases
+exclusively, and drops only its own; without `POOLER_URL` it fails
+rather than exiting green. Local run against PostgreSQL 16.4 +
+PgBouncer 1.22: **53/53 checks, ~8 s** (strengthened after the D4
+adversarial review; the earlier 30/30 run's deadlock, upgrade,
+prepared/pooler, catalog, and type checks were shown to admit false
+passes and have been replaced). Covered: fresh apply (52/52 exact
+applied set), replay no-op, catalog snapshot vs committed baseline
+(30 tables incl. `goose_db_version`, 242 columns, 78 constraints,
+76 indexes with validity, 5 triggers, 35 functions, 8 sequences
+with properties), seeded upgrade from `20260724120000` with
+intermediate version/schema assertions and row values/relationships
+verified, backfill copy across `20260913120000`, out-of-order
+`WithAllowMissing` application, explicit + error-mid-transaction
+rollback, SQLSTATEs 23505/23503 incl. measured ON DELETE RESTRICT,
+advisory-lock and `FOR UPDATE` contention (55P03), parameter-bound
+driver type round-trips (µs asserted server-side; driver conflates
+jsonb `'null'` with SQL NULL — asserted as a stated limit), named
+prepared statements on 4 concurrent pool connections (distinct
+backend pids), and through the transaction pooler (mode verified
+via `SHOW CONFIG`; backend reassignment compelled by occupying the
+whole pool): atomicity, `FOR UPDATE` contention, named prepared
+statements across a forced backend change.
 
 Findings that change earlier estimates:
 
