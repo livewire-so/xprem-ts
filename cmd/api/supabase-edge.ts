@@ -27,7 +27,7 @@ import { systemClock } from "../../internal/types/clock.ts";
 import { createSupabaseEdgePostgresDriverFactory } from "../../platform/supabase-edge/postgres.ts";
 import { createApp } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
-import { composeApp } from "./compose.ts";
+import { composeApp, versionFromEnv } from "./compose.ts";
 
 // Minimal local declaration of the Deno global this entry uses, so
 // the file needs no Deno type package. The guard keeps the module
@@ -66,6 +66,10 @@ function ensureApp(): App {
         typeof Deno !== "undefined" ? (Deno.env.get(key) ?? "") : "",
       loadDotenv: () => true,
       clock: systemClock,
+      // XPREM_VERSION build stamp; absent keeps "development".
+      version: versionFromEnv((key) =>
+        typeof Deno !== "undefined" ? (Deno.env.get(key) ?? "") : "",
+      ),
       // No redisConnect: D-18 refusal for CACHE_MODE=redis here.
       postgresDriverFactory: createSupabaseEdgePostgresDriverFactory(),
       jobsHost: "enqueue-only",

@@ -16,17 +16,17 @@
     },
     "mit": {
       "files": 712,
-      "loc": 108739
+      "loc": 108764
     }
   },
   "by_difficulty": {
     "D0": {
       "files": 505,
-      "loc": 106892
+      "loc": 106867
     },
     "D1": {
       "files": 403,
-      "loc": 52712
+      "loc": 52762
     },
     "D2": {
       "files": 113,
@@ -52,7 +52,7 @@
     },
     ".github": {
       "files": 23,
-      "loc": 5918
+      "loc": 5885
     },
     ".gitignore": {
       "files": 1,
@@ -72,7 +72,7 @@
     },
     "Dockerfile": {
       "files": 1,
-      "loc": 45
+      "loc": 95
     },
     "Dockerfile-dev": {
       "files": 1,
@@ -128,7 +128,7 @@
     },
     "helm": {
       "files": 13,
-      "loc": 1664
+      "loc": 1672
     },
     "internal": {
       "files": 398,
@@ -169,26 +169,30 @@
   },
   "by_status": {
     "excluded": {
-      "files": 271,
-      "loc": 1224
+      "files": 69,
+      "loc": 13048
     },
     "generated": {
       "files": 4,
       "loc": 7728
     },
     "pending": {
-      "files": 617,
-      "loc": 156595
+      "files": 395,
+      "loc": 78876
     },
     "ported": {
-      "files": 200,
-      "loc": 30262
+      "files": 358,
+      "loc": 96182
+    },
+    "stub": {
+      "files": 266,
+      "loc": 0
     }
   },
   "packages": {
     ".": {
       "files": 17,
-      "loc": 1325,
+      "loc": 1375,
       "license": "mit",
       "deps": []
     },
@@ -230,7 +234,7 @@
     },
     ".github/workflows": {
       "files": 4,
-      "loc": 594,
+      "loc": 561,
       "license": "mit",
       "deps": []
     },
@@ -809,7 +813,7 @@
     },
     "helm": {
       "files": 4,
-      "loc": 1299,
+      "loc": 1307,
       "license": "mit",
       "deps": []
     },
@@ -3061,7 +3065,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 167859
+        "loc": 167884
       },
       "config": {
         "files": 2,

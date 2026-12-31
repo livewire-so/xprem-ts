@@ -50,6 +50,17 @@ try {
 const codeRe = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|css|html)$/;
 const eeImportRe = /(?:from\s+|import\s*\(?\s*|require\s*\(\s*|@import\s+)["'`][^"'`]*(?:^|\/)ee(?:\/[^"'`]*)?["'`]/;
 
+function resolvesToStub(fromPath, spec) {
+  // Dashboard alias: "@/ee/..." resolves under apps/dashboard/src.
+  const base = spec.startsWith("@/")
+    ? join("apps/dashboard/src", spec.slice(2))
+    : spec.startsWith(".") ? join(dirname(fromPath), spec) : null;
+  if (!base) return false;
+  const candidates = [base, base + ".ts", base + ".tsx", base + ".js",
+    join(base, "index.ts"), join(base, "index.tsx")];
+  return candidates.some((c) => existsSync(join(root, c)) &&
+    read(c).toLowerCase().includes(STUB_MARKER));
+}
 const eeImportGlobalRe = /(?:from\s+|import\s*\(?\s*|require\s*\(\s*|@import\s+)["'`]([^"'`]*(?:^|\/)ee(?:\/[^"'`]*)?)["'`]/g;
 for (const path of files) {
   if (isEe(path)) continue; // never read ee content
@@ -65,6 +76,9 @@ for (const path of files) {
   if (!codeRe.test(path)) continue;
   const text = read(path);
   for (const m of text.matchAll(eeImportGlobalRe)) {
+    // Importing a clean-room stub at an ee path is the intended
+    // community-mode wiring; only imports of ee originals fail.
+    if (resolvesToStub(path, m[1])) continue;
     const line = text.slice(0, m.index).split("\n").pop() +
       m[0].split("\n")[0];
     const fullLine = text.split("\n")[text.slice(0, m.index).split("\n").length - 1].trim();
@@ -167,8 +181,16 @@ for (const dir of artifactDirs) {
         // path strings even when file paths do not.
         try {
           const text = readFileSync(full, "utf8");
-          if (/(?:^|["'\/])ee\/[A-Za-z0-9_\-\/]+/.test(text) ||
-              text.includes("Enterprise Edition License")) {
+          // The root dual-license notice names ee paths in prose; it is
+          // allowlisted by exact filename pending the MIT-only rewrite
+          // (legal-review item). Every other file is scanned strictly,
+          // including source maps, whose "sources" keep original paths
+          // even when the bundle is minified.
+          const isLicenseNotice = /^(LICENSE|LICENSE\.md|NOTICE|NOTICE\.md)$/.test(rel);
+          if (!isLicenseNotice &&
+              (/(?:^|["'\/])ee\/[A-Za-z0-9_\-\/]+/.test(text) ||
+               text.includes("Enterprise Edition License") ||
+               (rel.endsWith(".map") && /"sources"\s*:\s*\[[^\]]*ee\//.test(text)))) {
             failures.push(`artifact content references ee: ${rel}`);
           }
         } catch { /* binary artifact: path check above still applies */ }

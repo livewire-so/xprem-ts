@@ -38,11 +38,17 @@ import {
   nodeReadFile,
   nodeReadFileOrNull,
 } from "../../platform/node/localFs.ts";
+import {
+  initVersion,
+  version as buildVersion,
+} from "../../internal/version/version.ts";
 import { UNKNOWN_REQUEST_CONTEXT, createApp } from "./boot.ts";
 import {
   apiKeyProbeAllows,
   composeApp,
+  dashboardDistPath,
   resetComposeForTest,
+  versionFromEnv,
 } from "./compose.ts";
 import type { ComposeDeps } from "./compose.ts";
 
@@ -122,6 +128,48 @@ test("stateless local composition serves /hc and /ready", async () => {
     assert.equal(ready.status, 200);
     await app.shutdown();
   } finally {
+    await rm(bucketPath, { recursive: true, force: true });
+  }
+});
+
+test("versionFromEnv stamps only a non-blank XPREM_VERSION", () => {
+  // Absent/blank keeps the "development" default: entry points pass
+  // undefined and initVersion is never called.
+  assert.equal(versionFromEnv(() => ""), undefined);
+  assert.equal(versionFromEnv(() => "   "), undefined);
+  const env: Record<string, string> = { XPREM_VERSION: "v1.2.3" };
+  assert.equal(versionFromEnv((key) => env[key] ?? ""), "v1.2.3");
+  // Only the version key is read, never a lookalike.
+  assert.equal(
+    versionFromEnv((key) => (key === "VERSION" ? "v9.9.9" : "")),
+    undefined,
+  );
+});
+
+test("dashboardDistPath resolves from the entry module, not the interpreter", () => {
+  // Repo checkout layout and Docker image layout (/app) agree.
+  assert.equal(
+    dashboardDistPath("file:///app/cmd/api/main.ts"),
+    "/app/apps/dashboard/dist",
+  );
+  assert.equal(
+    dashboardDistPath("file:///srv/checkout/cmd/api/bun.ts"),
+    "/srv/checkout/apps/dashboard/dist",
+  );
+});
+
+test("compose stamps deps.version into the version module", async () => {
+  resetAll();
+  const bucketPath = await mkdtemp(join(tmpdir(), "compose-test-"));
+  try {
+    const stamped = deps(statelessEnv(bucketPath));
+    stamped.version = "v9.9.9-test";
+    const app = createApp(() => composeApp(stamped));
+    await app.ready;
+    assert.equal(buildVersion, "v9.9.9-test");
+    await app.shutdown();
+  } finally {
+    initVersion("development");
     await rm(bucketPath, { recursive: true, force: true });
   }
 });

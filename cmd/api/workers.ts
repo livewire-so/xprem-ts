@@ -22,7 +22,7 @@ import { systemClock } from "../../internal/types/clock.ts";
 import { createWorkersPostgresDriverFactory } from "../../platform/workers/postgres.ts";
 import { createApp } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
-import { composeApp } from "./compose.ts";
+import { composeApp, versionFromEnv } from "./compose.ts";
 
 export interface WorkersEnv {
   [key: string]: unknown;
@@ -45,14 +45,18 @@ function ensureApp(env: WorkersEnv): App {
   const hyperdrive = env.HYPERDRIVE as
     | { connectionString?: unknown }
     | undefined;
+  const lookup = (key: string): string => {
+    const value = env[key];
+    return typeof value === "string" ? value : "";
+  };
   const created = createApp(() =>
     composeApp({
-      env: (key) => {
-        const value = env[key];
-        return typeof value === "string" ? value : "";
-      },
+      env: lookup,
       loadDotenv: () => true,
       clock: systemClock,
+      // XPREM_VERSION build stamp from bindings; absent keeps
+      // "development".
+      version: versionFromEnv(lookup),
       // No redisConnect: D-18 refusal for CACHE_MODE=redis here.
       postgresDriverFactory:
         hyperdrive !== undefined &&

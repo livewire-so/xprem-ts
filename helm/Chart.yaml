@@ -1,7 +1,7 @@
 apiVersion: v2
 name: xprem
 icon: https://avatars.githubusercontent.com/u/12605993?v=4
-description: An open-source Go implementation of the Expo Updates protocol, designed for production with support for cloud storage like S3 and CDN integration, delivering fast and reliable OTA updates for React Native apps.
+description: An open-source TypeScript implementation of the Expo Updates protocol, designed for production with support for cloud storage like S3 and CDN integration, delivering fast and reliable OTA updates for React Native apps.
 
 # A chart can be either an 'application' or a 'library' chart.
 #
@@ -22,4 +22,8 @@ version: 1.0.0
 # incremented each time you make changes to the application. Versions are not expected to
 # follow Semantic Versioning. They should reflect the version the application is using.
 # It is recommended to use it with quotes.
-appVersion: "1.0.0"
+# Server, image, and chart share one version (docs/porting/
+# version-compatibility.md): chart version is X.Y.Z, appVersion and
+# the image tag are vX.Y.Z. The release workflow stamps all three
+# from the git tag; these in-tree values are the placeholder pair.
+appVersion: "v1.0.0"

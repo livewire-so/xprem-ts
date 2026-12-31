@@ -1,0 +1,107 @@
+name: Docker image
+
+# Build-only verification of the TypeScript server image: nothing is
+# pushed, signed, or published here (release.yml owns that, behind
+# the distribution gate). This job proves the Dockerfile builds, the
+# version stamp lands in the runtime environment, the dashboard dist
+# and migration SQL are in place, the process user is non-root, and
+# no ee path exists anywhere in the image filesystem.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'cmd/api/**'
+      - 'config/**'
+      - 'internal/**'
+      - 'platform/**'
+      - 'apps/dashboard/**'
+      - '.github/workflows/docker.yml'
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'cmd/api/**'
+      - 'config/**'
+      - 'internal/**'
+      - 'platform/**'
+      - 'apps/dashboard/**'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # A stamped VERSION (not "development") so the environment
+      # check below proves the ARG -> XPREM_VERSION wiring, the same
+      # path release CI uses with the git tag.
+      - name: Build image (no push)
+        run: |
+          docker buildx build \
+            --load \
+            --build-arg VERSION=v0.0.0-ci \
+            -t xprem:ci \
+            .
+
+      - name: Verify image filesystem and runtime contract
+        run: |
+          set -eu
+          # Non-root numeric user from the Dockerfile USER line.
+          test "$(docker run --rm --entrypoint id xprem:ci -u)" = "100"
+          test "$(docker run --rm --entrypoint id xprem:ci -g)" = "101"
+          docker run --rm --entrypoint sh xprem:ci -c '
+            set -eu
+            # Version stamp reached the runtime environment.
+            test "$XPREM_VERSION" = "v0.0.0-ci"
+            # Entrypoint, dashboard dist at the module-relative path
+            # cmd/api/compose.ts derives, and boot-time migration SQL.
+            test -f /app/cmd/api/main.ts
+            test -f /app/apps/dashboard/dist/index.html
+            ls /app/internal/database/postgres/migrations/*.sql >/dev/null
+            # Production dependency present, dev tooling absent.
+            test -d /app/node_modules/pg
+            test ! -e /app/node_modules/typescript
+            # No ee path anywhere in the image, and no Go originals
+            # or tests survived the source-stage prune.
+            test ! -e /app/ee
+            test -z "$(find /app -type d -name ee -print -quit)"
+            test -z "$(find /app/cmd /app/config /app/internal /app/platform -name "*.go" -print -quit)"
+            test -z "$(find /app/cmd /app/config /app/internal /app/platform -name "*.test.ts" -print -quit)"
+          '
+
+      # Bundle-level ee exclusion: extract the image /app tree and run
+      # the artifact scan over it (path segments, content strings,
+      # source-map sources, license notice). The dashboard bundle is
+      # minified, so this complements -- not replaces -- the tree
+      # distribution gate: the bundle is built in-image from the
+      # stubbed tree, and the stub marker must be present in it.
+      - name: Artifact scan of image filesystem
+        run: |
+          set -eu
+          cid=$(docker create xprem:ci)
+          mkdir -p /tmp/image-app
+          docker cp "$cid:/app/." /tmp/image-app/
+          docker rm "$cid" >/dev/null
+          node scripts/porting/check-ee-boundary.mjs --artifact /tmp/image-app
+          grep -rl "clean-room stub" /tmp/image-app/apps/dashboard/dist >/dev/null

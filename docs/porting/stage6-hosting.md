@@ -222,6 +222,13 @@ community mode the dashboard therefore cannot:
   501;
 - delete or rename an app, change its git URL, or download its
   certificate;
+- add or retire signing keys from the dashboard in DB mode --
+  admin-only signing-key add/retire refuse 403 there too (same
+  visibility seam, measured in stage7-gates.md gates 15/16
+  finding 1; stage-8 decision: no seam exemption, this document
+  corrected to match). Provision/rotate signing keys outside
+  the dashboard in DB mode; do not plan a dashboard key-rotation
+  step into a DB-mode runbook.
 - use roles/permissions administration, audit log, licensing,
   SSO, device identity, or Observe surfaces (501 not-supported).
 
@@ -229,8 +236,8 @@ What still works: CLI/API-key flows (publish, rollback, republish
 via eoas) under the F-1 community policy — a key carrying
 restriction rows is refused, so restricted keys must be replaced
 with unrestricted ones or the deployment needs the ee build;
-admin-only signing-key add/retire; read-only AnyViewer dashboard
-views in stateless mode (single-tenant assertion, boot-logged).
+read-only AnyViewer dashboard views in stateless mode
+(single-tenant assertion, boot-logged).
 In DB mode there is no visibility seam, so AnyViewer dashboard
 views refuse dashboard sessions too (fail-closed); do not add a
 seam against a shared multi-tenant database.

@@ -5,8 +5,12 @@
 replicaCount: 1 # Do not use more than 1 replica if storageMode is set to local
 
 image:
-  repository: ghcr.io/mercuretechnologies/xprem
-  tag: latest
+  # The registry the release workflow pushes to
+  # (ghcr.io/<repository_owner>/xprem). Empty tag defaults to the
+  # chart appVersion in the deployment template, keeping image tag,
+  # appVersion, and the runtime version stamp on the same vX.Y.Z.
+  repository: ghcr.io/livewire-so/xprem
+  tag: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -701,7 +705,7 @@ podAnnotations: {}
     # prometheus.io/port: "3000"
 
 podSecurityContext: {}
-# fsGroup: 2000
+# fsGroup: 101
 
 securityContext: {}
   # capabilities:
@@ -709,7 +713,7 @@ securityContext: {}
   #   - ALL
   # readOnlyRootFilesystem: true
 # runAsNonRoot: true
-# runAsUser: 1000
+# runAsUser: 100
 
 service:
   type: ClusterIP

@@ -129,7 +129,9 @@ export interface ComposeDeps {
   // fatals throw and readiness never flips (D-18 refusal shape).
   exit?: (code: number) => void;
   clock?: Clock;
-  // Build version stamp; absent keeps the "development" default.
+  // Build version stamp (entry points resolve it from
+  // XPREM_VERSION via versionFromEnv); absent keeps the
+  // "development" default.
   version?: string;
   // Redis socket adapter. Absent refuses CACHE_MODE=redis and
   // redis-sentinel at composition init (D-18: Workers and Supabase
@@ -162,6 +164,41 @@ export interface ComposeDeps {
   dashboardAssets?: DashboardAssetsDeps;
 }
 
+// VERSION_ENV_KEY is the runtime environment variable carrying the
+// build version stamp into every entry point. The Docker image sets
+// it from the VERSION build arg (the git tag in release CI); hosted
+// runtimes set it in project settings / bindings. It is deployment
+// surface, not app config: config/config.ts never reads it, so it
+// does not enter the Go config defaults table.
+export const VERSION_ENV_KEY = "XPREM_VERSION";
+
+// versionFromEnv resolves the deps.version stamp from an entry
+// point's environment lookup. Absent or blank keeps the
+// "development" default (initVersion is never called), which the
+// local-cache bypass and cache keys branch on; a stamped release
+// must therefore always carry a non-empty value.
+export function versionFromEnv(
+  lookup: (key: string) => string,
+): string | undefined {
+  const value = lookup(VERSION_ENV_KEY).trim();
+  return value === "" ? undefined : value;
+}
+
+// dashboardDistPath derives the dashboard build directory from the
+// entry point module's own URL: cmd/api/<entry>.ts ->
+// <root>/apps/dashboard/dist. The Go derivation
+// (routes_dashboard_assets.getDashboardPath) keys off the binary
+// path, which for a TypeScript entry point is the Node/Bun
+// interpreter, not the application root, so it would point inside
+// the interpreter's install prefix in the Docker image. The module
+// URL gives the same layout in a repo checkout and in the image
+// (/app/cmd/api/main.ts -> /app/apps/dashboard/dist).
+export function dashboardDistPath(moduleUrl: string): string {
+  return decodeURIComponent(
+    new URL("../../apps/dashboard/dist", moduleUrl).pathname,
+  );
+}
+
 let configPhaseDone = false;
 
 // initConfigPhase is Go's init(): capture defaults from the
@@ -170,8 +207,15 @@ let configPhaseDone = false;
 // before binding so an invalid config never binds the port, as in
 // Go. composeApp calls it when the entry point did not (edge).
 export function initConfigPhase(deps: ComposeDeps): void {
-  if (configPhaseDone) return;
+  // The stamp applies even when the config phase already ran: the
+  // Node entry point runs this phase before .env loading (Go init
+  // order), when an XPREM_VERSION that only exists in .env is not
+  // visible yet, and composeApp re-enters here with the post-dotenv
+  // deps before constructing any version consumer (cache, Expo
+  // provider, dashboard). A real environment value (the Docker
+  // image) is visible on the first call already.
   if (deps.version !== undefined) initVersion(deps.version);
+  if (configPhaseDone) return;
   if (!isConfigInitialized()) {
     const preDotenv = deps.preDotenvEnv;
     let dotenvLoaded = false;

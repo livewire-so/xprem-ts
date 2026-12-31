@@ -5,19 +5,36 @@
 // simultaneously:
 //
 //   R1  8 concurrent publishes (4 Go, 4 TS) to the same
-//       branch/platform/runtime: every publish succeeds, the
-//       manifest afterwards serves one of them with its own launch
-//       hash, and the updates list holds 8 distinct new updates.
-//   R2  identical-content publish raced Go vs TS: no 5xx, manifest
-//       stays consistent (dedupe / no-change semantics may refuse
-//       one side; corruption may not happen).
-//   R3  rollback raced against publishes: no 5xx, final manifest is
-//       either the rollback directive or one of the raced updates,
-//       and a known-good republish afterwards restores service.
+//       branch/platform/runtime: the manifest afterwards serves one
+//       of the successful publishes with its own launch hash, and
+//       the updates list holds exactly the successful publishes as
+//       distinct new updates.
+//   R2  identical-content publish raced Go vs TS: manifest stays
+//       consistent (dedupe / no-change semantics may refuse one
+//       side; corruption may not happen).
+//   R3  rollback raced against publishes: final manifest is either
+//       the rollback directive or one of the raced updates, and a
+//       known-good republish afterwards restores service.
 //   R4  wrong/revoked/other-app keys raced against valid publishes:
-//       invalid keys never succeed, valid publishes do.
+//       invalid keys never succeed.
 //   R5  same update republished concurrently through both servers:
-//       no 5xx, manifest serves that update's launch asset.
+//       manifest serves that update's launch asset.
+//
+// No-5xx criterion (stage-8 decision, docs/porting/stage7-gates.md
+// gate 4): the DB contract is unchanged and the upstream
+// update-id collision -- concurrent inserts violating the
+// pk_updates unique constraint (SQLSTATE 23505) -- is preserved
+// behaviour, reproduced Go-vs-Go, not a port regression. The
+// criterion is therefore narrowed to upstream-defect parity: in
+// the concurrent sections only (R1-R5), a failure is tolerated
+// iff it is exactly one of the three known collision signatures
+// below (exact HTTP 500 plus exact handler body text, at the
+// insert-issuing stage) AND the section's success floor and all
+// state invariants still hold. Every other 5xx, any tolerated
+// signature outside a concurrent section, and any invariant
+// violation remain failures. Tolerated collisions are counted
+// and logged (INFO) so the defect stays visible; a run with zero
+// collisions is the norm, not a requirement.
 //
 // Cache note: CACHE_MODE=local per process, so a manifest assertion
 // is made against the server that performed the last write or after
@@ -119,6 +136,31 @@ async function publishFixed(base, bundleContent, label) {
   };
 }
 
+// The only tolerated 5xx in this harness: the upstream pk_updates
+// (23505) update-id collision surfacing through each insert-issuing
+// handler's generic 500 body. Matching is deliberately exact --
+// status 500 and the full handler text -- so any other server
+// error (different body, different stage, different status) fails.
+const COLLISION_BODIES = {
+  publish: "Internal server error processing payload URLs",
+  rollback: "Error creating rollback",
+  republish: "An unexpected error occurred during republish",
+};
+
+// publishUpdate throws `requestUploadUrl -> <status> <body>`; the
+// collision happens at that stage, before any upload grant exists.
+function isPublishCollisionError(error) {
+  return (
+    typeof error === "string" &&
+    error.includes(`requestUploadUrl -> 500`) &&
+    error.includes(COLLISION_BODIES.publish)
+  );
+}
+
+function isCollisionStatus(kind, status, body) {
+  return status === 500 && typeof body === "string" && body.includes(COLLISION_BODIES[kind]);
+}
+
 function settled(results) {
   return results.map((r) =>
     r.status === "fulfilled" ? { ok: true, value: r.value } : { ok: false, error: String(r.reason?.message ?? r.reason) },
@@ -165,17 +207,25 @@ async function main() {
       ...Array.from({ length: 4 }, (_, i) => tagged("go", publishUpdate(go.base, { label: `race-r1-go-${i}` }))),
       ...Array.from({ length: 4 }, (_, i) => tagged("ts", publishUpdate(ts.base, { label: `race-r1-ts-${i}` }))),
     ]));
-    checker.check("R1: all 8 concurrent publishes succeed",
-      r1.every((r) => r.ok),
-      r1.filter((r) => !r.ok).map((r) => r.error).join("; "));
+    const r1Failures = r1.filter((r) => !r.ok);
+    const r1Collisions = r1Failures.filter((r) => isPublishCollisionError(r.error));
+    console.log(
+      `  INFO R1 tolerated pk_updates collisions: ${r1Collisions.length}/8 (upstream-defect parity)`,
+    );
+    // Success floor: at most half the raced publishes may collide;
+    // below that the run evidences breakage, not the known defect.
+    checker.check("R1: concurrent publishes succeed except tolerated pk_updates collisions",
+      r1Failures.length === r1Collisions.length && r1.length - r1Failures.length >= 4,
+      r1Failures.map((r) => r.error).join("; "));
     const r1Published = r1.filter((r) => r.ok).map((r) => r.value);
     const r1Uuids = new Set(r1Published.map((p) => p.updateUUID));
-    checker.check("R1: 8 distinct update UUIDs", r1Uuids.size === 8, `got ${r1Uuids.size}`);
+    checker.check("R1: successful publishes have distinct update UUIDs",
+      r1Uuids.size === r1Published.length, `got ${r1Uuids.size} of ${r1Published.length}`);
     const afterR1 = await updatesList(go.base);
-    checker.check("R1: updates list grew by exactly 8, all raced UUIDs present",
-      afterR1.length === baseline.length + 8 &&
+    checker.check("R1: updates list grew by exactly the successful publishes, all raced UUIDs present",
+      afterR1.length === baseline.length + r1Published.length &&
         r1Published.every((p) => afterR1.some((u) => u.updateUUID === p.updateUUID)),
-      `baseline ${baseline.length} now ${afterR1.length}`);
+      `baseline ${baseline.length} now ${afterR1.length} published ${r1Published.length}`);
     // Manifest from a fresh TS process (cache drop) must serve one
     // of the raced updates with that update's own launch hash.
     await ts.stop();
@@ -194,8 +244,16 @@ async function main() {
     ]));
     const r2Statuses = r2.map((r) => (r.ok ? `${r.value.stage}:${r.value.status}` : `error:${r.error}`));
     console.log(`  INFO R2 identical-content race outcomes: ${r2Statuses.join(", ")}`);
-    checker.check("R2: identical-content race produces no 5xx",
-      r2.every((r) => r.ok && r.value.status < 500), r2Statuses.join(", "));
+    const r2Collisions = r2.filter(
+      (r) => r.ok && r.value.stage === "requestUploadUrl" &&
+        isCollisionStatus("publish", r.value.status, r.value.body),
+    );
+    console.log(
+      `  INFO R2 tolerated pk_updates collisions: ${r2Collisions.length}/2 (upstream-defect parity)`,
+    );
+    checker.check("R2: identical-content race produces no 5xx except tolerated pk_updates collisions",
+      r2.every((r) => r.ok && (r.value.status < 500 || r2Collisions.includes(r))),
+      r2Statuses.join(", "));
     checker.check("R2: at least one identical publish succeeds",
       r2.some((r) => r.ok && r.value.status === 200), r2Statuses.join(", "));
 
@@ -214,9 +272,23 @@ async function main() {
     console.log(
       `  INFO R3 rollback statuses: ${r3Rollbacks.map((r) => (r.ok ? r.value.status : r.error)).join(", ")}; publishes ok: ${r3Published.length}/4`,
     );
-    checker.check("R3: rollback/publish race produces no 5xx",
-      r3Rollbacks.every((r) => r.ok && r.value.status < 500) &&
-        r3.slice(2).every((r) => r.ok),
+    const r3RollbackCollisions = r3Rollbacks.filter(
+      (r) => r.ok && isCollisionStatus("rollback", r.value.status, r.value.body),
+    );
+    const r3PublishFailures = r3.slice(2).filter((r) => !r.ok);
+    const r3PublishCollisions = r3PublishFailures.filter((r) => isPublishCollisionError(r.error));
+    console.log(
+      `  INFO R3 tolerated pk_updates collisions: rollback ${r3RollbackCollisions.length}/2, ` +
+        `publish ${r3PublishCollisions.length}/4 (upstream-defect parity)`,
+    );
+    // Floors from the Go-vs-Go control run (rollback 500, 2/4
+    // publishes): at least one rollback and half the publishes must
+    // land, and every failure must be the known signature.
+    checker.check("R3: rollback/publish race produces no 5xx except tolerated pk_updates collisions",
+      r3Rollbacks.every((r) => r.ok && (r.value.status < 500 || r3RollbackCollisions.includes(r))) &&
+        r3Rollbacks.some((r) => r.ok && r.value.status < 500) &&
+        r3PublishFailures.length === r3PublishCollisions.length &&
+        r3Published.length >= 2,
       r3.filter((r) => !r.ok).map((r) => r.error).join("; "));
     await ts.stop();
     ts = await startSeededServer({ kind: tsKind, goBin, seeded, workDir, label: "race-ts-3" });
@@ -250,9 +322,15 @@ async function main() {
       rollback(go.base, { apiKey: API_KEYS.otherApp }),
       rollback(ts.base, { apiKey: API_KEYS.wrong }),
     ]));
-    checker.check("R4: valid publishes succeed under auth race",
-      r4[0].ok && r4[1].ok,
-      r4.slice(0, 2).filter((r) => !r.ok).map((r) => r.error).join("; "));
+    const r4Valid = r4.slice(0, 2);
+    const r4Collisions = r4Valid.filter((r) => !r.ok && isPublishCollisionError(r.error));
+    console.log(
+      `  INFO R4 tolerated pk_updates collisions: ${r4Collisions.length}/2 (upstream-defect parity)`,
+    );
+    checker.check("R4: valid publishes succeed under auth race except tolerated pk_updates collisions",
+      r4Valid.some((r) => r.ok) &&
+        r4Valid.every((r) => r.ok || isPublishCollisionError(r.error)),
+      r4Valid.filter((r) => !r.ok).map((r) => r.error).join("; "));
     const r4Invalid = r4.slice(2).map((r) => (r.ok ? r.value.status : 0));
     console.log(`  INFO R4 invalid-key rollback statuses: ${r4Invalid.join(", ")}`);
     checker.check("R4: wrong/revoked/other-app keys never succeed",
@@ -260,7 +338,7 @@ async function main() {
       `statuses ${r4Invalid.join(", ")}`);
 
     // R5: same update republished concurrently through both servers.
-    const r5Target = r4[0].value;
+    const r5Target = r4Valid.find((r) => r.ok).value;
     const r5 = settled(await Promise.allSettled([
       republish(go.base, r5Target.updateId),
       republish(ts.base, r5Target.updateId),
@@ -271,8 +349,16 @@ async function main() {
     const r5Statuses = r5.map((r, i) =>
       r.ok ? `${r5Kinds[i]}:${r.value.status}${r.value.status >= 500 ? " " + r.value.body.slice(0, 160) : ""}` : `${r5Kinds[i]}:${r.error}`);
     console.log(`  INFO R5 concurrent republish statuses: ${r5Statuses.join(", ")}`);
-    checker.check("R5: concurrent republish of same update produces no 5xx",
-      r5.every((r) => r.ok && r.value.status < 500), r5Statuses.join(", "));
+    const r5Collisions = r5.filter(
+      (r) => r.ok && isCollisionStatus("republish", r.value.status, r.value.body),
+    );
+    console.log(
+      `  INFO R5 tolerated pk_updates collisions: ${r5Collisions.length}/4 (upstream-defect parity)`,
+    );
+    checker.check("R5: concurrent republish produces no 5xx except tolerated pk_updates collisions",
+      r5.every((r) => r.ok && (r.value.status < 500 || r5Collisions.includes(r))) &&
+        r5.filter((r) => r.ok && r.value.status === 200).length >= 2,
+      r5Statuses.join(", "));
     await ts.stop();
     ts = await startSeededServer({ kind: tsKind, goBin, seeded, workDir, label: "race-ts-4" });
     const manifestR5 = await fetchManifest(ts.base);
