@@ -15,9 +15,9 @@
 // may. TODO(port): ee clean-room replacements (section 12, D-17).
 
 import { newAdminMiddleware } from "../middleware/auth_middleware.ts";
+import { renderError } from "../handlers/errors.ts";
 import {
   httpError,
-  renderError,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
@@ -292,7 +292,7 @@ export class AppGroup {
         const credential = scope.cliAuth;
         if (credential !== null) {
           if (!access.token) {
-            return renderError(403, "This route requires a dashboard session");
+            return renderError(scope, 403, "This route requires a dashboard session");
           }
           const refusal = await authorizeCliRequest(
             this.apiKeyAccess,

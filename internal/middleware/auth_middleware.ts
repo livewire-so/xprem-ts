@@ -13,9 +13,9 @@ import {
   type DashboardPrincipal,
 } from "../services/dashboard_auth_service.ts";
 import type { CliCredential } from "../services/request_context.ts";
+import { renderCliAuthError } from "../handlers/errors.ts";
 import {
   httpError,
-  renderCliAuthError,
   serviceContextOf,
   withScope,
   type Handler,
@@ -50,7 +50,7 @@ export function newAuthMiddleware(
             auth,
           );
         } catch (err) {
-          return renderCliAuthError(err);
+          return renderCliAuthError(scope, err);
         }
         // The credential must be for the app it was authenticated
         // against; a service answering with another app's credential

@@ -8,8 +8,8 @@ import { getAuth } from "../helpers/auth.ts";
 import type { CliAuthService } from "../services/cli_auth_service.ts";
 import type { CliCredential } from "../services/request_context.ts";
 import { newBodyLimitMiddleware } from "../middleware/body_limit_middleware.ts";
+import { renderCliAuthError } from "../handlers/errors.ts";
 import {
-  renderCliAuthError,
   serviceContextOf,
   withScope,
   type Handler,
@@ -94,7 +94,7 @@ export class PublishGroup {
             getAuth(request),
           );
         } catch (err) {
-          return renderCliAuthError(err);
+          return renderCliAuthError(scope, err);
         }
         const branchName = await resolveBranch(request, scope);
         const refusal = await authorizeCliRequest(

@@ -16,9 +16,10 @@
 import { legacyFallbackAppId } from "../../config/apps.ts";
 import { configLogger, getEnv } from "../../config/config.ts";
 import type { McpHandler } from "../mcp/handler.ts";
+import { renderError } from "../handlers/errors.ts";
 import {
   httpError,
-  renderError,
+  newRequestScope,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
@@ -259,9 +260,18 @@ export interface AppContainer {
 // notSupportedHandler is the explicit refusal an ee-backed surface answers
 // when no clean-room implementation is injected (section 12: deny, or an
 // explicit not-supported response — never fail open).
+// The refusal renderer copies preset headers and never mutates the
+// scope, so one shared empty scope is safe; these handlers preset
+// nothing of their own (scope headers merge at the router).
+const refusalScope = newRequestScope();
+
 export function notSupportedHandler(surface: string): Handler {
   return async (): Promise<Response> =>
-    renderError(501, surface + " is not supported in this deployment");
+    renderError(
+      refusalScope,
+      501,
+      surface + " is not supported in this deployment",
+    );
 }
 
 function notSupportedGroup<T extends object>(

@@ -13,7 +13,7 @@ import {
   jsonResponse,
   sanitizeHttpStatus,
   statusText,
-} from "./http_seam.ts";
+} from "../middleware/http.ts";
 
 export class APIError {
   title = "";

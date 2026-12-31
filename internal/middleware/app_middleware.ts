@@ -3,8 +3,8 @@
 import { validateAppId } from "../../config/apps.ts";
 import type { AppConfig } from "../../config/apps.ts";
 import type { AppRepository } from "../services/app_service.ts";
+import { renderError } from "../handlers/errors.ts";
 import {
-  renderError,
   withScope,
   type Handler,
   type MiddlewareFunc,
@@ -21,13 +21,13 @@ export function appResolverMiddleware(
     async (request: Request, scope: RequestScope): Promise<Response> => {
       const appId = scope.vars["APP_ID"] ?? "";
       if (!isValidAppId(appId)) {
-        return renderError(400, "invalid app id");
+        return renderError(scope, 400, "invalid app id");
       }
       let app: AppConfig;
       try {
         app = await appRepository.getAppById(scope.signal, appId);
       } catch {
-        return renderError(404, "app not found");
+        return renderError(scope, 404, "app not found");
       }
       return next(request, withScope(scope, { app }));
     };

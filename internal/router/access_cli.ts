@@ -5,11 +5,8 @@
 
 import { getenv } from "../../config/config.ts";
 import { clientIp } from "../helpers/client_ip.ts";
-import {
-  renderCliAuthError,
-  renderError,
-  type RequestScope,
-} from "../middleware/http.ts";
+import { renderCliAuthError, renderError } from "../handlers/errors.ts";
+import type { RequestScope } from "../middleware/http.ts";
 import type { CliCredential } from "../services/request_context.ts";
 import type { Action, CliAccessPolicy } from "./access_app.ts";
 
@@ -34,7 +31,7 @@ export async function authorizeCliRequest(
   branchName: string,
 ): Promise<Response | null> {
   if (branchName === "") {
-    return renderError(403, "This route requires a branch");
+    return renderError(scope, 403, "This route requires a branch");
   }
   // Re-verify the credential was authenticated for the app this route
   // names, whatever path produced it (auth middleware, publish guard,
@@ -44,7 +41,7 @@ export async function authorizeCliRequest(
   // disagree about which app was authenticated.
   const routeAppId = scope.vars["APP_ID"] ?? "";
   if (routeAppId === "" || credential.appId !== routeAppId) {
-    return renderError(403, "This credential is not valid for this app");
+    return renderError(scope, 403, "This credential is not valid for this app");
   }
   if (credential.keyId !== 0n) {
     try {
@@ -56,7 +53,7 @@ export async function authorizeCliRequest(
         clientIp: clientIp(request, scope.peerAddress, scope.getenv ?? getenv),
       });
     } catch (err) {
-      return renderCliAuthError(err);
+      return renderCliAuthError(scope, err);
     }
   }
   return null;
