@@ -1,9 +1,14 @@
 # updates/ is the default LOCAL_BUCKET_BASE_PATH, so a dev machine accumulates
 # real update payloads there (hundreds of MB). None of it belongs in an image:
-# the server recreates the tree at runtime. The directory itself must survive
-# the exclusion because both Dockerfiles do `COPY updates ./updates`, which
-# fails outright when the path is absent from the context. Re-including the
-# tracked .keep files is what keeps it present but empty.
+# the server recreates the tree at runtime. The tracked .keep files stay so
+# Dockerfile-dev's `COPY updates ./updates` still finds the directory.
 updates/**
 !updates/.keep
 !updates/DO_NOT_USE/.keep
+# Host installs must not leak into images: both Dockerfiles run npm ci
+# from the lockfiles, and a host node_modules can carry the wrong
+# platform's binaries.
+node_modules
+apps/*/node_modules
+.git
+.env

@@ -1,13 +1,8 @@
-version: '3.9'
-
+# Local development stack for the TypeScript server.
+# Observe/ClickHouse is not part of this distribution (telemetry
+# ingestion refuses explicitly when CLICKHOUSE_URL is set), so no
+# ClickHouse service is defined here.
 services:
-#  redis:
-#    image: redis:6.0.9
-#    environment:
-#      - REDIS_PASSWORD=secret
-#    ports:
-#      - "6379:6379"
-#
   prometheus:
     image: prom/prometheus:latest
     ports:
@@ -25,38 +20,27 @@ services:
       - "3000:3000"
     volumes:
       - .:/app
+      - /app/node_modules
+      - /app/apps/dashboard/node_modules
       - ~/.aws:/root/.aws:ro
-      - ./updates:/updates
     env_file:
-      - .env
-    command: reflex -r '\.go' -s -- sh -c "ls -l cmd/api && go run cmd/api/main.go"
+      - path: .env
+        required: false
+    environment:
+      # prometheus.yml scrapes /metrics, which is only registered
+      # when this is "true" (internal/router/routes_infra.ts).
+      PROMETHEUS_ENABLED: "true"
 
   postgres:
     image: postgres:latest
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-expo_ota_dev}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
-
-  clickhouse:
-    image: clickhouse/clickhouse-server:25.3
-    environment:
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-secret}
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-expo_ota_dev}
-    ports:
-      - "127.0.0.1:8123:8123"
-      - "127.0.0.1:9000:9000"
-    ulimits:
-      nofile:
-        soft: 262144
-        hard: 262144
-    volumes:
-      - clickhouse_data:/var/lib/clickhouse
 
   ota-server-test:
     build:
@@ -64,10 +48,11 @@ services:
       dockerfile: Dockerfile-dev
     volumes:
       - .:/app
+      - /app/node_modules
+      - /app/apps/dashboard/node_modules
       - ~/.aws:/root/.aws:ro
-    command: go test -v ./...
+    command: npm run typecheck
     profiles: ["test"]
 
 volumes:
   postgres_data:
-  clickhouse_data:

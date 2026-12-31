@@ -1,37 +1,29 @@
-# Start with the official Golang base image
-FROM golang:1.26-alpine
+# Development image: the TypeScript server from source on Node 24
+# (native type stripping, same entry as the production Dockerfile),
+# with dev dependencies installed and file watching for reloads.
+# docker-compose.yml mounts the working tree over /app and keeps
+# node_modules in anonymous volumes so host and container installs
+# do not clobber each other.
+FROM node:24-alpine
 
-# Install necessary packages
-RUN apk add --no-cache git bash curl unzip entr
+RUN apk add --no-cache git bash curl
 
-# Install Reflex for hot reloading
-RUN go install github.com/cespare/reflex@latest
-
-# Ensure go binaries and AWS CLI are available in the PATH
-ENV PATH="/go/bin:${PATH}"
-
-# Set the Current Working Directory inside the container
 WORKDIR /app
 
-# Copy go mod and sum files
-COPY go.mod go.sum ./
+COPY package.json package-lock.json ./
+RUN npm ci
 
-# Download all dependencies. Dependencies will be cached if the go.mod and go.sum files are not changed
-RUN go mod download
+COPY apps/dashboard/package.json apps/dashboard/package-lock.json ./apps/dashboard/
+RUN cd apps/dashboard && npm ci
 
-# Copy the source from the current directory to the Working Directory inside the container
 COPY cmd ./cmd
-COPY internal ./internal
-COPY ee ./ee
-COPY keys ./keys
 COPY config ./config
+COPY internal ./internal
+COPY platform ./platform
+COPY apps/dashboard ./apps/dashboard
+COPY keys ./keys
 COPY updates ./updates
 COPY test ./test
-RUN if [ -f .env ]; then cp .env /app/.env; fi
 
-
-# Install dependencies
-RUN go get ./...
-
-# Command to run the application with Reflex
-CMD ["reflex", "-r", "\\.go", "-s", "--", "sh", "-c", "go run cmd/api/main.go"]
+EXPOSE 3000
+CMD ["node", "--watch", "cmd/api/main.ts"]
