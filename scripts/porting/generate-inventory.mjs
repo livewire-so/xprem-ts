@@ -164,6 +164,20 @@ const TS_ONLY = [
   "scripts/porting/check-async-inventory.mjs",
   "scripts/porting/check-async-inventory.test.mjs",
   "test/expo_multipart_parser.test.ts",
+  // Stage-6 conformance harnesses (black-box; no upstream counterpart).
+  ".github/workflows/conformance.yml",
+  "scripts/conformance/README.md",
+  "scripts/conformance/eoas-e2e.mjs",
+  "scripts/conformance/lib.mjs",
+  "scripts/conformance/mixed.mjs",
+  "scripts/conformance/periodic.ts",
+  "scripts/conformance/redis.ts",
+  "scripts/conformance/runtime.mjs",
+  "scripts/conformance/streaming-worker.ts",
+  "scripts/conformance/streaming-workers.mjs",
+  "scripts/conformance/streaming.ts",
+  "scripts/conformance/suite.mjs",
+  "scripts/conformance/vercel-shim.mjs",
 ];
 
 function tsOnlyNotes(path) {
@@ -181,6 +195,9 @@ function tsOnlyNotes(path) {
   }
   if (path.includes(".marshal.") || path.includes("generate-marshal")) {
     return "stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit";
+  }
+  if (path.startsWith("scripts/conformance/") || path === ".github/workflows/conformance.yml") {
+    return "stage-6 conformance harness; black-box gate, no upstream file counterpart";
   }
   if (path.startsWith("platform/")) {
     return "stage-4 platform layout and isolation rules; implementations land per runtime";

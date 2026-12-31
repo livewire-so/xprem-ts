@@ -1,0 +1,88 @@
+# Conformance harnesses (stage 6)
+
+Black-box conformance for the TypeScript port: every harness spawns a
+public entry point or attaches to a base URL and judges wire
+behaviour plus cross-server observable state. Nothing imports the
+composition root, so the harnesses survive `cmd/api` wiring changes.
+Exit codes everywhere: `0` pass, `1` failures, `2` NOT RUN (missing
+configuration; never a pass).
+
+CI: `.github/workflows/conformance.yml`. The seeded gates need the
+composition root to reach `/ready` 200; until that wiring lands they
+fail at the readiness check with the server log attached. All other
+gates are independent of it.
+
+## The harnesses
+
+| File | Gate | Needs |
+|---|---|---|
+| `suite.mjs` | Runtime-neutral black-box suite: boot probe shape, or ready probes + frozen judge black-box sequence (`--blackbox`, absolute protocol/invariant assertions on one target) + publish → manifest → rollback → republish flow (`--flow`) | a base URL |
+| `runtime.mjs` | Boots one entry under its runtime/emulator and runs the suite: Node, Bun, Workers (`wrangler dev --local`, pinned), Vercel (handler shim; `--vercel-mode dev` for the real CLI), Deno (`Deno.serve` entry). `--expect ready` seeds an owned DB for Node/Bun | seeded mode: `CONFORMANCE_PG_ADMIN_URL`, `CONFORMANCE_SEED_BIN` |
+| `eoas-e2e.mjs` | `apps/eoas` unmodified (doctor + rollback + wrong-token negative) against the TS server. Complements `test-eoas`, which only unit-tests the CLI | same seeded env, or `--base` |
+| `mixed.mjs` | Go + TS on one Postgres DB/bucket: Go publish → TS joins, reads, publishes, rolls back → TS stops, Go returns with **no restore** and reads/republishes TS-written data | seeded env + `CONFORMANCE_GO_BIN` (prebuilt oracle) |
+| `periodic.ts` | Periodic single-fire (D-10): two TS processes, same periodic job, real Postgres unique index, two buckets, exactly one execution each | `CONFORMANCE_PG_ADMIN_URL` |
+| `redis.ts` | Real-Redis conformance of the RESP client + `RedisCache` (D-18): handshake, TTL, cross-client tryLock, sadd/scard, incr script, edge semantics | `CONFORMANCE_REDIS_ADDR` |
+| `streaming.ts` / `streaming-worker.ts` / `streaming-workers.mjs` | Edge streaming proof (D-9/G-13): `hashCheckedReader` + `checkObjectHash` bounded-memory (in-flight accounting + RSS where exposed), incremental Sha256/Md5, in Node/Bun and inside workerd | nothing (wrangler via pinned npx) |
+| `lib.mjs` | Shared seed/server/publish plumbing. Seed identity and test keys mirror `scripts/judge/live.mjs`; databases are created exclusively and dropped only with the ownership token | — |
+| `vercel-shim.mjs` | Serves `cmd/api/vercel.ts`'s handler over `node:http`. **Not** the Vercel platform (see below) | — |
+
+## Fidelity limits, stated plainly
+
+- **Vercel**: `vercel dev` refuses to start without account
+  credentials (verified 2027-01-01, `vercel@69.12.0`: "No existing
+  credentials found"). CI gates on the handler shim; real-platform
+  conformance needs a Vercel account/token and is a hosted gate.
+- **Edge ready mode** (Workers/Vercel/Deno against a seeded DB) is
+  NOT RUN until the composition roots take platform bindings
+  (Hyperdrive/pooler/object-store). Boot mode is the local gate.
+- **Deno entry** does not read `PORT`; `Deno.serve` binds 8000. The
+  adapter uses that port.
+- **Mixed cache**: both servers run `CACHE_MODE=local`; cross-process
+  manifest-cache invalidation is not asserted (phase C restarts Go).
+  A mixed deployment needing it runs shared Redis (`redis.ts` proves
+  that client); DB/bucket interop is what `mixed.mjs` proves.
+- **eoas publish/republish** are not driven: publish needs a real
+  Expo export install (its wire protocol is covered by `suite --flow`
+  with the identical request sequence); republish is interactive-only.
+- **Periodic in mixed operation** is owned by one side only (D-10);
+  `mixed.mjs` does not judge it. `periodic.ts` proves TS↔TS.
+- Harness self-validation knobs substitute the Go oracle for the TS
+  side (judge Go-vs-Go precedent): `CONFORMANCE_MIXED_TS_KIND=go`
+  (`mixed.mjs`), `CONFORMANCE_READY_KIND=go` (`runtime.mjs --expect
+  ready`), `eoas-e2e.mjs --runtime go`. CI never sets them; each
+  labels its output SELF-TEST and a pass is harness evidence only,
+  never TS or mixed-operation evidence.
+
+## Hosted gates still needing accounts/credentials
+
+Not attempted here, by design. Each needs an explicit account action:
+
+- Cloudflare Workers real deploy + Hyperdrive (account, Workers
+  Paid/Hyperdrive config, Postgres reachable from Cloudflare,
+  query-cache disabled proof, prepared-statement behaviour).
+- Vercel real deploy (account/token, project link, transaction-mode
+  pooler URL, cron invocation).
+- Supabase Edge real deploy (project, Supavisor pooler URL,
+  deno-postgres timestamptz fidelity under the real pooler).
+- Real Redis Sentinel/TLS (the harness covers standalone; Sentinel
+  failover and TLS CA replacement need a provisioned topology).
+- Real object storage (S3/GCS/Azure/R2) conformance and a real
+  expo-updates device/client against each hosted runtime.
+
+## Local runs
+
+```sh
+node scripts/conformance/runtime.mjs --runtime node --expect boot
+node scripts/conformance/runtime.mjs --runtime bun --expect boot
+node scripts/conformance/runtime.mjs --runtime workers --expect boot
+node scripts/conformance/runtime.mjs --runtime vercel --expect boot
+node scripts/conformance/runtime.mjs --runtime deno --expect boot
+node scripts/conformance/streaming.ts --mib 64
+node scripts/conformance/streaming-workers.mjs --mib 4
+CONFORMANCE_REDIS_ADDR=127.0.0.1:6379 node scripts/conformance/redis.ts
+CONFORMANCE_PG_ADMIN_URL=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable \
+  node scripts/conformance/periodic.ts
+# Seeded gates additionally need the seed tool and Go oracle built:
+#   go build -o /tmp/seed ./scripts/judge/seed   (own fixture code)
+#   CONFORMANCE_SEED_BIN=/tmp/seed CONFORMANCE_GO_BIN=/path/to/oracle-api
+```
