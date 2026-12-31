@@ -37,6 +37,10 @@
     "internal/branch/**/*.ts",
     "internal/objectstore/**/*.ts",
     "internal/cdn/**/*.ts",
-    "internal/helpers/**/*.ts"
+    "internal/helpers/**/*.ts",
+    "internal/bucket/**/*.ts",
+    "internal/update/**/*.ts",
+    "internal/assets/**/*.ts",
+    "internal/keyStore/**/*.ts"
   ]
 }
