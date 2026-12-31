@@ -25,6 +25,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 1.26
+      # typescript and @types/node are pinned exactly in
+      # package.json/package-lock.json; CI installs from the
+      # lockfile, never a floating npx fetch.
+      - name: Install pinned dependencies (pg runtime + pinned dev)
+        run: npm ci --ignore-scripts
       - name: gostd golden vectors (Node)
         run: node --test internal/gostd/*.test.ts
       - name: gostd golden vectors (Bun)
@@ -35,11 +40,6 @@ jobs:
         run: node --test config/*.test.ts internal/cache/*.test.ts internal/crypto/*.test.ts internal/metrics/*.test.ts internal/version/*.test.ts internal/dashboard/*.test.ts internal/compression/*.test.ts internal/validation/*.test.ts internal/secretcache/*.test.ts internal/auditlog/*.test.ts internal/rollout/*.test.ts internal/helpers/string.test.ts internal/helpers/time.test.ts internal/helpers/url.test.ts internal/helpers/client_ip.test.ts internal/branch/pattern.test.ts internal/branch/branch.test.ts internal/providers/aws/aws.test.ts internal/providers/azure/azure.test.ts internal/providers/expo/expo.test.ts internal/providers/expo/expo_cache.test.ts internal/providers/gcp/gcp.test.ts internal/providers/gcp/secretmanager.test.ts internal/objectstore/*.test.ts internal/cdn/*.test.ts internal/types/*.test.ts internal/helpers/auth.test.ts config/apps.marshal.test.ts internal/bucket/*.test.ts internal/update/*.test.ts internal/assets/*.test.ts internal/keyStore/*.test.ts internal/bsdiff/bzip2.test.ts internal/bsdiff/bspatch.test.ts internal/bucketmigration/*.test.ts internal/bucketmigrations/*.test.ts internal/bucketmigrations/*/*.test.ts internal/database/*.test.ts internal/database/postgres/*.test.ts internal/database/postgres/migrations/*.test.ts internal/database/postgres/pgdb/*.test.ts internal/repository/*.test.ts internal/services/*.test.ts internal/services/signingkeytest/*.test.ts internal/oauth/*.test.ts internal/jobs/*.test.ts internal/mcp/*.test.ts internal/expoimport/*.test.ts internal/router/*.test.ts internal/middleware/*.test.ts internal/ratelimit/*.test.ts internal/mcptools/*.test.ts internal/handlers/*.test.ts internal/handlers/dashboard/*.test.ts internal/providers/aws/aws_dataplane.test.ts internal/providers/azure/azure_dataplane.test.ts internal/providers/gcp/gcp_dataplane.test.ts internal/providers/expo/auth.test.ts internal/providers/expo/history.test.ts internal/providers/expo/import.test.ts platform/bun/redisSocket.test.ts platform/node/migrations.test.ts platform/node/redisSocket.test.ts platform/postgres/pg-executor.test.ts platform/supabase-edge/postgres.test.ts test/expo_multipart_parser.test.ts
       - name: Ported package tests (Bun)
         run: bun test config/ internal/cache/ internal/crypto/ internal/metrics/ internal/version/ internal/dashboard/ internal/compression/ internal/validation/ internal/secretcache/ internal/auditlog/ internal/rollout/ internal/providers/ internal/objectstore/ internal/cdn/ internal/types/ internal/bucket/ internal/update/ internal/assets/ internal/keyStore/ internal/bucketmigration/ internal/bucketmigrations/ internal/repository/ internal/services/auth.test.ts internal/services/protocol.test.ts internal/services/services.test.ts internal/oauth/ internal/jobs/ internal/mcp/ internal/expoimport/ internal/router/ internal/middleware/ internal/ratelimit/ internal/mcptools/ internal/handlers/ test/expo_multipart_parser.test.ts
-      # typescript and @types/node are pinned exactly in
-      # package.json/package-lock.json; CI installs from the
-      # lockfile, never a floating npx fetch.
-      - name: Install pinned dev dependencies
-        run: npm ci --ignore-scripts
       - name: Typecheck (gostd + types + cmd/api, tsconfig.json)
         run: ./node_modules/.bin/tsc --noEmit
       - name: Async-inventory lint
