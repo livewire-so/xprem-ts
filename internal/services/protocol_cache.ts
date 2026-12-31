@@ -264,7 +264,7 @@ export async function cachedSurfableBranches(
       ? "null"
       : "[" + branches.map((b) => marshalSurfableBranch(b)).join(",") + "]";
   await cacheSet(cache, cacheKey, payload, surfableBranchesCacheTtlSeconds);
-  return branches;
+  return branches ?? [];
 }
 
 export function signatureCacheKey(

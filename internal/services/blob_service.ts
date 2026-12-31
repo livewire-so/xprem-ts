@@ -5,7 +5,7 @@ export interface BlobRepository {
     ctx: AbortSignal,
     appId: string,
     hashes: string[],
-  ): Promise<string[]>;
+  ): Promise<string[] | null>;
 }
 
 export class BlobService {

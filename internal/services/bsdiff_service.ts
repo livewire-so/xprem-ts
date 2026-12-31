@@ -263,7 +263,7 @@ export class BsDiffService {
           update.runtimeVersion,
           update.branch,
           cursor,
-          2 * maxPatchSources,
+          BigInt(2 * maxPatchSources),
         );
       for (const item of updatesPage.items ?? []) {
         if (enqueued === maxPatchSources) {

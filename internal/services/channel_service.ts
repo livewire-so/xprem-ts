@@ -54,8 +54,8 @@ export interface ChannelRepository {
     ctx: AbortSignal,
     appId: string,
     branchName: string,
-  ): Promise<string[]>;
-  getChannels(ctx: AbortSignal, appId: string): Promise<ChannelMapping[]>;
+  ): Promise<string[] | null>;
+  getChannels(ctx: AbortSignal, appId: string): Promise<ChannelMapping[] | null>;
   getChannelBranchMapping(
     ctx: AbortSignal,
     appId: string,
@@ -179,7 +179,7 @@ export class ChannelService {
     ctx: ServiceContext,
     appId: string,
   ): Promise<ChannelMapping[]> {
-    return this.channelRepoInternal.getChannels(ctx.signal, appId);
+    return (await this.channelRepoInternal.getChannels(ctx.signal, appId)) ?? [];
   }
 
   async getBranchSurfing(

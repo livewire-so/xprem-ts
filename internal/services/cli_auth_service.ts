@@ -75,7 +75,7 @@ export interface CliAuthRepository {
   getApiKeysMetadataByAppId(
     ctx: AbortSignal,
     appId: string,
-  ): Promise<ApiKeyMetadata[]>;
+  ): Promise<ApiKeyMetadata[] | null>;
   // getApiKeyNameById feeds the audit actor display;
   // revokeApiKeyById returns the revoked key's name so the audit
   // entry needs no second read.
@@ -213,7 +213,7 @@ export class CliAuthService {
     appId: string,
   ): Promise<ApiKeyMetadata[]> {
     try {
-      return await this.authRepoInternal.getApiKeysMetadataByAppId(ctx.signal, appId);
+      return (await this.authRepoInternal.getApiKeysMetadataByAppId(ctx.signal, appId)) ?? [];
     } catch (err) {
       throw wrapError("failed to retrieve API keys metadata from database", err);
     }
