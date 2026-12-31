@@ -13,7 +13,7 @@ Plan §6 stage 3 requires D1 8–12, D2 6–10, D3 3–5, cross-package
 integration 2–3, mandatory bucketing/hashing + signing/JSON + SQL-handler
 files, double translation concentrated on D3 and some D2, and the
 portability pilot combined. Selected: **D1 10, D2 8, D3 5, integration 3**,
-plus 4 structural probes that are feasibility checks, not translation
+plus 5 structural probes that are feasibility checks, not translation
 samples.
 
 ### Grading caveat that shapes the D1 sample (decision item D-19)
@@ -66,7 +66,7 @@ bias instead of hiding it.
 | `internal/rollout/bucketing.go` | 35 | **Mandatory bucketing/hashing**: SHA-256 → BE uint64 → float division order (§2); tiny file, extreme correctness density |
 | `internal/crypto/crypto.go` | 314 | **Mandatory signing**: RSA PKCS#1 v1.5, PEM DER dispatch, AES-GCM seal, MD5/SHA-512, x509 minting, keygen (G-13–G-15) |
 | `internal/update/updates.go` | 580 | **Mandatory signing/JSON body composition**: manifest shaping, RawMessage, errgroup blob verification, channel+WaitGroup site (G-03) |
-| `internal/repository/rollout_postgres.go` | 186 | **Mandatory SQL handler, hard instance**: rollout transactions/`FOR UPDATE` path (G-06) |
+| `internal/repository/rollout_postgres.go` | 186 | **Mandatory SQL handler, hard instance**: rollout transactions — guarded insert, percentage updates, and the `WithTx` promote path (repoint + delete in one transaction). There is no `FOR UPDATE` in the rollout queries; row-locking coverage comes from the queries that actually use it (admin-user and device-identity paths), not from this file (G-06) |
 | `internal/handlers/manifest_handler.go` | 287 | Protocol surface: headers, httpsfv manifest filters, directive selection (G-23) |
 
 Alternates if a selected file proves unrepresentative or blocked:
@@ -84,8 +84,17 @@ counted as translation cost.
 
 1. **Manifest read path** — `manifest_handler` + `bucketing` + `updates`
    composition + protocol-cache behavior, against the stage-1 judge
-   fixtures (signed multipart, directive, rollout boundary, surfing
-   refusal stamp). Proves the P0 read contract end to end.
+   fixtures (signed multipart, directive). The rollout-boundary and
+   surfing-refusal cases are **not** in the current seed contract:
+   `fixtures/blackbox-cases.json` explicitly seeds no channel/update
+   rollout in play and no branch-surf block, so those two cases cannot
+   run against the frozen seed. Extending the seed (an active rollout
+   with a known salt and boundary client ids, plus a surf-blocked
+   channel) is a stated prerequisite for claiming them — until that
+   extension lands, this integration proves the signed-manifest and
+   directive contract only, and the pilot report must not claim
+   rollout/surfing coverage from it. Proves the P0 read contract end
+   to end for the seeded cases.
 2. **Signing-key lifecycle** — `crypto` + key-store sealing (AAD main vs
    additional key) + pre-sign/rotation fallback, cross-verified Go↔TS.
    Proves §9 including the main-key AAD trap.
@@ -104,7 +113,7 @@ Each probe ends in a written pass/fail with evidence, not code to keep.
 | Signed manifest on every runtime + real device | Deploy pilot read path to Node, Bun, Workers, Vercel, Supabase Edge; iOS+Android device applies update from at least the edge deployment | G-13, §11 |
 | Postgres transaction/lock through poolers | Integration 3 repeated direct vs PgBouncer/Supavisor transaction mode vs Hyperdrive; advisory-lock failure mode demonstrated, not assumed | G-05, G-06 |
 | Large upload/download interruption + retry | Staged upload killed mid-transfer and at mark; no incomplete update visible; retry idempotent | G-11, G-13 |
-| stateless / bsdiff / expo-import structure | `bsdiff/qsufsort.go` (141, D3) + bzip2 codec spike with CPU/memory numbers; expo-import history download path (`expoimport/history.go` excerpt) bounded-memory check; stateless wiring inventory | G-17, G-13 |
+| stateless / bsdiff / expo-import structure | Production patch path `bsdiff.Diff` (`internal/bsdiff/bsdiff.go`, 223) + its k-gram index `newKgramIndex` (`internal/bsdiff/sparse.go`, 104) + bzip2 codec spike with CPU/memory numbers on representative bundles, patch bytes compared against Go `Diff` — not `qsufsort.go`, which only `DiffReference` uses and production never calls; expo-import history download path (`expoimport/history.go` excerpt) bounded-memory check; stateless wiring inventory | G-17, G-13 |
 | Dashboard/MCP auth on a real domain | HS256 session + OAuth token verification and MCP tools/list per principal on a deployed domain (cookies, CORS, audience) | G-16, §9/§11 |
 
 Real-device and real-hosting probes need coordinator-provided
