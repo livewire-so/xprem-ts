@@ -1,0 +1,137 @@
+# Upstream synchronization procedure
+
+Operationalizes the synchronization rules in `UPSTREAM.md`. The pin and the
+last synchronized commit live in `UPSTREAM.md`; per-commit decisions live in
+`SYNC_LEDGER.tsv`; per-file mapping lives in `MAPPING.tsv` (generated, never
+hand-edited). Synchronization is managed separately from other project
+cycles, and sync pull requests are approved by a human.
+
+## Cadence
+
+- **Weekly check** of upstream `main` against the last synchronized commit.
+  A check with no changes is still recorded (dated report under
+  `docs/porting/`, e.g. `upstream-check-YYYYMMDD.md`) so "checked, nothing
+  new" is distinguishable from "not checked".
+- **Security emergency path**: an upstream security fix or advisory does not
+  wait for the weekly check (see pre-approval scope below).
+- A CI canary should periodically run the detector against upstream `main`
+  HEAD and fail loudly on exit code 2, so mapping breakage surfaces before
+  the weekly check rather than during it.
+
+## Running a check
+
+```sh
+# 1. Read-only fetch of upstream main (never push to the upstream mirror
+#    branch from a check; moving it is part of an approved sync PR).
+git fetch --no-tags https://github.com/mercuretechnologies/xprem main
+
+# 2. Diff report: pin (from UPSTREAM.md) vs fetched HEAD.
+node scripts/porting/upstream-diff.mjs --to FETCH_HEAD
+#    --from <sha>   override the baseline (default: last synchronized)
+#    --to <ref>     default: origin/upstream, else local upstream branch
+#    --format json  machine-readable report
+#    --out <file>   write the report to a file instead of stdout
+```
+
+Exit codes: `0` nothing to synchronize, `2` changes exist, `1` error.
+
+The report lists new commits (security-relevant subjects flagged), changed
+files mapped through `MAPPING.tsv` to TS counterparts and status, a
+first-pass classification, and impact expansion: changed Go functions, TS
+call sites referencing those symbols, related tests, and SQL/generated
+neighbours. Anything the script cannot decide is listed under "Manual
+review required" — treat that list as part of the work, not noise. In
+particular:
+
+- **Unmapped / renamed files**: verify with fingerprint anchors
+  (`file::substring`) that a rename moved the mapping row instead of
+  orphaning the TS counterpart; regenerate `MAPPING.tsv` with
+  `scripts/porting/generate-inventory.mjs` rather than editing it by hand.
+- **Recorded divergence**: re-check the intentional difference still holds
+  against the new upstream behavior.
+- **Generated counterparts**: regenerate, never hand-edit.
+- **SQL / migration changes**: stop condition (UPSTREAM.md rule 6). Schema,
+  migrations, and SQL text stay identical to upstream; assess
+  schema-compatibility level and migration order before applying anything.
+
+## Classification
+
+Per commit, using the detector's first pass as a starting point only:
+
+| Class | Treatment |
+|---|---|
+| Protocol, schema, bucketing, signing, security | must apply |
+| eoas API, MIT dashboard | apply selectively, record the reasoning |
+| `ee/` | excluded (see ee rules below) |
+| Non-core refactoring | may skip |
+
+Translation scope is the affected functions plus their call sites, SQL, and
+tests — never whole-module retranslation. New upstream files follow the
+normal porting fan-out procedure.
+
+## SYNC_LEDGER.tsv updates
+
+One row per upstream commit considered, appended in upstream order, in the
+same PR that applies (or deliberately does not apply) the change:
+
+```
+upstream_sha<TAB>decision<TAB>reason<TAB>pr
+```
+
+- `decision` is `applied`, `skipped`, or `rejected`.
+- `reason` states the classification and, for skipped/rejected, why — the
+  point of the ledger is that rejected changes are not re-litigated each
+  cycle. For security commits, say so explicitly in the reason.
+- `pr` is the synchronization PR that carried the decision (empty only for
+  the initial pin row).
+- A check that finds no new commits adds **no** ledger rows; it is recorded
+  as a dated check report instead.
+- When a sync PR merges, update "Last synchronized upstream commit" in
+  `UPSTREAM.md` to the newest commit the ledger covers, and move the
+  `upstream` mirror branch to that commit. The pin itself only moves by
+  explicit decision.
+
+## Synchronization PR procedure
+
+1. Branch from `main`; run the detector and attach its report to the PR.
+2. Classify every new commit; draft the ledger rows before translating.
+3. Translate affected functions/call sites/SQL/tests. Keep TS-only code in
+   `platform/` and `cmd/api/` entry points so upstream diffs do not
+   collide with it.
+4. Gates: typecheck, ported tests, differential judge, golden vectors.
+   Protocol and security changes additionally compare previous Go, new Go,
+   and TypeScript behavior (three-way). Other changes may reduce to diff
+   classification plus judge re-run.
+5. Include the ledger rows, the `UPSTREAM.md` last-synchronized update, and
+   any regenerated `MAPPING.tsv` in the same PR.
+6. Human approval is required to merge. Deployment follows the normal
+   release gates; a sync PR never deploys by itself.
+
+## Security emergency pre-approval scope
+
+Pre-approved without waiting for the weekly cycle or a separate go-ahead:
+fetching and diffing upstream, classifying the fix, preparing the
+translation and its tests/judge evidence, and opening the synchronization
+PR marked as a security emergency.
+
+Not pre-approved: merging without human approval, deploying, changing
+database schema/migrations/SQL text beyond what the upstream fix itself
+carries, widening the change beyond the security fix and its direct call
+sites/tests, or touching ee code. If the fix cannot be applied without one
+of those, stop and escalate with the detector report attached.
+
+## ee/ change rules (clean room)
+
+- ee source is commercial-licensed. It is never read by implementers,
+  reviewers, scouts, or search indexes, and never copied into reports, PR
+  descriptions, or prompts.
+- The detector reports ee changes by **path and diff statistics only**; its
+  patch pass excludes every ee path segment. Do not run patch-producing
+  diffs over ee paths manually either.
+- Default decision for ee-only commits: `skipped`, reason "ee excluded".
+- The one signal that matters: if MIT code newly depends on an ee
+  interface, record it in the ledger reason as a **fallback-review signal**
+  (the clean-room stub/fallback may need rework) and flag it in the PR.
+  Judging this uses the MIT-side diff only.
+- `scripts/porting/check-ee-boundary.mjs` must stay green; a sync that
+  grows the ee-import baseline requires explicit review.

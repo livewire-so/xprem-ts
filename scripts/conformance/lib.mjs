@@ -408,12 +408,18 @@ export async function startSeededServer({
   label,
   readyTimeoutMs = 90_000,
   extraEnv = {},
+  // The default BASE_URL is the judge's fixed invalid host (frozen
+  // black-box fixture). Harnesses driving a real client that
+  // validates upload URLs (eoas publish refuses non-HTTPS
+  // non-loopback upload origins) need the server to mint URLs under
+  // its own loopback origin instead.
+  selfBaseURL = false,
 }) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const env = serverEnv({
     PORT: String(port),
-    BASE_URL: "http://judge.invalid:3000",
+    BASE_URL: selfBaseURL ? base : "http://judge.invalid:3000",
     DB_URL: seeded.databaseURL,
     LOCAL_BUCKET_BASE_PATH: seeded.bucketDir,
     ...extraEnv,
