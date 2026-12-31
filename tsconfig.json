@@ -55,6 +55,7 @@
     "internal/router/**/*.ts",
     "internal/middleware/**/*.ts",
     "internal/ratelimit/**/*.ts",
-    "internal/mcptools/**/*.ts"
+    "internal/mcptools/**/*.ts",
+    "internal/handlers/**/*.ts"
   ]
 }

@@ -817,35 +817,35 @@ internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	
 	internal/gostd/time.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S3b: parseDuration/formatDuration landed
 	internal/gostd/unicode.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
 	internal/gostd/unicode.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 gostd stdlib emulation (D-20); no upstream file counterpart
-internal/handlers/assets_handler.go	internal/handlers/assets_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/branch_list_handler.go	internal/handlers/branch_list_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/assets_handler.go	internal/handlers/assets_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/branch_list_handler.go	internal/handlers/branch_list_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
 internal/handlers/branch_list_handler_test.go	internal/handlers/branch_list_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/dashboard/api_keys_handler.go	internal/handlers/dashboard/api_keys_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/apps_handler.go	internal/handlers/dashboard/apps_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/dashboard/api_keys_handler.go	internal/handlers/dashboard/api_keys_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/apps_handler.go	internal/handlers/dashboard/apps_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
 internal/handlers/dashboard/apps_handler_test.go	internal/handlers/dashboard/apps_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/dashboard/auth_handler.go	internal/handlers/dashboard/auth_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/branches_handler.go	internal/handlers/dashboard/branches_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/bundle_patches_handler.go	internal/handlers/dashboard/bundle_patches_handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/dashboard/auth_handler.go	internal/handlers/dashboard/auth_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/branches_handler.go	internal/handlers/dashboard/branches_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/bundle_patches_handler.go	internal/handlers/dashboard/bundle_patches_handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
 internal/handlers/dashboard/channels_branch_surfing_test.go	internal/handlers/dashboard/channels_branch_surfing.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/dashboard/channels_handler.go	internal/handlers/dashboard/channels_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/expo_import_handler.go	internal/handlers/dashboard/expo_import_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/dashboard/channels_handler.go	internal/handlers/dashboard/channels_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/expo_import_handler.go	internal/handlers/dashboard/expo_import_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
 internal/handlers/dashboard/password_change_handler_test.go	internal/handlers/dashboard/password_change_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/dashboard/password_reset_handler_test.go	internal/handlers/dashboard/password_reset_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/dashboard/publish_handler_test.go	internal/handlers/dashboard/publish_handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/dashboard/responses.go	internal/handlers/dashboard/responses.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/rollouts_handler.go	internal/handlers/dashboard/rollouts_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/settings_handler.go	internal/handlers/dashboard/settings_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/updates_handler.go	internal/handlers/dashboard/updates_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/dashboard/users_handler.go	internal/handlers/dashboard/users_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/errors.go	internal/handlers/errors.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/dashboard/responses.go	internal/handlers/dashboard/responses.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers ported; no seam dependency
+internal/handlers/dashboard/rollouts_handler.go	internal/handlers/dashboard/rollouts_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/settings_handler.go	internal/handlers/dashboard/settings_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/updates_handler.go	internal/handlers/dashboard/updates_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/dashboard/users_handler.go	internal/handlers/dashboard/users_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/errors.go	internal/handlers/errors.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
 internal/handlers/errors_test.go	internal/handlers/errors.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/manifest_handler.go	internal/handlers/manifest_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/manifest_handler.go	internal/handlers/manifest_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
 internal/handlers/manifest_params_test.go	internal/handlers/manifest_params.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/handlers/publish_group_params_test.go	internal/handlers/publish_group_params.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/handlers/republish_handler.go	internal/handlers/republish_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/rollback_handler.go	internal/handlers/rollback_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/upload_handler.go	internal/handlers/upload_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/handlers/uploaded_content.go	internal/handlers/uploaded_content.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/handlers/republish_handler.go	internal/handlers/republish_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/rollback_handler.go	internal/handlers/rollback_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/upload_handler.go	internal/handlers/upload_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers pending seam rewiring; dual review fixes 83954f2
+internal/handlers/uploaded_content.go	internal/handlers/uploaded_content.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W1 handlers ported; no seam dependency
 internal/helpers/auth.go	internal/helpers/auth.ts	ported	mit	D3	async; Auth shape confirmed types T1	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf; types+providers landed, auth.test.ts pass, promoted
 internal/helpers/auth_test.go	internal/helpers/auth.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/helpers/client_ip.go	internal/helpers/client_ip.ts	ported	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
