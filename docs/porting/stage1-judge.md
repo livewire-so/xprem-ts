@@ -62,16 +62,51 @@ covered by new mutations/self-tests. Review cost: 205,976 tokens.
 
 ## Remaining stage-1 gate items (block stage 2 fan-out, not this merge)
 
-1. Seeded Go-vs-Go black-box run in CI: independently seeded databases and
-   buckets, fixed object timestamps and public URL, fixture signing keys
-   (`main` + `secondary`), isolated caches; run twice, require identical
-   results. Until then the absolute expectations derived from handler code
-   (405 empty body, 204 headers, mux defaults) are unverified against a
-   live Go server.
-2. Stateful judge sequences with negative controls: rollout promotion
-   failure rollback, transient publish-verification failure retaining
-   uploads and staying invisible then retrying, unauthorized publish with
-   zero side effects. Compare DB rows and object contents per step.
+1. ~~Seeded Go-vs-Go black-box run in CI~~ — **closed 2026-12-31.**
+   `scripts/judge/live.mjs` (+ Go `seed/`/`livekit/`) seeds two independent
+   databases and local buckets deterministically (fixed ids/UUIDs/row and
+   object timestamps, fixture signing keys `main` + `secondary` sealed via
+   the production key-store path, fixed public `BASE_URL`, per-process
+   caches, telemetry/device check-in disabled), proves the seeds identical
+   (DB rows modulo seed-volatile sealed-key ciphertexts and the first-admin
+   user id/hash; bucket objects exactly), boots two Go servers and runs the
+   frozen 24-case sequence, then repeats from fresh state requiring
+   identical per-case results (verdict, HTTP status, boundary-normalized
+   body digest). Local evidence (Go 1.26.0, Postgres 16.4): 24/24 both
+   cycles, identical results; negative controls red (mutated absolute
+   expectations → protocol diffs, swapped key registry → invariant diffs).
+   Every absolute expectation derived from handler code matched the live
+   server (405 empty body, 204 headers, mux 404, duplicate part
+   Content-Type, signature keyids); one was tightened from live evidence —
+   the 204 case now pins `Content-Type: text/plain; charset=utf-8`, set by
+   `http.Error` before `WriteHeader(204)` and kept by net/http while the
+   body is suppressed. Wired into CI as the `live-judge` job
+   (Postgres 16-alpine service); the port replaces one Go instance when it
+   exists. Limits: local bucket storage only.
+2. ~~Stateful judge sequences with negative controls~~ — **closed
+   2026-12-31.** DB rows and bucket objects compared per step.
+   (a) Rollout promotion failure rolls back (`scripts/judge/stateful/`):
+   trigger fails the rollout-row delete after the channel repoint executed
+   inside the promotion transaction; state byte-identical afterwards, then
+   promotion succeeds once the fault is removed (exactly the channel and
+   rollout tables change). Per-update rollout finish judged the same way
+   across both platform rows. Negative control: simulated partial
+   promotion is detected by the same comparison.
+   (b) Transient publish-verification failure: unreadable `expoConfig.json`
+   classifies `ErrExpoConfigUnreadable`; upload and row untouched, update
+   invisible (`GetLatestUpdate` still returns the previous one), retry
+   after recovery publishes it.
+   (c) Unauthorized publish, zero side effects (`live.mjs`): 9 attempts
+   across `requestUploadUrl`/`markUpdateAsUploaded`/`rollback`/`republish`/
+   `uploadLocalFile` with no/wrong/revoked/cross-app credentials all answer
+   401 with zero DB-row (all public tables) and zero bucket-object change;
+   valid key + garbage upload token answers 403 (guard cannot resolve a
+   branch from the token — observed live, not the handler's 400) and
+   changes only the key's `last_used_at` auth touch. Authorized control
+   publishes end-to-end and becomes the served manifest, proving the
+   snapshot comparison can go red. Limits: one transient sentinel
+   exercised (`ErrExpoConfigUnreadable`); telemetry/device check-in writes
+   disabled and out of scope.
 3. Postgres-backed verification in CI: migration apply + replay, catalog
    comparison, seeded upgrade, transaction rollback, lock contention,
    driver type round-trips, one transaction-pooler smoke test.

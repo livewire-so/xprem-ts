@@ -40,3 +40,60 @@ jobs:
           node scripts/porting/spike-signing.mjs
           bun scripts/porting/spike-signing.mjs
           node scripts/porting/spike-streaming.mjs
+
+  # Stage-1 gates 1-2: seeded Go-vs-Go black-box (twice, identical results)
+  # and the stateful judge sequences, against real Go servers and Postgres.
+  # Kept as its own job so the golden-vector job above stays fast and a
+  # live failure is distinguishable from a fixture failure.
+  live-judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: judge_admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      JUDGE_PG_ADMIN_URL: postgres://postgres:postgres@localhost:5432/judge_admin?sslmode=disable
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/judge_stateful?sslmode=disable
+      JUDGE_SERVER_BIN: /tmp/judge-bin/api
+      JUDGE_SEED_BIN: /tmp/judge-bin/seed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.go/pkg/mod
+          key: ${{ runner.os }}-go-mod-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-mod-
+      - name: Build the Go server and the judge seed tool
+        run: |
+          mkdir -p /tmp/judge-bin
+          go build -o "$JUDGE_SERVER_BIN" ./cmd/api
+          go build -o "$JUDGE_SEED_BIN" ./scripts/judge/seed
+      - name: Stateful judge sequences (rollout promotion rollback, publish verification)
+        run: |
+          "$JUDGE_SEED_BIN" ensure-db --admin-url "$JUDGE_PG_ADMIN_URL" --name judge_stateful
+          go test ./scripts/judge/stateful/ -count=1 -v
+      - name: Live judge (seeded Go-vs-Go black-box x2, unauthorized publish)
+        run: node scripts/judge/live.mjs

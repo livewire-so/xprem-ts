@@ -35,6 +35,7 @@
 // original (Go 1.26 + Postgres 16, see .github/workflows/push.yml) and the
 // port against identically seeded fixture databases, then runs this.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { verifyRSASHA256Node } from "./lib/reference.mjs";
@@ -639,6 +640,20 @@ function registryGaps(cases, registry) {
   return gaps;
 }
 
+function normalizedBodyDigest(response) {
+  let body = response.body;
+  const contentType = response.headers.get("content-type") ?? "";
+  const boundary = /;\s*boundary=("[^"]*"|[^;\s]+)/i.exec(contentType)?.[1]
+    ?.replace(/^"|"$/g, "");
+  if (boundary) {
+    body = Buffer.from(
+      body.toString("latin1").split(boundary).join("<boundary>"),
+      "latin1",
+    );
+  }
+  return createHash("sha256").update(body).digest("hex");
+}
+
 async function fetchTarget(baseUrl, testCase, timeoutMs) {
   const url = new URL(testCase.request.path, baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
   const init = {
@@ -727,6 +742,12 @@ export async function runBlackbox({
       id: testCase.id,
       status: diffs.length ? "diff" : "pass",
       httpStatus: [responseA.status, responseB.status],
+      // Boundary-normalized body digests per side: the live judge compares
+      // these across repeated runs to require identical results, not just
+      // identical verdicts. The multipart boundary is the one legitimately
+      // random byte sequence in a response, so it is replaced before
+      // hashing; everything else is hashed verbatim.
+      bodySha256: [normalizedBodyDigest(responseA), normalizedBodyDigest(responseB)],
       diffs,
       diffCounts,
     });

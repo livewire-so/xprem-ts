@@ -51,6 +51,11 @@ JUDGE_A_URL=... JUDGE_B_URL=... JUDGE_KEY_REGISTRY_JSON='[...]' \
 node scripts/judge/generate-fixtures.mjs           # deterministic regen
 node scripts/judge/generate-fixtures.mjs --check   # verify, write nothing
 node scripts/judge/generate-fixtures.mjs --rotate-keys  # mint NEW signing keys
+# Live judge (real Go servers + Postgres; see "Live judge" below):
+JUDGE_PG_ADMIN_URL=postgres://postgres:postgres@localhost:5432/judge_admin?sslmode=disable \
+    node scripts/judge/live.mjs
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/judge_stateful?sslmode=disable \
+    go test ./scripts/judge/stateful/ -count=1 -v
 ```
 
 `run.mjs` exits 0 only when every golden check passes **and** every mutation
@@ -65,10 +70,8 @@ registers one key as `(appId, "main")` only; it never stands in for another
 keyid, and a case whose cross-key check has no second registered key is
 NOT RUN.
 
-Starting servers is out of scope for the runner. CI boots the Go original
-(Go 1.26 + Postgres 16, as in `.github/workflows/push.yml`) and the port
-against identically seeded fixture databases, then runs the differential
-sequence. The seed contract is recorded in `fixtures/blackbox-cases.json`:
+Starting servers is out of scope for the runner itself; `live.mjs` (below)
+boots them. The seed contract is recorded in `fixtures/blackbox-cases.json`:
 same app/channel/branch, a normal update for the runtime on both
 platforms, **two signing keys** (`main` and `secondary`), branch surfing
 enabled on the channel, and no legacy app-id fallback
@@ -76,6 +79,72 @@ enabled on the channel, and no legacy app-id fallback
 substituted from `JUDGE_APP_ID`, `JUDGE_CHANNEL`, `JUDGE_RUNTIME`,
 `JUDGE_CLIENT_ID`, `JUDGE_BRANCH`, `JUDGE_MAIN_KEY_ID`,
 `JUDGE_SECONDARY_KEY_ID` (defaults in the fixture).
+
+## Live judge (stage-1 gates 1-2)
+
+`live.mjs` plus `stateful/` close the two stage-1 gates that need a real
+server. CI runs both in the `live-judge` job of
+`.github/workflows/judge.yml` (Go 1.26 + Postgres 16 service container).
+
+**Gate 1 — seeded Go-vs-Go black-box.** `seed/` (Go, over `livekit/`)
+migrates and seeds a fresh database and local bucket directory
+deterministically: fixed app/channel/branch/runtime, checked updates for
+both platforms on the mapped branch and a second surfable branch (fixed
+row ids, UUIDs, row timestamps), the fixture signing keys sealed through
+the production `keyStore` path (`main` + `secondary`), CAS blobs and
+update-folder config files with fixed object timestamps (manifest
+`createdAt` derives from `metadata.json` mtime), a fixed bucket instance
+id and migration ledger, and API keys with known test-only plaintexts.
+`live.mjs` seeds two independent sides, proves the seeds match (DB rows
+after normalizing only seed-volatile values — AES-GCM sealed-key
+ciphertexts, the first-admin user id/password hash; bucket objects
+exactly, mtimes included), boots two server processes with a fixed public
+`BASE_URL` (`http://judge.invalid:3000`, deliberately unresolvable),
+isolated per-process caches (no Redis), telemetry and device check-in
+recording disabled (supported deployment switches; wire behaviour
+unchanged), and runs the frozen 24-case sequence. The whole cycle then
+repeats from fresh state and per-case results (verdict, HTTP status,
+boundary-normalized body digest per side) must be identical across runs.
+First live run 2026-12-31: 24/24 both cycles, identical results; every
+absolute expectation derived from handler code matched the live server
+(405 empty body, 204 headers, mux 404, duplicate part `content-type`,
+signature keyids). One expectation was tightened from live evidence: the
+204 case now pins `Content-Type: text/plain; charset=utf-8`, which
+`http.Error` sets before `WriteHeader(204)` and net/http keeps while
+suppressing the body.
+
+**Gate 2 — stateful sequences with negative controls.** DB rows and bucket
+objects are compared per step.
+
+1. *Rollout promotion failure rolls back* (`stateful/`): channel rollout
+   promotion repoints the channel and deletes the rollout row in one
+   transaction; a trigger fails the delete after the repoint executed and
+   the state must be byte-identical to before. The per-update rollout
+   finish (100%) is judged the same way across both platform rows.
+   Negative control: a simulated partial promotion must be detected by
+   the same comparison.
+2. *Transient publish-verification failure* (`stateful/`): an unreadable
+   `expoConfig.json` (directory in place of the file) is classified
+   `ErrExpoConfigUnreadable`; the upload and DB row must be untouched, the
+   update invisible (`GetLatestUpdate` still returns the previous one),
+   and the retry after storage recovers must publish it.
+3. *Unauthorized publish, zero side effects* (`live.mjs`): every publish
+   route (`requestUploadUrl`, `markUpdateAsUploaded`, `rollback`,
+   `republish`, `uploadLocalFile`) with no/wrong/revoked/cross-app
+   credentials answers 401 and changes no DB row (all public tables) and
+   no bucket object. A valid key with a garbage upload token answers 403
+   (the route guard cannot resolve a branch from the token) and changes
+   only the key's `last_used_at` auth touch. Negative controls: the same
+   publish authorized must change state, complete, and become the served
+   manifest; mutated black-box expectations and a swapped key registry
+   must turn the runner red in the protocol/invariant categories.
+
+Limits: local bucket storage only (S3/GCS/Azure object semantics are not
+judged here); one transient-verification sentinel is exercised
+(`ErrExpoConfigUnreadable`, not the blob/sourcemap variants); device
+telemetry/check-in writes are disabled, so their side effects are out of
+scope; the authorized-publish control rewrites only the origin of minted
+upload URLs (they are minted under the fixed public `BASE_URL`).
 
 ## What is pinned
 
@@ -298,9 +367,8 @@ them.
 
 ## CI cross-checks
 
-Locally there is no Go/Postgres, so the following must run in CI
-(GitHub Actions, Go 1.26 + Postgres 16) before these fixtures are treated
-as ground truth:
+The following run in CI (GitHub Actions, Go 1.26 + Postgres 16) before
+these fixtures are treated as ground truth:
 
 1. **Rollout:** `gocheck` reads `fixtures/rollout.json` and asserts
    `rollout.Bucket`/`InBucket`/`UpdateSalt` reproduce every named,
@@ -319,9 +387,11 @@ as ground truth:
 4. **Black-box:** boot the Go server and the port on identically seeded
    Postgres fixture databases (seed contract above, including both signing
    keys), run `blackbox.mjs` with `--key-registry` carrying both public
-   keys, and require exit 0. Until the port exists, run Go-vs-Go (two
-   instances, same seed) to prove the sequence itself is deterministic
-   and the absolute expectations match the Go original's wire behaviour.
+   keys, and require exit 0. Until the port exists, `live.mjs` runs
+   Go-vs-Go (two instances, same seed, twice) to prove the sequence itself
+   is deterministic and the absolute expectations match the Go original's
+   wire behaviour — done, see "Live judge" above; the port side replaces
+   one Go instance when it exists.
 
 ## Files
 
@@ -336,4 +406,8 @@ as ground truth:
 | `blackbox-selftest.mjs` | Runner self-test on throwaway local servers |
 | `generate-fixtures.mjs` | Deterministic regen / `--check` / `--rotate-keys` |
 | `gocheck/judge_golden_test.go` | Go cross-check of all golden fixtures |
+| `live.mjs` | Live judge orchestrator: gate-1 Go-vs-Go x2, gate-2 sequence 3 |
+| `livekit/livekit.go` | Deterministic seed + DB/bucket snapshot comparison (Go) |
+| `seed/main.go` | Seed/snapshot CLI driven by `live.mjs` |
+| `stateful/stateful_test.go` | Gate-2 sequences 1-2 against real Postgres + bucket |
 | `fixtures/*.json` | Frozen golden vectors and differential cases |

@@ -1,0 +1,724 @@
+// Package livekit is the deterministic seed and state-snapshot toolkit for
+// the live judge gates (stage 1 remaining gates 1 and 2):
+//
+//   - Seed builds one fully deterministic control-plane state: a fixed app
+//     holding the two fixture signing keys (main + secondary, sealed through
+//     the same keyStore path production uses), a channel mapped to a branch
+//     with branch surfing enabled, a second surfable branch, checked updates
+//     for both platforms on both branches (fixed row ids, UUIDs, timestamps),
+//     content-addressed blobs and update-folder config files with fixed
+//     object timestamps, and API keys with known test-only plaintexts.
+//     Seeding two fresh databases and bucket directories with it produces
+//     wire-identical servers; the only bytes that differ are the AES-GCM
+//     sealed key ciphertexts (random nonce by design, never served).
+//   - SnapshotDB / SnapshotBucket capture canonical, comparable state so a
+//     sequence can assert exactly what changed per step (DB rows and object
+//     contents), including "nothing changed".
+//
+// Everything here is test-only fixture material. The signing keys come from
+// scripts/judge/fixtures/signing.json and are public; the API key plaintexts
+// below are equally public and must never exist outside a judge database.
+package livekit
+
+import (
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"xprem/config"
+	"xprem/internal/crypto"
+	"xprem/internal/database"
+	"xprem/internal/database/postgres"
+	"xprem/internal/database/postgres/pgdb"
+	"xprem/internal/keyStore"
+	"xprem/internal/repository"
+	"xprem/internal/types"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Fixed seed identity. AppID/channel/runtime/branch/keyids match the
+// defaults frozen in fixtures/blackbox-cases.json.
+const (
+	AppID          = "00000000-0000-4000-8000-000000000001"
+	OtherAppID     = "00000000-0000-4000-8000-000000000002"
+	ChannelName    = "production"
+	BranchName     = "main"
+	PreviewBranch  = "preview"
+	RuntimeVersion = "1.0.0"
+	MainKeyID      = "main"
+	SecondaryKeyID = "secondary"
+	InstanceID     = "00000000-0000-4000-8000-0000000000aa"
+)
+
+// Test-only API key plaintexts (public fixtures, judge databases only).
+const (
+	ValidAPIKey    = "eoo_1111111111111111111111111111111111111111111111111111111111111111"
+	RevokedAPIKey  = "eoo_2222222222222222222222222222222222222222222222222222222222222222"
+	OtherAppAPIKey = "eoo_3333333333333333333333333333333333333333333333333333333333333333"
+	WrongAPIKey    = "eoo_9999999999999999999999999999999999999999999999999999999999999999"
+)
+
+// Fixed seed clock. Every seeded row timestamp and object mtime derives
+// from these instants, so two seeds are byte-identical on the wire.
+var (
+	SeedTime    = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	CheckedTime = SeedTime.Add(time.Minute)
+	PreviewTime = SeedTime.Add(time.Hour)
+)
+
+// Update row ids follow GenerateUpdateTimestamp's shape (millis*10 +
+// platform digit) at the fixed seed clock.
+const (
+	MainIOSUpdateID        int64 = 17672256000001
+	MainAndroidUpdateID    int64 = 17672256000002
+	PreviewIOSUpdateID     int64 = 17672256100001
+	PreviewAndroidUpdateID int64 = 17672256100002
+)
+
+var updateUUIDs = map[int64]string{
+	MainIOSUpdateID:        "11111111-1111-4111-8111-111111111111",
+	MainAndroidUpdateID:    "22222222-2222-4222-8222-222222222222",
+	PreviewIOSUpdateID:     "33333333-3333-4333-8333-333333333333",
+	PreviewAndroidUpdateID: "44444444-4444-4444-8444-444444444444",
+}
+
+// ExpoConfigJSON is the fixed expoConfig.json every seeded update carries.
+const ExpoConfigJSON = `{"name":"judge-app","slug":"judge-app","version":"1.0.0","runtimeVersion":"1.0.0","updates":{"url":"http://judge.invalid:3000/manifest","enabled":true},"ios":{"bundleIdentifier":"invalid.judge.app"},"android":{"package":"invalid.judge.app"}}`
+
+// AssetContent is the fixed non-launch asset every seeded update carries.
+var AssetContent = []byte("judge-asset-png-bytes\x89PNG\r\n")
+
+// LaunchContent is the fixed bundle body for one seeded update.
+func LaunchContent(branch string, platform types.Platform) []byte {
+	return []byte(fmt.Sprintf("// judge bundle branch=%s platform=%s\n", branch, platform))
+}
+
+// BlobHash is the content-addressed hash spelling (base64url SHA-256).
+func BlobHash(content []byte) string {
+	sum := sha256.Sum256(content)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// ManifestKey is the md5-hex manifest cache key for a blob body.
+func ManifestKey(content []byte) string {
+	sum := md5.Sum(content)
+	return hex.EncodeToString(sum[:])
+}
+
+// MetadataJSON renders the fixed metadata.json for one branch's updates.
+// Both platforms are named because GetMetadata requires a bundle path, and
+// the per-platform rows share the folder layout of a real publish.
+func MetadataJSON(branch string) []byte {
+	metadata := types.MetadataObject{
+		Version: 0,
+		Bundler: "metro",
+		FileMetadata: types.FileMetadata{
+			IOS: types.PlatformMetadata{
+				Bundle: "bundles/ios-" + ManifestKey(LaunchContent(branch, types.PlatformIOS)) + ".js",
+				Assets: []types.Asset{{Path: "assets/" + ManifestKey(AssetContent), Ext: "png"}},
+			},
+			Android: types.PlatformMetadata{
+				Bundle: "bundles/android-" + ManifestKey(LaunchContent(branch, types.PlatformAndroid)) + ".js",
+				Assets: []types.Asset{{Path: "assets/" + ManifestKey(AssetContent), Ext: "png"}},
+			},
+		},
+	}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// AssetMapping is the stored mapping a publish of the seeded content would
+// have produced for one branch/platform.
+func AssetMapping(branch string, platform types.Platform) *types.UpdateAssetMapping {
+	launch := LaunchContent(branch, platform)
+	metadata := MetadataJSON(branch)
+	return &types.UpdateAssetMapping{
+		LaunchAsset: types.ShapedAsset{
+			Hash:          BlobHash(launch),
+			Key:           ManifestKey(launch),
+			FileExtension: ".bundle",
+			ContentType:   "application/javascript",
+		},
+		Assets: []types.ShapedAsset{{
+			Hash:          BlobHash(AssetContent),
+			Key:           ManifestKey(AssetContent),
+			FileExtension: ".png",
+			ContentType:   "image/png",
+		}},
+		ConfigFiles: []types.ConfigFile{
+			{Path: "metadata.json", Hash: BlobHash(metadata)},
+			{Path: "expoConfig.json", Hash: BlobHash([]byte(ExpoConfigJSON))},
+		},
+	}
+}
+
+type signingFixture struct {
+	Keys []struct {
+		KeyID        string `json:"keyId"`
+		PrivatePKCS1 string `json:"privatePkcs1Pem"`
+		PublicSPKI   string `json:"publicSpkiPem"`
+	} `json:"keys"`
+}
+
+func loadSigningFixture(path string) (map[string][2]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read signing fixture: %w", err)
+	}
+	var fixture signingFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		return nil, fmt.Errorf("parse signing fixture: %w", err)
+	}
+	keys := make(map[string][2]string, len(fixture.Keys))
+	for _, key := range fixture.Keys {
+		keys[key.KeyID] = [2]string{key.PublicSPKI, key.PrivatePKCS1}
+	}
+	for _, want := range []string{MainKeyID, SecondaryKeyID} {
+		if _, ok := keys[want]; !ok {
+			return nil, fmt.Errorf("signing fixture has no %q key", want)
+		}
+	}
+	return keys, nil
+}
+
+// OpenPool connects to a judge database.
+func OpenPool(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
+
+// Engine wraps a pool the way wire.go's DB branch does.
+func Engine(pool *pgxpool.Pool) *database.Engine {
+	return &database.Engine{Queries: pgdb.New(pool), DB: pool}
+}
+
+// SeedSummary reports what Seed created, for orchestrator assertions.
+type SeedSummary struct {
+	AppID       string           `json:"appId"`
+	OtherAppID  string           `json:"otherAppId"`
+	BranchIDs   map[string]int64 `json:"branchIds"`
+	ChannelID   int64            `json:"channelId"`
+	UpdateIDs   []int64          `json:"updateIds"`
+	BlobHashes  []string         `json:"blobHashes"`
+	BucketFiles int              `json:"bucketFiles"`
+}
+
+// Seed migrates dbURL and writes the deterministic judge state into it and
+// into bucketDir (created if needed; must be empty or absent). The caller
+// provides ADMIN_EMAIL/ADMIN_PASSWORD (first-admin seed migration) and
+// DB_KEYS_MASTER_KEY_B64 (signing-key sealing) in the environment, exactly
+// as the server boot will see them.
+func Seed(ctx context.Context, dbURL, bucketDir, signingFixturePath string) (*SeedSummary, error) {
+	keys, err := loadSigningFixture(signingFixturePath)
+	if err != nil {
+		return nil, err
+	}
+	if entries, err := os.ReadDir(bucketDir); err == nil && len(entries) > 0 {
+		return nil, fmt.Errorf("bucket dir %s is not empty; refusing to seed over it", bucketDir)
+	}
+	postgres.RunDBMigrations(dbURL)
+	pool, err := OpenPool(ctx, dbURL)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	engine := Engine(pool)
+	apps := repository.NewPostgresAppRepository(engine)
+	branches := repository.NewPostgresBranchRepository(engine)
+	channels := repository.NewPostgresChannelRepository(engine)
+	updates := repository.NewPostgresUpdateRepository(engine)
+	auth := repository.NewPostgresAuthRepository(engine)
+
+	seal := func(appID, keyID string) (config.KeysConfig, error) {
+		pair := keys[keyID]
+		return keyStore.SealKeyPair(appID, keyID, pair[0], pair[1])
+	}
+	mainKeys, err := seal(AppID, MainKeyID)
+	if err != nil {
+		return nil, fmt.Errorf("seal main key: %w", err)
+	}
+	secondaryKeys, err := seal(AppID, SecondaryKeyID)
+	if err != nil {
+		return nil, fmt.Errorf("seal secondary key: %w", err)
+	}
+	mode := string(config.KeysModeDatabase)
+	if _, err := apps.InsertApp(ctx, repository.InsertAppParameters{
+		ID: AppID, Name: "judge-app", KeysMode: &mode,
+		SealedPublicKey: &mainKeys.SealedPublicKey, SealedPrivateKey: &mainKeys.SealedPrivateKey,
+	}); err != nil {
+		return nil, fmt.Errorf("insert app: %w", err)
+	}
+	if err := apps.AddSigningKey(ctx, AppID, SecondaryKeyID, config.SigningKey{
+		Keys: secondaryKeys, CreatedAt: SeedTime.UnixMilli(),
+	}); err != nil {
+		return nil, fmt.Errorf("add secondary signing key: %w", err)
+	}
+	otherMainKeys, err := seal(OtherAppID, MainKeyID)
+	if err != nil {
+		return nil, fmt.Errorf("seal other app key: %w", err)
+	}
+	if _, err := apps.InsertApp(ctx, repository.InsertAppParameters{
+		ID: OtherAppID, Name: "judge-other-app", KeysMode: &mode,
+		SealedPublicKey: &otherMainKeys.SealedPublicKey, SealedPrivateKey: &otherMainKeys.SealedPrivateKey,
+	}); err != nil {
+		return nil, fmt.Errorf("insert other app: %w", err)
+	}
+
+	branchIDs := map[string]int64{}
+	for _, name := range []string{BranchName, PreviewBranch} {
+		id, err := branches.InsertBranch(ctx, AppID, name)
+		if err != nil {
+			return nil, fmt.Errorf("insert branch %s: %w", name, err)
+		}
+		branchIDs[name] = id
+	}
+	if _, err := branches.CreateRuntimeVersion(ctx, AppID, RuntimeVersion); err != nil {
+		return nil, fmt.Errorf("create runtime version: %w", err)
+	}
+	mainBranchID := branchIDs[BranchName]
+	channelID, err := channels.InsertChannel(ctx, AppID, &mainBranchID, ChannelName)
+	if err != nil {
+		return nil, fmt.Errorf("insert channel: %w", err)
+	}
+	if err := channels.SetBranchSurfing(ctx, AppID, ChannelName, types.BranchSurfing{
+		Enabled: true, Pattern: "*",
+	}); err != nil {
+		return nil, fmt.Errorf("enable branch surfing: %w", err)
+	}
+
+	seeded := []seededUpdate{
+		{BranchName, types.PlatformIOS, MainIOSUpdateID, SeedTime},
+		{BranchName, types.PlatformAndroid, MainAndroidUpdateID, SeedTime},
+		{PreviewBranch, types.PlatformIOS, PreviewIOSUpdateID, PreviewTime},
+		{PreviewBranch, types.PlatformAndroid, PreviewAndroidUpdateID, PreviewTime},
+	}
+	summary := &SeedSummary{
+		AppID: AppID, OtherAppID: OtherAppID, BranchIDs: branchIDs, ChannelID: channelID,
+	}
+	blobContents := map[string][]byte{}
+	blobTypes := map[string]string{}
+	for _, update := range seeded {
+		uuid := updateUUIDs[update.id]
+		mapping := AssetMapping(update.branch, update.platform)
+		inserted, err := updates.ImportUpdate(ctx, repository.ImportUpdateParams{
+			AppId: AppID, UpdateId: update.id, BranchName: update.branch,
+			RuntimeVersion: RuntimeVersion, UpdateType: types.NormalUpdate,
+			Platform: update.platform, CommitHash: "judgecommit" + fmt.Sprint(update.id),
+			Message: "judge seed update", CreatedAt: update.createdAt,
+			CheckedAt: update.createdAt.Add(time.Minute), UpdateUUID: &uuid,
+			AssetMapping: mapping,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("import update %d: %w", update.id, err)
+		}
+		if !inserted {
+			return nil, fmt.Errorf("update %d already existed; seed database was not fresh", update.id)
+		}
+		summary.UpdateIDs = append(summary.UpdateIDs, update.id)
+		launch := LaunchContent(update.branch, update.platform)
+		blobContents[BlobHash(launch)] = launch
+		blobTypes[BlobHash(launch)] = "application/javascript"
+		blobContents[BlobHash(AssetContent)] = AssetContent
+		blobTypes[BlobHash(AssetContent)] = "image/png"
+	}
+	for hash, content := range blobContents {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO blobs (app_id, hash, size, content_type, created_at) VALUES ($1,$2,$3,$4,$5)`,
+			AppID, hash, len(content), blobTypes[hash], SeedTime); err != nil {
+			return nil, fmt.Errorf("insert blob row %s: %w", hash, err)
+		}
+		summary.BlobHashes = append(summary.BlobHashes, hash)
+	}
+	sort.Strings(summary.BlobHashes)
+
+	for _, key := range []struct {
+		appID, name, plaintext string
+		revoked                bool
+	}{
+		{AppID, "judge-valid", ValidAPIKey, false},
+		{AppID, "judge-revoked", RevokedAPIKey, true},
+		{OtherAppID, "judge-other-app", OtherAppAPIKey, false},
+	} {
+		hashed, err := crypto.HashPlaintextAPIKey(key.plaintext)
+		if err != nil {
+			return nil, err
+		}
+		hint := fmt.Sprintf("%s*******%s", crypto.PrefixActive, key.plaintext[len(key.plaintext)-4:])
+		id, err := auth.InsertApiKey(ctx, key.appID, key.name, hint, hashed)
+		if err != nil {
+			return nil, fmt.Errorf("insert api key %s: %w", key.name, err)
+		}
+		if key.revoked {
+			if _, err := pool.Exec(ctx, `UPDATE api_keys SET revoked_at=$1 WHERE id=$2`, SeedTime, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Pin every seeded row timestamp to the seed clock. Insert paths stamp
+	// CURRENT_TIMESTAMP; without this the two sides would differ in rows
+	// the wire can surface (branch list lastUpdateAt comes from updates,
+	// already fixed, but snapshot comparison wants the whole row set).
+	for _, stmt := range []string{
+		`UPDATE apps SET created_at=$1, updated_at=$1`,
+		`UPDATE branches SET created_at=$1`,
+		`UPDATE channels SET created_at=$1`,
+		`UPDATE runtime_versions SET created_at=$1, updated_at=$1`,
+		`UPDATE api_keys SET created_at=$1`,
+	} {
+		if _, err := pool.Exec(ctx, stmt, SeedTime); err != nil {
+			return nil, fmt.Errorf("pin timestamps (%s): %w", stmt, err)
+		}
+	}
+
+	files, err := writeBucket(bucketDir, seeded, blobContents)
+	if err != nil {
+		return nil, err
+	}
+	summary.BucketFiles = files
+	return summary, nil
+}
+
+type seededUpdate struct {
+	branch    string
+	platform  types.Platform
+	id        int64
+	createdAt time.Time
+}
+
+func writeBucket(bucketDir string, seeded []seededUpdate, blobContents map[string][]byte) (int, error) {
+	count := 0
+	write := func(rel string, content []byte, mtime time.Time) error {
+		path := filepath.Join(bucketDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			return err
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			return err
+		}
+		count++
+		return nil
+	}
+	// Current-layout bucket markers: the fixed instance id the server would
+	// otherwise mint randomly, and the applied bucket-migration ledger, so
+	// boot is a no-op and both sides stay byte-identical.
+	if err := write(".instanceid", []byte(InstanceID+"\n"), SeedTime); err != nil {
+		return 0, err
+	}
+	if err := write(".migrationhistory",
+		[]byte("20250417_persist_uuid\n20260422_v2_scope_data_under_appid\n"), SeedTime); err != nil {
+		return 0, err
+	}
+	for hash, content := range blobContents {
+		if err := write(AppID+"/cas/"+hash, content, SeedTime); err != nil {
+			return 0, err
+		}
+	}
+	for _, update := range seeded {
+		prefix := fmt.Sprintf("%s/%s/%s/%d/", AppID, update.branch, RuntimeVersion, update.id)
+		if err := write(prefix+"metadata.json", MetadataJSON(update.branch), update.createdAt); err != nil {
+			return 0, err
+		}
+		if err := write(prefix+"expoConfig.json", []byte(ExpoConfigJSON), update.createdAt); err != nil {
+			return 0, err
+		}
+	}
+	return count, nil
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots
+
+// DBSnapshot is table name -> canonical rows (each row a JSON object).
+// Volatile-by-design columns are NOT normalized here: callers comparing two
+// seeds normalize explicitly (see NormalizeSeedSnapshot), callers comparing
+// before/after on one database want the raw truth.
+type DBSnapshot map[string][]map[string]any
+
+// SnapshotTables lists every public table except migration bookkeeping.
+func SnapshotTables(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	rows, err := pool.Query(ctx,
+		`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> 'goose_db_version' ORDER BY tablename`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		tables = append(tables, name)
+	}
+	return tables, rows.Err()
+}
+
+// SnapshotDB captures every public table's rows in canonical order.
+func SnapshotDB(ctx context.Context, pool *pgxpool.Pool) (DBSnapshot, error) {
+	tables, err := SnapshotTables(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := DBSnapshot{}
+	for _, table := range tables {
+		var raw []byte
+		// Table names come from pg_tables, never from caller input.
+		query := fmt.Sprintf(
+			`SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text), '[]'::jsonb) FROM (SELECT * FROM %q) x`,
+			table)
+		if err := pool.QueryRow(ctx, query).Scan(&raw); err != nil {
+			return nil, fmt.Errorf("snapshot table %s: %w", table, err)
+		}
+		var tableRows []map[string]any
+		if err := json.Unmarshal(raw, &tableRows); err != nil {
+			return nil, err
+		}
+		if tableRows == nil {
+			tableRows = []map[string]any{}
+		}
+		snapshot[table] = tableRows
+	}
+	return snapshot, nil
+}
+
+// NormalizeSeedSnapshot returns a copy with seed-volatile values replaced:
+// AES-GCM sealed key ciphertexts (random nonce), the first-admin user's
+// password hash and timestamps, and the server-instance row the boot
+// creates. Two independently seeded databases must match after this.
+func NormalizeSeedSnapshot(snapshot DBSnapshot) DBSnapshot {
+	out := DBSnapshot{}
+	for table, rows := range snapshot {
+		copied := make([]map[string]any, len(rows))
+		for i, row := range rows {
+			next := map[string]any{}
+			for key, value := range row {
+				next[key] = value
+			}
+			switch table {
+			case "apps":
+				for _, col := range []string{"sealed_public_key", "sealed_private_key"} {
+					if next[col] != nil {
+						next[col] = "<sealed>"
+					}
+				}
+				if keys, ok := next["additional_signing_keys"].(map[string]any); ok {
+					for _, entry := range keys {
+						if entryMap, ok := entry.(map[string]any); ok {
+							if inner, ok := entryMap["keys"].(map[string]any); ok {
+								for _, col := range []string{"sealedPublicKey", "sealedPrivateKey"} {
+									if inner[col] != nil {
+										inner[col] = "<sealed>"
+									}
+								}
+							}
+						}
+					}
+				}
+			case "users":
+				// The first-admin seed migration mints a random user UUID
+				// and a salted password hash at migration time.
+				for _, col := range []string{"id", "password_hash", "created_at", "updated_at"} {
+					if _, ok := next[col]; ok {
+						next[col] = "<volatile>"
+					}
+				}
+			}
+			copied[i] = next
+		}
+		out[table] = copied
+	}
+	return out
+}
+
+// BucketSnapshot is relative path -> content digest and size. Mtimes are
+// included because manifest createdAt derives from metadata.json's mtime:
+// a sequence that rewrites an object with identical bytes still changed
+// observable state.
+type BucketSnapshot map[string]BucketObject
+
+type BucketObject struct {
+	Size    int64  `json:"size"`
+	SHA256  string `json:"sha256"`
+	MtimeNs int64  `json:"mtimeNs"`
+}
+
+// SnapshotBucket walks a local bucket directory.
+func SnapshotBucket(bucketDir string) (BucketSnapshot, error) {
+	snapshot := BucketSnapshot{}
+	err := filepath.WalkDir(bucketDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(bucketDir, path)
+		if err != nil {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(content)
+		snapshot[filepath.ToSlash(rel)] = BucketObject{
+			Size:    int64(len(content)),
+			SHA256:  hex.EncodeToString(sum[:]),
+			MtimeNs: info.ModTime().UnixNano(),
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+// DiffDBSnapshots describes row-level differences, one string per changed
+// table. Empty means identical.
+func DiffDBSnapshots(before, after DBSnapshot) []string {
+	var diffs []string
+	tables := map[string]bool{}
+	for table := range before {
+		tables[table] = true
+	}
+	for table := range after {
+		tables[table] = true
+	}
+	names := make([]string, 0, len(tables))
+	for table := range tables {
+		names = append(names, table)
+	}
+	sort.Strings(names)
+	for _, table := range names {
+		beforeJSON, _ := json.Marshal(before[table])
+		afterJSON, _ := json.Marshal(after[table])
+		if string(beforeJSON) != string(afterJSON) {
+			diffs = append(diffs, fmt.Sprintf(
+				"table %s: %d rows -> %d rows\n  before: %s\n  after:  %s",
+				table, len(before[table]), len(after[table]),
+				truncate(string(beforeJSON), 600), truncate(string(afterJSON), 600)))
+		}
+	}
+	return diffs
+}
+
+// DiffBucketSnapshots describes object-level differences.
+func DiffBucketSnapshots(before, after BucketSnapshot) []string {
+	var diffs []string
+	paths := map[string]bool{}
+	for path := range before {
+		paths[path] = true
+	}
+	for path := range after {
+		paths[path] = true
+	}
+	names := make([]string, 0, len(paths))
+	for path := range paths {
+		names = append(names, path)
+	}
+	sort.Strings(names)
+	for _, path := range names {
+		b, inBefore := before[path]
+		a, inAfter := after[path]
+		switch {
+		case inBefore && !inAfter:
+			diffs = append(diffs, "object deleted: "+path)
+		case !inBefore && inAfter:
+			diffs = append(diffs, "object created: "+path)
+		case b != a:
+			diffs = append(diffs, fmt.Sprintf("object changed: %s (%+v -> %+v)", path, b, a))
+		}
+	}
+	return diffs
+}
+
+func truncate(text string, max int) string {
+	if len(text) <= max {
+		return text
+	}
+	return text[:max] + "...<truncated>"
+}
+
+// EnsureDatabase creates the named database when missing, connecting to the
+// maintenance database named by adminURL.
+func EnsureDatabase(ctx context.Context, adminURL, name string) error {
+	if !validDBName(name) {
+		return fmt.Errorf("invalid database name %q", name)
+	}
+	pool, err := OpenPool(ctx, adminURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	var exists bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)`, name).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = pool.Exec(ctx, fmt.Sprintf(`CREATE DATABASE %q`, name))
+	return err
+}
+
+// DropDatabase terminates connections and drops the named database.
+func DropDatabase(ctx context.Context, adminURL, name string) error {
+	if !validDBName(name) {
+		return fmt.Errorf("invalid database name %q", name)
+	}
+	pool, err := OpenPool(ctx, adminURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx,
+		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid <> pg_backend_pid()`,
+		name); err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS %q`, name))
+	return err
+}
+
+func validDBName(name string) bool {
+	if name == "" || len(name) > 63 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return !strings.HasPrefix(name, "pg_")
+}

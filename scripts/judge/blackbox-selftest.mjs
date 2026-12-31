@@ -117,7 +117,10 @@ function makeServer(options = {}) {
       }
       const isDirective = runtime !== "1.0.0";
       if (isDirective && protocol === "0") {
-        res.writeHead(204, csp);
+        // Live Go behavior (verified 2026-12-31): http.Error sets
+        // Content-Type before WriteHeader(204); the body is suppressed,
+        // the explicitly set header is kept.
+        res.writeHead(204, { ...csp, "content-type": "text/plain; charset=utf-8" });
         res.end();
         return;
       }
