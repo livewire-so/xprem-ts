@@ -1,12 +1,15 @@
 // Command seed is the live judge's database/bucket fixture tool. It is
 // driven by scripts/judge/live.mjs (and usable by hand for debugging):
 //
-//	seed seed            --db-url URL --bucket DIR [--signing-fixture PATH]
+//	seed seed            --db-url URL --expect-db NAME --bucket DIR [--signing-fixture PATH]
 //	seed snapshot-db     --db-url URL [--normalize-seed]
 //	seed snapshot-bucket --bucket DIR
 //	seed create-db       --admin-url URL --name NAME   (exclusive; prints ownership token)
 //	seed drop-db         --admin-url URL --name NAME --token TOKEN
-//	seed ensure-db       --admin-url URL --name NAME   (stateful judge's dedicated DB only)
+//
+// There is deliberately no ensure/reuse mode: every judge database is
+// created exclusively by its run and dropped only with its ownership
+// token, so no run can seed into or destroy a pre-existing database.
 //
 // Output is JSON on stdout; diagnostics go to stderr. ADMIN_EMAIL,
 // ADMIN_PASSWORD and DB_KEYS_MASTER_KEY_B64 are read from the environment
@@ -27,7 +30,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fatal("usage: seed <seed|snapshot-db|snapshot-bucket|create-db|drop-db|ensure-db> [flags]")
+		fatal("usage: seed <seed|snapshot-db|snapshot-bucket|create-db|drop-db> [flags]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -35,12 +38,13 @@ func main() {
 	case "seed":
 		fs := flag.NewFlagSet("seed", flag.ExitOnError)
 		dbURL := fs.String("db-url", "", "database URL to migrate and seed")
+		expectDB := fs.String("expect-db", "", "database name the caller created exclusively; the URL must name and connect to it")
 		bucket := fs.String("bucket", "", "local bucket directory to write")
 		fixture := fs.String("signing-fixture", defaultSigningFixture(), "signing.json fixture path")
 		_ = fs.Parse(os.Args[2:])
-		require(*dbURL != "" && *bucket != "", "--db-url and --bucket are required")
+		require(*dbURL != "" && *expectDB != "" && *bucket != "", "--db-url, --expect-db and --bucket are required")
 		applyTestEnvDefaults()
-		summary, err := livekit.Seed(ctx, *dbURL, *bucket, *fixture)
+		summary, err := livekit.Seed(ctx, *dbURL, *expectDB, *bucket, *fixture)
 		if err != nil {
 			fatal("seed: %v", err)
 		}
@@ -90,16 +94,6 @@ func main() {
 			fatal("create-db: %v", err)
 		}
 		emit(map[string]string{"database": *name, "state": "created", "token": token})
-	case "ensure-db":
-		fs := flag.NewFlagSet("ensure-db", flag.ExitOnError)
-		adminURL := fs.String("admin-url", "", "maintenance database URL")
-		name := fs.String("name", "", "database name to create")
-		_ = fs.Parse(os.Args[2:])
-		require(*adminURL != "" && *name != "", "--admin-url and --name are required")
-		if err := livekit.EnsureDatabase(ctx, *adminURL, *name); err != nil {
-			fatal("ensure-db: %v", err)
-		}
-		emit(map[string]string{"database": *name, "state": "present"})
 	case "drop-db":
 		fs := flag.NewFlagSet("drop-db", flag.ExitOnError)
 		adminURL := fs.String("admin-url", "", "maintenance database URL")

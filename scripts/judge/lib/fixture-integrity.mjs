@@ -440,6 +440,19 @@ export function validateBlackboxFixture(raw) {
     errors.push("blackbox.defaults: fingerprint mismatch (seed identity changed)");
   }
   checkIds(errors, "blackbox.cases", raw.cases, REQUIRED_BLACKBOX_CASES, REQUIRED_BLACKBOX_CASES.length);
+  // Order is part of the contract: the sequence runs in file order, and a
+  // reordered fixture is a different sequence even with identical cases.
+  const idsInOrder = (raw.cases ?? []).map((testCase) => testCase?.id);
+  for (let i = 0; i < REQUIRED_BLACKBOX_CASES.length; i++) {
+    if (idsInOrder[i] !== REQUIRED_BLACKBOX_CASES[i]) {
+      errors.push(
+        "blackbox.cases: order changed at index " + i + ": " +
+          JSON.stringify(idsInOrder[i] ?? null) + " != frozen " +
+          JSON.stringify(REQUIRED_BLACKBOX_CASES[i]),
+      );
+      break;
+    }
+  }
   for (const testCase of raw.cases ?? []) {
     errors.push(...validateBlackboxCase(testCase));
     const pinned = REQUIRED_BLACKBOX_CASE_FINGERPRINTS[testCase?.id];
@@ -448,6 +461,87 @@ export function validateBlackboxFixture(raw) {
         "blackbox case " + JSON.stringify(testCase.id) +
           ": fingerprint mismatch (request or assertions changed under a required ID)",
       );
+    }
+  }
+  return errors;
+}
+
+// The frozen substitution defaults, pinned by value (not only by the
+// fingerprint above): the execution-boundary check below re-derives the
+// expected programmatic cases from the raw fixture, and the derivation
+// needs the values themselves. validateBlackboxFixture's fingerprint
+// check keeps this table and the fixture file from drifting apart.
+export const FROZEN_BLACKBOX_DEFAULTS = {
+  APP_ID: "00000000-0000-4000-8000-000000000001",
+  BRANCH: "main",
+  CHANNEL: "production",
+  CLIENT_ID: "9d2f0c4a-5b6e-47a1-8c3d-2e4f6a8b0c1d",
+  MAIN_KEY_ID: "main",
+  RUNTIME: "1.0.0",
+  SECONDARY_KEY_ID: "secondary",
+};
+
+function substituteFrozen(text, vars) {
+  return text.replace(/\$\{([A-Z_]+)\}/g, (match, name) =>
+    vars[name] !== undefined ? vars[name] : match);
+}
+
+function substituteFrozenDeep(value, vars) {
+  if (typeof value === "string") return substituteFrozen(value, vars);
+  if (Array.isArray(value)) return value.map((item) => substituteFrozenDeep(item, vars));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, substituteFrozenDeep(item, vars)]),
+    );
+  }
+  return value;
+}
+
+// Execution-boundary contract for programmatic runBlackbox inputs: the
+// cases a caller hands the runner must be exactly the frozen fixture
+// sequence -- same IDs in the same order, and each case's canonical
+// fingerprint equal to the frozen case after ${VAR} substitution with
+// the frozen defaults (plus any caller-declared substitution overrides,
+// which are themselves pinned by the fingerprint of the result).
+// Validating the raw file alone is not enough: a caller that replaced
+// every case with a health check under the original IDs once passed
+// 24/24 through the exported runner. Intentional mutations (negative
+// controls) must go through the runner's explicit test-only option,
+// never through this path.
+export function validateFrozenBlackboxCases(cases, rawFixture, substitutionOverrides = {}) {
+  const errors = [];
+  if (!Array.isArray(cases)) return ["blackbox cases: not an array"];
+  const vars = { ...FROZEN_BLACKBOX_DEFAULTS };
+  for (const [name, value] of Object.entries(substitutionOverrides ?? {})) {
+    if (!(name in FROZEN_BLACKBOX_DEFAULTS)) {
+      errors.push("blackbox substitution override " + JSON.stringify(name) +
+        " is not a frozen default name");
+    } else if (typeof value !== "string" || value === "") {
+      errors.push("blackbox substitution override " + JSON.stringify(name) +
+        " must be a non-empty string");
+    } else {
+      vars[name] = value;
+    }
+  }
+  const frozen = rawFixture?.cases;
+  if (!Array.isArray(frozen)) return [...errors, "frozen blackbox fixture: cases missing"];
+  if (cases.length !== frozen.length) {
+    errors.push("blackbox cases: cardinality " + cases.length +
+      " != frozen sequence length " + frozen.length);
+  }
+  const count = Math.min(cases.length, frozen.length);
+  for (let i = 0; i < count; i++) {
+    const expected = substituteFrozenDeep(frozen[i], vars);
+    if (cases[i]?.id !== expected.id) {
+      errors.push("blackbox cases[" + i + "]: id " + JSON.stringify(cases[i]?.id ?? null) +
+        " != frozen id " + JSON.stringify(expected.id) + " (order is pinned)");
+      continue;
+    }
+    if (blackboxCaseFingerprint(cases[i]) !== blackboxCaseFingerprint(expected)) {
+      errors.push("blackbox case " + JSON.stringify(expected.id) +
+        ": request/assertion fingerprint differs from the frozen case" +
+        " (programmatic substitution of a weaker case is rejected;" +
+        " intentional mutations need the explicit test-only path)");
     }
   }
   return errors;
