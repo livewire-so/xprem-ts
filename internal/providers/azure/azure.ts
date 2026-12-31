@@ -2,14 +2,12 @@
 //
 // SAS signing is pure HMAC-SHA256 with the account key and is implemented
 // here (string-to-sign verified against the Azure SDK's output). The blob
-// data-plane client is the SDK surface objectstore consumes; no Azure SDK
-// dependency is added, so the client sits behind the AzureBlobClient seam
-// the composition root injects.
-// TODO(port): runtime Azure blob data-plane client behind the
-// AzureBlobClient seam (shared-key signing of blob REST calls), or a
-// recorded dependency decision for an Azure SDK (stage-5 integration).
-// Until the seam is injected, getClient fails closed instead of
-// handing out a placeholder client that only fails at first use.
+// data plane is SharedKey-signed fetch against the Blob REST API (no
+// Azure SDK dependency): block upload with commit-at-end, download,
+// properties, delete, copy-from-URL and list, with the azblob default
+// retry policy shape. Live Azure interoperability is unproven (fake-
+// fetch judge tests only); request signing follows the documented
+// SharedKey string-to-sign.
 
 import { getEnv } from "../../../config/config.ts";
 import { base64StdDecode, base64StdEncode } from "../../gostd/encoding_base64.ts";
@@ -19,7 +17,7 @@ import { pathEscape, queryEscape } from "../../gostd/net_url.ts";
 import { trimSuffix, utf8Bytes } from "../../gostd/strings.ts";
 import { formatRFC3339Nano } from "../../gostd/time.ts";
 import { systemClock, type Clock } from "../../types/clock.ts";
-import { PortError } from "../../types/errors.ts";
+import { errorsAs, PortError } from "../../types/errors.ts";
 
 // BlobPermissions mirrors sas.BlobPermissions; String() order is the SDK's
 // canonical r,a,c,w,d,x,l,t,m,e,o,p,i sequence (verified against the SDK).
@@ -94,46 +92,115 @@ export class SharedKeyCredential {
   }
 }
 
-// AzureBlobClient is the azblob.Client surface this package hands out.
-// The objectstore shard defines the operations it calls; this seam only
-// carries construction inputs until that client lands.
-export interface AzureBlobClient {
+// AzureResponseError carries the bloberror code the service answered
+// (e.g. "BlobNotFound"); hasCode is bloberror.HasCode.
+export class AzureResponseError extends PortError {
+  readonly errorCode: string;
+  constructor(message: string, errorCode: string) {
+    super(message);
+    this.errorCode = errorCode;
+  }
+}
+
+export function azureHasCode(err: unknown, code: string): boolean {
+  const found = errorsAs(err, AzureResponseError);
+  return found !== null && found.errorCode === code;
+}
+
+export interface AzureListPage {
+  names: (string | null)[];
+  nextMarker: string | null;
+}
+
+// AzureClient is the azblob container-client surface objectstore uses,
+// scoped to one container per call. It must honor the AbortSignal and
+// throw AzureResponseError with the service error code. uploadStream
+// is atomic (commit-at-end block upload; a failed upload leaves no
+// partial blob and cancels the body it did not consume);
+// downloadStream's body is caller-owned; list pages return a null or
+// empty marker exactly when exhausted and never repeat one.
+export interface AzureClient {
+  getProperties(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+  ): Promise<{ copyStatus: string | null }>;
+  downloadStream(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+  ): Promise<{ body: ReadableStream<Uint8Array>; lastModifiedNs: bigint | null }>;
+  uploadStream(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<void>;
+  deleteBlob(ctx: AbortSignal, container: string, key: string): Promise<void>;
+  startCopyFromUrl(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+    sourceUrl: string,
+  ): Promise<{ copyStatus: string | null }>;
+  listBlobsFlat(
+    ctx: AbortSignal,
+    container: string,
+    prefix: string,
+    marker: string | null,
+  ): Promise<AzureListPage>;
+  listBlobsHierarchy(
+    ctx: AbortSignal,
+    container: string,
+    prefix: string,
+    marker: string | null,
+  ): Promise<AzureListPage>;
+}
+
+// AzureBlobClient is the azblob.Client surface this package hands out:
+// construction inputs plus the data-plane operations.
+export interface AzureBlobClient extends AzureClient {
   serviceUrl: string;
   credential: SharedKeyCredential;
 }
 
-export interface AzureProviderDeps {
+export type AzureFetch = (
+  input: string,
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string | Uint8Array<ArrayBuffer>;
+    signal?: AbortSignal;
+    redirect?: RequestRedirect;
+  },
+) => Promise<Response>;
+
+export interface AzureTransportDeps {
   clock?: Clock;
-  // Constructs the data-plane client; default returns the seam value
-  // above (construction only, no network), matching
-  // azblob.NewClientWithSharedKeyCredential's offline construction.
+  fetch?: AzureFetch;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  random?: () => number;
+}
+
+export interface AzureProviderDeps extends AzureTransportDeps {
+  // Constructs the data-plane client; default is the SharedKey fetch
+  // client below, matching azblob.NewClientWithSharedKeyCredential's
+  // offline construction (no network until first operation).
   newClient?: (
     serviceUrl: string,
     credential: SharedKeyCredential,
   ) => AzureBlobClient;
 }
 
-function unimplementedClient(): AzureBlobClient {
-  throw new PortError(
-    "TODO(port): Azure blob data-plane client is not implemented; " +
-      "inject newClient through initAzureProvider (stage-5 integration)",
-  );
-}
-
-let deps: Required<AzureProviderDeps> = {
-  clock: systemClock,
-  newClient: unimplementedClient,
-};
+let deps: AzureProviderDeps = {};
 
 export function initAzureProvider(next: AzureProviderDeps): void {
-  deps = {
-    clock: next.clock ?? systemClock,
-    newClient: next.newClient ?? unimplementedClient,
-  };
+  deps = { ...next };
   // A new composition root means a new client, as a process restart would.
   azClient = null;
   azClientErr = null;
   azClientInitialized = false;
+  transportClients = new WeakMap();
 }
 
 let azClient: AzureBlobClient | null = null;
@@ -166,7 +233,27 @@ export function sharedKeyCredential(): SharedKeyCredential {
   return new SharedKeyCredential(accountName, accountKey);
 }
 
-export function getClient(): AzureBlobClient {
+let transportClients = new WeakMap<object, AzureBlobClient>();
+const defaultTransport: AzureTransportDeps = {};
+
+export function getClient(
+  options: AzureTransportDeps = defaultTransport,
+): AzureBlobClient {
+  if (options !== defaultTransport) {
+    const existing = transportClients.get(options);
+    if (existing !== undefined) return existing;
+    const cred = sharedKeyCredential();
+    const serviceUrl = resolveServiceUrl();
+    if (serviceUrl === "") {
+      throw new PortError("unable to resolve the Azure blob service URL");
+    }
+    const client =
+      deps.newClient === undefined
+        ? new SharedKeyBlobClient(serviceUrl, cred, { ...deps, ...options })
+        : deps.newClient(serviceUrl, cred);
+    transportClients.set(options, client);
+    return client;
+  }
   if (!azClientInitialized) {
     azClientInitialized = true;
     try {
@@ -202,7 +289,10 @@ export function getClient(): AzureBlobClient {
         );
       }
       try {
-        azClient = deps.newClient(serviceUrl, cred);
+        azClient =
+          deps.newClient === undefined
+            ? new SharedKeyBlobClient(serviceUrl, cred, deps)
+            : deps.newClient(serviceUrl, cred);
       } catch (err) {
         throw new PortError(
           sprintf(
@@ -291,7 +381,7 @@ export function signBlobSas(
     // The SDK refuses to sign a SAS that grants nothing.
     throw new PortError("error signing SAS: permissions must not be empty");
   }
-  const nowNs = deps.clock.nowWallNs();
+  const nowNs = (deps.clock ?? systemClock).nowWallNs();
   const startTime = formatSasTime(nowNs - 5n * 60n * 1_000_000_000n);
   const expiryTime = formatSasTime(nowNs + expiryNs);
   // Blob SAS string-to-sign (service version >= 2020-12-06): signed
@@ -366,4 +456,452 @@ export function escapeBlobPath(blobPath: string): string {
     .split("/")
     .map((segment) => pathEscape(segment))
     .join("/");
+}
+
+// --- SharedKey data plane ------------------------------------------------
+
+const maxTries = 4; // azblob default RetryOptions.MaxTries
+const blockSize = 8 * 1024 * 1024;
+
+class AzureNetworkError extends PortError {}
+
+function retryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status < 600);
+}
+
+function xmlUnescape(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_, dec: string) =>
+      String.fromCodePoint(Number.parseInt(dec, 10)),
+    )
+    .replaceAll("&amp;", "&");
+}
+
+function xmlEscape(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+// extractListPage parses the EnumerationResults document: Blob/Name and
+// BlobPrefix/Name entries in document order per section, NextMarker.
+// The service XML is machine-generated with a fixed shape; anything
+// that does not carry the root element is refused, never guessed.
+function extractListPage(xml: string): AzureListPage {
+  if (!xml.includes("<EnumerationResults")) {
+    throw new PortError("azure: invalid list response");
+  }
+  const names: (string | null)[] = [];
+  for (const match of xml.matchAll(/<Blob><Name>([\s\S]*?)<\/Name>/g)) {
+    names.push(xmlUnescape(match[1]));
+  }
+  for (const match of xml.matchAll(/<BlobPrefix><Name>([\s\S]*?)<\/Name>/g)) {
+    names.push(xmlUnescape(match[1]));
+  }
+  const marker = /<NextMarker>([\s\S]*?)<\/NextMarker>/.exec(xml);
+  return {
+    names,
+    nextMarker: marker === null || marker[1] === "" ? null : xmlUnescape(marker[1]),
+  };
+}
+
+function httpDate(wallNs: bigint): string {
+  // RFC 1123 GMT, the x-ms-date shape.
+  return new Date(Number(wallNs / 1_000_000n)).toUTCString();
+}
+
+class SharedKeyBlobClient implements AzureBlobClient {
+  serviceUrl: string;
+  credential: SharedKeyCredential;
+  #clock: Clock;
+  #fetch: AzureFetch;
+  #sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  #random: () => number;
+
+  constructor(
+    serviceUrl: string,
+    credential: SharedKeyCredential,
+    options: AzureTransportDeps,
+  ) {
+    this.serviceUrl = serviceUrl;
+    this.credential = credential;
+    this.#clock = options.clock ?? systemClock;
+    this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
+    this.#sleep =
+      options.sleep ??
+      ((ms, signal) =>
+        new Promise((resolve, reject) => {
+          if (signal.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          }, ms);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }));
+    this.#random =
+      options.random ??
+      (() => crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000);
+  }
+
+  #blobUrl(container: string, key: string): string {
+    return `${this.serviceUrl}/${container}/${escapeBlobPath(key)}`;
+  }
+
+  // sign builds the SharedKey Authorization header for one request.
+  // CanonicalizedResource is /<account><absolute path> plus sorted,
+  // lowercased query parameters; CanonicalizedHeaders are the sorted
+  // x-ms-* headers. Content-Length signs as "" when zero (service
+  // version >= 2015-02-21 rule).
+  #sign(
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    contentLength: number,
+    contentType: string,
+  ): Record<string, string> {
+    const signed: Record<string, string> = {
+      ...headers,
+      "x-ms-date": httpDate(this.#clock.nowWallNs()),
+      "x-ms-version": sasVersion,
+    };
+    const canonicalHeaders = Object.entries(signed)
+      .filter(([name]) => name.toLowerCase().startsWith("x-ms-"))
+      .map(([name, value]) => [name.toLowerCase(), value.trim()] as const)
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([name, value]) => `${name}:${value}`)
+      .join("\n");
+    const parsed = new URL(url);
+    let resource = `/${this.credential.accountName}${decodeURIComponent(parsed.pathname)}`;
+    const params = [...parsed.searchParams.entries()]
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    for (const [name, value] of params) {
+      resource += `\n${name}:${value}`;
+    }
+    const stringToSign = [
+      method,
+      "",
+      "",
+      contentLength === 0 ? "" : String(contentLength),
+      "",
+      contentType,
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      canonicalHeaders,
+      resource,
+    ].join("\n");
+    signed["Authorization"] =
+      `SharedKey ${this.credential.accountName}:` +
+      this.credential.signStringToSign(stringToSign);
+    return signed;
+  }
+
+  async #send(
+    ctx: AbortSignal,
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    body: string | Uint8Array<ArrayBuffer> | undefined,
+    contentType: string,
+  ): Promise<Response> {
+    const contentLength =
+      body === undefined
+        ? 0
+        : typeof body === "string"
+          ? utf8Bytes(body).length
+          : body.length;
+    for (let attempt = 1; ; attempt++) {
+      ctx.throwIfAborted();
+      let response: Response;
+      try {
+        response = await this.#fetch(url, {
+          method,
+          headers: this.#sign(method, url, headers, contentLength, contentType),
+          body,
+          signal: ctx,
+          // Never follow a redirect carrying the Authorization header.
+          redirect: "manual",
+        });
+      } catch (err) {
+        ctx.throwIfAborted();
+        if (attempt >= maxTries) {
+          throw new AzureNetworkError(
+            `azure: network request failed: ${err instanceof Error ? err.message : String(err)}`,
+            { causes: [err] },
+          );
+        }
+        await this.#delay(attempt, ctx, null);
+        continue;
+      }
+      if (retryableStatus(response.status) && attempt < maxTries) {
+        const retryAfter = response.headers.get("Retry-After");
+        await response.body?.cancel().catch(() => undefined);
+        await this.#delay(attempt, ctx, retryAfter);
+        continue;
+      }
+      return response;
+    }
+  }
+
+  async #delay(
+    attempt: number,
+    ctx: AbortSignal,
+    retryAfter: string | null,
+  ): Promise<void> {
+    let ms: number;
+    const seconds = retryAfter === null ? NaN : Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      ms = Math.min(seconds * 1000, 30_000);
+    } else {
+      const cap = Math.min(30_000, 1000 * 2 ** (attempt - 1));
+      const sample = this.#random();
+      ms = Number.isFinite(sample)
+        ? Math.floor(Math.max(0, Math.min(1, sample)) * cap)
+        : cap;
+    }
+    await this.#sleep(ms, ctx);
+  }
+
+  async #failure(response: Response): Promise<never> {
+    let code = response.headers.get("x-ms-error-code") ?? "";
+    let message = "";
+    try {
+      const text = await response.text();
+      if (code === "") {
+        code = /<Code>([\s\S]*?)<\/Code>/.exec(text)?.[1] ?? "";
+      }
+      message = /<Message>([\s\S]*?)<\/Message>/.exec(text)?.[1] ?? "";
+    } catch {
+      // Header code / status still identify the failure.
+    }
+    if (code === "") {
+      code = response.status === 404 ? "BlobNotFound" : `HTTP${response.status}`;
+    }
+    throw new AzureResponseError(
+      `azure: ${code} (HTTP ${response.status})${message === "" ? "" : `: ${xmlUnescape(message)}`}`,
+      xmlUnescape(code),
+    );
+  }
+
+  async getProperties(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+  ): Promise<{ copyStatus: string | null }> {
+    const response = await this.#send(
+      ctx, "HEAD", this.#blobUrl(container, key), {}, undefined, "",
+    );
+    if (!response.ok) await this.#failure(response);
+    await response.body?.cancel().catch(() => undefined);
+    return { copyStatus: response.headers.get("x-ms-copy-status") };
+  }
+
+  async downloadStream(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+  ): Promise<{ body: ReadableStream<Uint8Array>; lastModifiedNs: bigint | null }> {
+    const response = await this.#send(
+      ctx, "GET", this.#blobUrl(container, key), {}, undefined, "",
+    );
+    if (!response.ok) await this.#failure(response);
+    const lastModified = response.headers.get("Last-Modified");
+    const parsedMs = lastModified === null ? NaN : Date.parse(lastModified);
+    return {
+      body:
+        response.body ??
+        new ReadableStream({ start: (c) => c.close() }),
+      lastModifiedNs: Number.isFinite(parsedMs)
+        ? BigInt(parsedMs) * 1_000_000n
+        : null,
+    };
+  }
+
+  async uploadStream(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<void> {
+    const url = this.#blobUrl(container, key);
+    const reader = body.getReader();
+    const blockIds: string[] = [];
+    // A full block is held until a subsequent byte proves the upload
+    // is multi-block; a stream that ends within one block (including
+    // empty and exactly-one-block) is a single atomic Put Blob.
+    let held: Uint8Array<ArrayBuffer> | null = null;
+    let pending: Uint8Array<ArrayBuffer> | null = null;
+    let pendingUsed = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let offset = 0;
+        while (offset < value.length) {
+          if (held !== null) {
+            await this.#putBlock(ctx, url, blockIds, held);
+            held = null;
+          }
+          pending ??= new Uint8Array(blockSize);
+          const count = Math.min(blockSize - pendingUsed, value.length - offset);
+          pending.set(value.subarray(offset, offset + count), pendingUsed);
+          pendingUsed += count;
+          offset += count;
+          if (pendingUsed === blockSize) {
+            held = pending;
+            pending = null;
+            pendingUsed = 0;
+          }
+        }
+      }
+      if (blockIds.length === 0) {
+        const data = held ?? (pending === null
+          ? new Uint8Array(0)
+          : pending.subarray(0, pendingUsed));
+        await this.#putBlob(ctx, url, data);
+        return;
+      }
+      if (held !== null) {
+        await this.#putBlock(ctx, url, blockIds, held);
+      } else if (pending !== null && pendingUsed > 0) {
+        await this.#putBlock(ctx, url, blockIds, pending.subarray(0, pendingUsed));
+      }
+      const list =
+        `<?xml version="1.0" encoding="utf-8"?>` +
+        `<BlockList>${blockIds.map((id) => `<Latest>${xmlEscape(id)}</Latest>`).join("")}</BlockList>`;
+      const response = await this.#send(
+        ctx, "PUT", `${url}?comp=blocklist`,
+        { "x-ms-blob-content-type": "application/octet-stream" },
+        list, "text/plain; charset=UTF-8",
+      );
+      if (!response.ok) await this.#failure(response);
+      await response.body?.cancel().catch(() => undefined);
+    } catch (err) {
+      // Uncommitted blocks are garbage-collected by the service; the
+      // previous blob (or its absence) stands. Cancel the source.
+      await reader.cancel().catch(() => undefined);
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async #putBlob(
+    ctx: AbortSignal,
+    url: string,
+    data: Uint8Array<ArrayBuffer>,
+  ): Promise<void> {
+    const response = await this.#send(
+      ctx, "PUT", url,
+      { "x-ms-blob-type": "BlockBlob" },
+      data, "application/octet-stream",
+    );
+    if (!response.ok) await this.#failure(response);
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  async #putBlock(
+    ctx: AbortSignal,
+    url: string,
+    blockIds: string[],
+    data: Uint8Array<ArrayBuffer>,
+  ): Promise<void> {
+    const blockId = base64StdEncode(
+      utf8Bytes(String(blockIds.length).padStart(6, "0")),
+    );
+    const response = await this.#send(
+      ctx, "PUT",
+      `${url}?comp=block&blockid=${queryEscape(blockId)}`,
+      {}, data, "application/octet-stream",
+    );
+    if (!response.ok) await this.#failure(response);
+    await response.body?.cancel().catch(() => undefined);
+    blockIds.push(blockId);
+  }
+
+  async deleteBlob(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+  ): Promise<void> {
+    const response = await this.#send(
+      ctx, "DELETE", this.#blobUrl(container, key), {}, undefined, "",
+    );
+    if (!response.ok) await this.#failure(response);
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  async startCopyFromUrl(
+    ctx: AbortSignal,
+    container: string,
+    key: string,
+    sourceUrl: string,
+  ): Promise<{ copyStatus: string | null }> {
+    const response = await this.#send(
+      ctx, "PUT", this.#blobUrl(container, key),
+      { "x-ms-copy-source": sourceUrl }, undefined, "",
+    );
+    if (!response.ok) await this.#failure(response);
+    await response.body?.cancel().catch(() => undefined);
+    return { copyStatus: response.headers.get("x-ms-copy-status") };
+  }
+
+  async #list(
+    ctx: AbortSignal,
+    container: string,
+    prefix: string,
+    marker: string | null,
+    delimiter: string,
+  ): Promise<AzureListPage> {
+    const params = new URLSearchParams({
+      resttype: "container",
+      comp: "list",
+      prefix,
+    });
+    if (delimiter !== "") params.set("delimiter", delimiter);
+    if (marker !== null && marker !== "") params.set("marker", marker);
+    const response = await this.#send(
+      ctx, "GET", `${this.serviceUrl}/${container}?${params}`,
+      {}, undefined, "",
+    );
+    if (!response.ok) await this.#failure(response);
+    return extractListPage(await response.text());
+  }
+
+  listBlobsFlat(
+    ctx: AbortSignal,
+    container: string,
+    prefix: string,
+    marker: string | null,
+  ): Promise<AzureListPage> {
+    return this.#list(ctx, container, prefix, marker, "");
+  }
+
+  listBlobsHierarchy(
+    ctx: AbortSignal,
+    container: string,
+    prefix: string,
+    marker: string | null,
+  ): Promise<AzureListPage> {
+    return this.#list(ctx, container, prefix, marker, "/");
+  }
 }

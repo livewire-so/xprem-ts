@@ -2,8 +2,9 @@
 // HMAC-SHA256 implementation (no Azure SDK): the service-SAS
 // string-to-sign and query shape reproduce azblob's
 // BlobSignatureValues.SignWithSharedKey at the pinned service
-// version. The data plane sits behind the AzureClient seam; the
-// copy-poll loop and its semantics live here.
+// version. The data plane is the providers/azure SharedKey client
+// (deps.azureClient overrides it in tests); the copy-poll loop and
+// its semantics live here.
 
 import { getEnv } from "../../config/config.ts";
 import { base64StdDecode, base64StdEncode } from "../gostd/encoding_base64.ts";
@@ -11,7 +12,16 @@ import { errorf } from "../gostd/fmt.ts";
 import { pathEscape, queryEscape } from "../gostd/net_url.ts";
 import { trimPrefix, trimSuffix, utf8Bytes } from "../gostd/strings.ts";
 import { zeroTime } from "../gostd/time.ts";
-import { PortError, errorsAs } from "../types/errors.ts";
+import {
+  azureHasCode,
+  getClient,
+  type AzureClient,
+  type AzureListPage,
+} from "../providers/azure/azure.ts";
+import { PortError } from "../types/errors.ts";
+
+export { AzureResponseError } from "../providers/azure/azure.ts";
+export type { AzureClient, AzureListPage } from "../providers/azure/azure.ts";
 import { deleteKeysWithLimit } from "./gcs.ts";
 import { hmacSha256 } from "./s3.ts";
 import {
@@ -27,85 +37,15 @@ import {
   type Store,
 } from "./store.ts";
 
-// AzureResponseError carries the bloberror code the seam observed
-// (e.g. "BlobNotFound"); hasCode is bloberror.HasCode.
-export class AzureResponseError extends PortError {
-  readonly errorCode: string;
-
-  constructor(message: string, errorCode: string) {
-    super(message);
-    this.errorCode = errorCode;
-  }
-}
+const blobNotFound = "BlobNotFound";
 
 function hasCode(err: unknown, code: string): boolean {
-  const found = errorsAs(err, AzureResponseError);
-  return found !== null && found.errorCode === code;
+  return azureHasCode(err, code);
 }
-
-const blobNotFound = "BlobNotFound";
 
 // CopyStatus values (blob.CopyStatusType).
 export const copyStatusSuccess = "success";
 export const copyStatusPending = "pending";
-
-export interface AzureListPage {
-  // Blob names (flat) or blob-prefix names (hierarchy); null names
-  // are skipped as Go skips nil Name pointers.
-  names: (string | null)[];
-  nextMarker: string | null;
-}
-
-// AzureClient is the azblob container-client surface azure.go uses,
-// scoped to one container per call. It must honor the AbortSignal
-// and throw AzureResponseError with the service error code.
-//
-// Seam contracts: uploadStream is atomic — a failed or cancelled
-// upload leaves no partial blob at the key (commit-at-end block
-// upload, never a truncated blob) and cancels the body it did not
-// consume; downloadStream's body is caller-owned through
-// BucketFile.close(), which cancels it; list pages return a null
-// or empty marker exactly when exhausted and never repeat one.
-export interface AzureClient {
-  getProperties(
-    ctx: AbortSignal,
-    container: string,
-    key: string,
-  ): Promise<{ copyStatus: string | null }>;
-  downloadStream(
-    ctx: AbortSignal,
-    container: string,
-    key: string,
-  ): Promise<{
-    body: ReadableStream<Uint8Array>;
-    lastModifiedNs: bigint | null;
-  }>;
-  uploadStream(
-    ctx: AbortSignal,
-    container: string,
-    key: string,
-    body: ReadableStream<Uint8Array>,
-  ): Promise<void>;
-  deleteBlob(ctx: AbortSignal, container: string, key: string): Promise<void>;
-  startCopyFromUrl(
-    ctx: AbortSignal,
-    container: string,
-    key: string,
-    sourceUrl: string,
-  ): Promise<{ copyStatus: string | null }>;
-  listBlobsFlat(
-    ctx: AbortSignal,
-    container: string,
-    prefix: string,
-    marker: string | null,
-  ): Promise<AzureListPage>;
-  listBlobsHierarchy(
-    ctx: AbortSignal,
-    container: string,
-    prefix: string,
-    marker: string | null,
-  ): Promise<AzureListPage>;
-}
 
 // BlobPermissions is sas.BlobPermissions; the string form orders
 // the flags r a c w d x y l t m e o p i.
@@ -387,13 +327,8 @@ export class AzureStore implements Store {
     if (this.container === "") {
       throw new PortError("azure store: container name not set");
     }
-    const client = objectStoreDeps().azureClient;
-    if (client === undefined) {
-      throw new PortError(
-        "azure store: data-plane client seam not configured (providers/azure client not wired)",
-      );
-    }
-    return client;
+    const options = objectStoreDeps();
+    return options.azureClient ?? getClient(options);
   }
 
   async exists(ctx: AbortSignal, key: string): Promise<boolean> {
