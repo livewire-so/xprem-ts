@@ -1,7 +1,4 @@
 // Port of internal/handlers/dashboard/api_keys_handler.go.
-//
-// TODO(port): the CLI auth service comes from ../services_seam.ts
-// until internal/services is integrated.
 
 import { computeGetApiKeysCacheKey } from "../../dashboard/dashboard.ts";
 import { ErrResourceNotFound } from "../../repository/errors.ts";
@@ -20,8 +17,8 @@ import {
   maxApiBodyBytes,
   noContentResponse,
   serviceContext,
-} from "../http_seam.ts";
-import type { CliAuthService } from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { CliAuthService } from "../../services/cli_auth_service.ts";
 import { createApiKeyResponse } from "./responses.ts";
 import { marshalcreateApiKeyResponse } from "./responses.marshal.ts";
 

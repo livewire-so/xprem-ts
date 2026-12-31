@@ -1,7 +1,4 @@
 // Port of internal/handlers/dashboard/channels_handler.go.
-//
-// TODO(port): the channel service comes from ../services_seam.ts until
-// internal/services is integrated.
 
 import { computeGetChannelsCacheKey } from "../../dashboard/dashboard.ts";
 import {
@@ -24,8 +21,8 @@ import {
   maxApiBodyBytes,
   noContentResponse,
   serviceContext,
-} from "../http_seam.ts";
-import type { ChannelService } from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { ChannelService } from "../../services/channel_service.ts";
 import { createChannelResponse } from "./responses.ts";
 import { marshalcreateChannelResponse } from "./responses.marshal.ts";
 

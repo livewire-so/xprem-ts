@@ -1,9 +1,4 @@
 // Port of internal/handlers/manifest_handler.go.
-//
-// TODO(port): the protocol service, its params, and the header
-// dictionary come from services_seam.ts until internal/services is
-// integrated; see that file's header. The dictionary constructor and
-// setSurfBlocked are injected deps for the same reason.
 
 import { legacyFallbackAppId, mainSigningKeyId } from "../../config/apps.ts";
 import { strconvParseInt } from "../gostd/strconv.ts";
@@ -22,15 +17,10 @@ import {
   queryValue,
   serviceContext,
   withResponseHeaders,
-} from "./http_seam.ts";
-import {
-  ExpoProtocolError,
-  type ExpoProtocolService,
-  type HeaderDictionary,
-  ManifestRequestParams,
-  type UpdateDecision,
-  serverDefinedHeadersHeader,
-} from "./services_seam.ts";
+} from "../middleware/http.ts";
+import { serverDefinedHeadersHeader, setSurfBlocked } from "../services/branch_surf_block.ts";
+import { ExpoProtocolError, type ExpoProtocolService, ManifestRequestParams, type UpdateDecision } from "../services/expo_protocol_service.ts";
+import { type HeaderDictionary, newHeaderDictionary } from "../services/header_dictionary.ts";
 import { typedErrorStatusMessage } from "./errors.ts";
 import { setUploadedContentHeaders } from "./uploaded_content.ts";
 
@@ -99,10 +89,10 @@ export type DeviceCheckInRecorder = (
 ) => void | Promise<void>;
 
 // ExpoProtocolHandlerDeps carries the services free functions the
-// handler needs. Without them a blocked-surf verdict cannot be
-// encoded, and the handler refuses rather than silently dropping it:
-// a device that never learns the verdict re-asks for the refused
-// branch on every poll.
+// handler needs to encode a blocked-surf verdict. They default to
+// the real services functions; deps exist so tests can substitute
+// them, never to leave the verdict unencodable (a device that never
+// learns the verdict re-asks for the refused branch on every poll).
 export interface ExpoProtocolHandlerDeps {
   newHeaderDictionary?: () => HeaderDictionary;
   setSurfBlocked?: (
@@ -120,14 +110,14 @@ export class ExpoProtocolHandler {
   // enabled, and it must never block or fail the manifest path (the
   // wired side runs its registry write in the background).
   onDeviceCheckIn: DeviceCheckInRecorder | null = null;
-  deps: ExpoProtocolHandlerDeps;
+  deps: Required<ExpoProtocolHandlerDeps>;
 
   constructor(
     protocolService: ExpoProtocolService,
     deps: ExpoProtocolHandlerDeps = {},
   ) {
     this.protocolService = protocolService;
-    this.deps = deps;
+    this.deps = { newHeaderDictionary, setSurfBlocked, ...deps };
   }
 
   // setOnDeviceCheckIn wires the device check-in recorder; null (never
@@ -180,7 +170,7 @@ export class ExpoProtocolHandler {
         const supervised = result.catch((err: unknown) => {
           logPrintf(scope, "device check-in recorder failed: %v", err);
         });
-        if (scope.waitUntil !== undefined) {
+        if (scope.waitUntil) {
           scope.waitUntil(supervised);
         }
       }
@@ -307,14 +297,8 @@ export class ExpoProtocolHandler {
     if (result.blockedSurf === null) {
       return {};
     }
-    const { newHeaderDictionary, setSurfBlocked } = this.deps;
-    if (newHeaderDictionary === undefined || setSurfBlocked === undefined) {
-      throw new PortError(
-        "branch surf verdict cannot be encoded: header dictionary seam is not wired",
-      );
-    }
-    const dictionary = newHeaderDictionary();
-    setSurfBlocked(dictionary, params.surfBlockTokens, result.blockedSurf.token);
+    const dictionary = this.deps.newHeaderDictionary();
+    this.deps.setSurfBlocked(dictionary, params.surfBlockTokens, result.blockedSurf.token);
     const encoded = dictionary.encode();
     return encoded === ""
       ? {}

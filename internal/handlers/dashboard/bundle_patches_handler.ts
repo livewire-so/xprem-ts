@@ -1,10 +1,5 @@
 // Port of internal/handlers/dashboard/bundle_patches_handler.go.
-//
-// TODO(port): the bsdiff service and its sentinels come from
-// ../services_seam.ts until internal/services is integrated, and
-// recomputePatchesResponse has no generated marshaler yet.
 
-import { jsonEncodeInt64 } from "../../gostd/encoding_json.ts";
 import { marshalBundlePatch } from "../../types/types.marshal.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
@@ -15,12 +10,9 @@ import {
   logPrintf,
   marshalSlice,
   serviceContext,
-} from "../http_seam.ts";
-import {
-  type BsDiffService,
-  errBundleDiffingUnavailable,
-  errUpdateHasNoBundle,
-} from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { type BsDiffService, errBundleDiffingUnavailable, errUpdateHasNoBundle } from "../../services/bsdiff_service.ts";
+import { marshalrecomputePatchesResponse } from "./bundle_patches_handler.marshal.ts";
 
 export class BundlePatchHandler {
   bsdiff: BsDiffService;
@@ -69,10 +61,10 @@ export class BundlePatchHandler {
         "An internal error occurred while scheduling the bundle patches.",
       );
     }
-    return renderJson(
-      scope,
-      200,
-      () => `{"scheduled":${jsonEncodeInt64(BigInt(scheduled), "int")}}`,
+    return renderJson(scope, 200, () =>
+      marshalrecomputePatchesResponse(
+        new recomputePatchesResponse({ scheduled: BigInt(scheduled) }),
+      ),
     );
   };
 }
@@ -84,7 +76,7 @@ export function newBundlePatchHandler(
 }
 
 export class recomputePatchesResponse {
-  scheduled = 0;
+  scheduled = 0n;
 
   constructor(init?: Partial<recomputePatchesResponse>) {
     Object.assign(this, init);

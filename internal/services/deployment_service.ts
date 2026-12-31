@@ -244,7 +244,7 @@ export function shapeAsset(file: FileUploadItem, isLaunchAsset: boolean): Shaped
   });
 }
 
-export class RequestUploadUrlParams {
+export class RequestUploadURLParams {
   requestId = "";
   appId = "";
   branchName = "";
@@ -268,16 +268,16 @@ export class RequestUploadUrlParams {
   // ignores it.
   publishGroupId: string | null = null;
 
-  constructor(init?: Partial<RequestUploadUrlParams>) {
+  constructor(init?: Partial<RequestUploadURLParams>) {
     Object.assign(this, init);
   }
 }
 
-export class RequestUploadUrlResponse {
+export class RequestUploadURLResponse {
   updateId: bigint = 0n;
   uploadRequests: FileUploadRequest[] = [];
 
-  constructor(init?: Partial<RequestUploadUrlResponse>) {
+  constructor(init?: Partial<RequestUploadURLResponse>) {
     Object.assign(this, init);
   }
 }
@@ -786,7 +786,7 @@ export class DeploymentService {
   // already holds it.
   async requestSourcemapUpload(
     ctx: ServiceContext,
-    params: RequestUploadUrlParams,
+    params: RequestUploadURLParams,
     update: Update,
   ): Promise<FileUploadRequest | null> {
     const sourcemap = params.sourcemap as SourcemapUploadItem;
@@ -864,7 +864,7 @@ export class DeploymentService {
   // that cannot answer never blocks the publish.
   async isIdenticalToLatest(
     ctx: ServiceContext,
-    params: RequestUploadUrlParams,
+    params: RequestUploadURLParams,
     incoming: UpdateAssetMapping,
   ): Promise<boolean> {
     // Straight to the repo: refusing a publish over a stale cached
@@ -906,8 +906,8 @@ export class DeploymentService {
 
   async requestUploadUrls(
     ctx: ServiceContext,
-    params: RequestUploadUrlParams,
-  ): Promise<RequestUploadUrlResponse> {
+    params: RequestUploadURLParams,
+  ): Promise<RequestUploadURLResponse> {
     // Validate the rollout share before any write: an out-of-range,
     // NaN or fractional percentage must not create the branch,
     // runtime version or update row it would have ridden on.
@@ -1071,7 +1071,7 @@ export class DeploymentService {
     } catch {
       // Go discards the parse error.
     }
-    return new RequestUploadUrlResponse({
+    return new RequestUploadURLResponse({
       updateId: updateIdInt,
       uploadRequests: updateRequests,
     });

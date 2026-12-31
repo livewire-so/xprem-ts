@@ -127,6 +127,10 @@ function tokenizeName(name) {
       if (j - i > 1 && j < name.length && /[a-z]/.test(name[j])) j--;
       tokens.push(...segmentAcronyms(name.slice(i, j)));
       i = j;
+    } else if (name[i] === "_") {
+      // Underscore is a word separator (BASE_URL -> baseUrl), never
+      // part of the camelCase result.
+      i++;
     } else {
       let j = i;
       while (j < name.length && /[a-z0-9]/.test(name[j])) j++;

@@ -1,12 +1,5 @@
 // Port of internal/handlers/republish_handler.go.
-//
-// TODO(port): the deployment service comes from services_seam.ts until
-// internal/services is integrated, and republishGroupResponse has no
-// generated marshaler yet (the generator cannot load the services
-// package), so its JSON is assembled from gostd primitives in Go field
-// order.
 
-import { jsonQuote } from "../gostd/encoding_json.ts";
 import { marshalUpdate } from "../types/types.marshal.ts";
 import { Update, parsePlatform } from "../types/types.ts";
 import { errorsAs, errorsIs } from "../types/errors.ts";
@@ -16,18 +9,13 @@ import {
   httpError,
   jsonResponse,
   logPrintf,
-  marshalSlice,
   newUuidString,
   queryValue,
   serviceContext,
-} from "./http_seam.ts";
-import {
-  type DeploymentService,
-  RepublishError,
-  errActiveRolloutBlocksPublish,
-  errPublishGroupNotFound,
-  errUnauthorized,
-} from "./services_seam.ts";
+} from "../middleware/http.ts";
+import { errUnauthorized } from "../services/cli_auth_service.ts";
+import { type DeploymentService, RepublishError, errActiveRolloutBlocksPublish, errPublishGroupNotFound } from "../services/deployment_service.ts";
+import { marshalrepublishGroupResponse } from "./republish_handler.marshal.ts";
 import { parsePublishGroupTarget } from "./upload_handler.ts";
 
 export class RepublishHandler {
@@ -153,8 +141,12 @@ export class RepublishHandler {
       // The new group of the created rows; its presence is also how
       // the CLI knows the server understood the group semantics.
       const body =
-        `{"publishGroup":${jsonQuote(result.publishGroup)},"updates":` +
-        `${marshalSlice(result.updates, marshalUpdate)}}\n`;
+        marshalrepublishGroupResponse(
+          new republishGroupResponse({
+            publishGroup: result.publishGroup,
+            updates: result.updates,
+          }),
+        ) + "\n";
       return jsonResponse(200, body, preset, {
         "expo-publish-group": result.publishGroup,
       });

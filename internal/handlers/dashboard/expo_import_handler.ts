@@ -1,22 +1,16 @@
 // Port of internal/handlers/dashboard/expo_import_handler.go.
 //
-// TODO(port): the expoimport service, its plan/result/status types,
-// and its sentinels come from ../services_seam.ts until
-// internal/expoimport is integrated; the history free functions are
-// injected deps. Plan/Result/HistoryJobStatus/AccountApps JSON is
-// assembled from gostd primitives in Go field order until generated
-// marshalers land in their home packages.
+// Plan/Result/HistoryJobStatus JSON comes from the expoimport home
+// package's marshalers; AccountApps uses the generated pair
+// (internal/providers/expo/import.marshal.ts).
 
 import { KeysConfig } from "../../../config/apps.ts";
 import { keysConfigJsonFields } from "../../../config/apps.marshal.ts";
 import { computeGetAppsCacheKey } from "../../dashboard/dashboard.ts";
-import {
-  jsonEncodeBool,
-  jsonEncodeInt64,
-  jsonQuote,
-} from "../../gostd/encoding_json.ts";
+import { jsonQuote } from "../../gostd/encoding_json.ts";
 import { getExpoAuth } from "../../helpers/auth.ts";
 import { APIError, type AccountApps } from "../../providers/expo/import.ts";
+import { marshalAccountApps } from "../../providers/expo/import.marshal.ts";
 import {
   ErrResourceAlreadyExists,
   errNotSupportedInStatelessMode,
@@ -34,26 +28,35 @@ import {
   maxApiBodyBytes,
   noContentResponse,
   queryValue,
-} from "../http_seam.ts";
+  serviceContext,
+} from "../../middleware/http.ts";
 import {
-  type ExpoImportService,
   type HistoryJobStatus,
-  type Plan,
-  type PlanItem,
-  type Result,
+  cancelHistoryJob,
   errHistoryImportAlreadyRunning,
   errHistoryJobNotFound,
-} from "../services_seam.ts";
+  getAppHistoryJob,
+  getHistoryJobStatus,
+  marshalHistoryJobStatus,
+} from "../../expoimport/history.ts";
+import type { ServiceContext } from "../../services/request_context.ts";
+import {
+  type Service as ExpoImportService,
+  type Plan,
+  type Result,
+  marshalPlan,
+  marshalResult,
+} from "../../expoimport/service.ts";
 
 export interface ExpoImportHandlerDeps {
   getHistoryJobStatus?: (
     service: ExpoImportService,
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     jobId: string,
   ) => Promise<{ status: HistoryJobStatus | null; found: boolean }>;
   getAppHistoryJob?: (
     service: ExpoImportService,
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     appId: string,
   ) => Promise<{
     jobId: string;
@@ -62,21 +65,24 @@ export interface ExpoImportHandlerDeps {
   }>;
   cancelHistoryJob?: (
     service: ExpoImportService,
-    ctx: AbortSignal,
+    ctx: ServiceContext,
     jobId: string,
   ) => Promise<void>;
 }
 
 export class ExpoImportHandler {
   importService: ExpoImportService;
-  deps: ExpoImportHandlerDeps;
+  deps: Required<ExpoImportHandlerDeps>;
 
   constructor(
     importService: ExpoImportService,
     deps: ExpoImportHandlerDeps = {},
   ) {
     this.importService = importService;
-    this.deps = deps;
+    // The history operations are expoimport free functions in Go;
+    // deps exist so tests can substitute them, never to leave the
+    // job endpoints unwired.
+    this.deps = { getHistoryJobStatus, getAppHistoryJob, cancelHistoryJob, ...deps };
   }
 
   listExpoAppsHandler: Handler = async (request, scope) => {
@@ -85,7 +91,7 @@ export class ExpoImportHandler {
     let accounts: AccountApps[] | null;
     try {
       accounts = await this.importService.listImportableApps(
-        scope.signal,
+        serviceContext(scope),
         getExpoAuth(request),
       );
     } catch (err) {
@@ -104,7 +110,7 @@ export class ExpoImportHandler {
     let plan: Plan | null;
     try {
       plan = await this.importService.previewImport(
-        scope.signal,
+        serviceContext(scope),
         getExpoAuth(request),
         queryValue(request, scope, "expoAppId"),
       );
@@ -157,7 +163,7 @@ export class ExpoImportHandler {
     let result: Result | null;
     try {
       result = await this.importService.importApp(
-        scope.signal,
+        serviceContext(scope),
         getExpoAuth(request),
         requestBody.expoAppId,
         requestBody.keysConfig,
@@ -179,14 +185,9 @@ export class ExpoImportHandler {
     const denied = requireDashboardPrincipal(scope);
     if (denied !== null) return denied;
     const jobId = scope.vars["JOB_ID"] ?? "";
-    if (this.deps.getHistoryJobStatus === undefined) {
-      // Fail closed: an unwired history seam is a wiring mistake,
-      // not an unknown job; answering 404 would hide it.
-      return renderError(scope, 500, "Import history is not available.");
-    }
     const { status, found } = await this.deps.getHistoryJobStatus(
       this.importService,
-      scope.signal,
+      serviceContext(scope),
       jobId,
     );
     if (!found || status === null) {
@@ -205,15 +206,12 @@ export class ExpoImportHandler {
     const denied = requireDashboardPrincipal(scope);
     if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
-    if (this.deps.getAppHistoryJob === undefined) {
-      return renderError(scope, 500, "Import history is not available.");
-    }
     let jobId: string | null = null;
     let status: HistoryJobStatus | null = null;
     {
       const found = await this.deps.getAppHistoryJob(
         this.importService,
-        scope.signal,
+        serviceContext(scope),
         appId,
       );
       if (found.found) {
@@ -232,12 +230,9 @@ export class ExpoImportHandler {
     if (denied !== null) return denied;
     const jobId = scope.vars["JOB_ID"] ?? "";
     try {
-      if (this.deps.cancelHistoryJob === undefined) {
-        return renderError(scope, 500, "Import history is not available.");
-      }
       await this.deps.cancelHistoryJob(
         this.importService,
-        scope.signal,
+        serviceContext(scope),
         jobId,
       );
     } catch (err) {
@@ -298,77 +293,4 @@ export function renderExpoImportError(
     500,
     "An internal error occurred while importing the app.",
   );
-}
-
-function marshalAccountApps(account: AccountApps): string {
-  const apps = marshalSlice(account.apps, (app) =>
-    `{"id":${jsonQuote(app.id)},"name":${jsonQuote(app.name)},` +
-    `"fullName":${jsonQuote(app.fullName)}}`,
-  );
-  return (
-    `{"accountId":${jsonQuote(account.accountId)},` +
-    `"accountName":${jsonQuote(account.accountName)},"apps":${apps}}`
-  );
-}
-
-function marshalPlanItem(item: PlanItem): string {
-  let body = `{"name":${jsonQuote(item.name)}`;
-  if (item.mappedBranch !== "") {
-    body += `,"mappedBranch":${jsonQuote(item.mappedBranch)}`;
-  }
-  if (item.skipReason !== "") {
-    body += `,"skipReason":${jsonQuote(item.skipReason)}`;
-  }
-  if (item.warning !== "") {
-    body += `,"warning":${jsonQuote(item.warning)}`;
-  }
-  return body + "}";
-}
-
-function marshalPlan(plan: Plan): string {
-  let body =
-    `{"appId":${jsonQuote(plan.appId)},"name":${jsonQuote(plan.name)},` +
-    `"expoName":${jsonQuote(plan.expoName)}`;
-  if (plan.conflict !== "") {
-    body += `,"conflict":${jsonQuote(plan.conflict)}`;
-  }
-  body +=
-    `,"branches":${marshalSlice(plan.branches, marshalPlanItem)},` +
-    `"channels":${marshalSlice(plan.channels, marshalPlanItem)}}`;
-  return body;
-}
-
-function marshalStringSliceOmitempty(
-  name: string,
-  list: string[] | null,
-): string {
-  if (list === null || list.length === 0) return "";
-  return `,"${name}":${marshalSlice(list, jsonQuote)}`;
-}
-
-function marshalResult(result: Result): string {
-  let body =
-    `{"appId":${jsonQuote(result.appId)},"name":${jsonQuote(result.name)},` +
-    `"branchCount":${jsonEncodeInt64(BigInt(result.branchCount), "int")},` +
-    `"channelCount":${jsonEncodeInt64(BigInt(result.channelCount), "int")}`;
-  body += marshalStringSliceOmitempty("skipped", result.skipped);
-  body += marshalStringSliceOmitempty("warnings", result.warnings);
-  if (result.historyJobId !== "") {
-    body += `,"historyJobId":${jsonQuote(result.historyJobId)}`;
-  }
-  return body + "}";
-}
-
-function marshalHistoryJobStatus(status: HistoryJobStatus): string {
-  let body =
-    `{"state":${jsonQuote(status.state)},` +
-    `"total":${jsonEncodeInt64(BigInt(status.total), "int")},` +
-    `"processed":${jsonEncodeInt64(BigInt(status.processed), "int")},` +
-    `"imported":${jsonEncodeInt64(BigInt(status.imported), "int")}`;
-  body += marshalStringSliceOmitempty("skipped", status.skipped);
-  if (status.error !== "") {
-    body += `,"error":${jsonQuote(status.error)}`;
-  }
-  body += `,"cancelRequested":${jsonEncodeBool(status.cancelRequested)}}`;
-  return body;
 }

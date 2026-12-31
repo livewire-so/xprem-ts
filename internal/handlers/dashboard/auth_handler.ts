@@ -1,9 +1,6 @@
 // Port of internal/handlers/dashboard/auth_handler.go.
-//
-// TODO(port): the dashboard auth service and rate limiter come from
-// ../services_seam.ts until internal/services and internal/ratelimit
-// are integrated.
 
+import { getEnv } from "../../../config/config.ts";
 import { isDashboardEnabled } from "../../dashboard/dashboard.ts";
 import { clientIp } from "../../helpers/client_ip.ts";
 import { errorsIs } from "../../types/errors.ts";
@@ -14,17 +11,9 @@ import {
   formValues,
   jsonResponse,
   serviceContext,
-} from "../http_seam.ts";
-import {
-  Decision,
-  type DashboardAuthService,
-  type DashboardSession,
-  type Limiter,
-  errAccountPendingApproval,
-  errAdminEmailNotSet,
-  errAuthUnavailable,
-  errPasswordLoginDisabledBySso,
-} from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { Decision, type Limiter } from "../../ratelimit/ratelimit.ts";
+import { type DashboardAuthService, type DashboardSession, errAccountPendingApproval, errAdminEmailNotSet, errAuthUnavailable, errPasswordLoginDisabledBySso } from "../../services/dashboard_auth_service.ts";
 
 // maxCredentialsBody bounds the form these two routes read before the
 // rate limiter gets a say.
@@ -70,7 +59,7 @@ export class AuthHandler {
     if (this.limiter === null) {
       return renderError(scope, 500, "Rate limiting is not configured.");
     }
-    const ip = clientIp(request, scope.peerAddress, scope.getenv);
+    const ip = clientIp(request, scope.peerAddress, scope.getenv ?? getEnv);
     const decision = await this.checkLogin(email, ip);
     if (!decision.allowed) {
       return renderThrottled(scope, decision.retryAfterNs);
@@ -143,7 +132,7 @@ export class AuthHandler {
     if (this.limiter === null) {
       return renderError(scope, 500, "Rate limiting is not configured.");
     }
-    const ip = clientIp(request, scope.peerAddress, scope.getenv);
+    const ip = clientIp(request, scope.peerAddress, scope.getenv ?? getEnv);
     const decision = await this.limiter.checkRefresh(ip);
     if (!decision.allowed) {
       return renderThrottled(scope, decision.retryAfterNs);

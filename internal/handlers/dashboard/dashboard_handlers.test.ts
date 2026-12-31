@@ -13,36 +13,28 @@ import {
 import type { Cache } from "../../cache/cache.ts";
 import { ValidationError } from "../../validation/validation.ts";
 import {
-  DashboardPrincipal,
   newRequestScope,
   type RequestScope,
-} from "../http_seam.ts";
-import {
-  Decision,
-  DashboardSession,
-  GroupOperationResult,
-  HistoryJobStatus,
-  Plan,
-  Result,
-  errAccountPendingApproval,
-  errAuthUnavailable,
-  errInvalidCurrentPassword,
-  errLastAdmin,
-} from "../services_seam.ts";
-import type {
-  AppService,
-  BranchService,
-  BsDiffService,
-  ChannelService,
-  CliAuthService,
-  DashboardAuthService,
-  DeploymentService,
-  ExpoImportService,
-  Limiter,
-  RolloutService,
-  UpdateService,
-  UserService,
-} from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { DashboardPrincipal } from "../../services/dashboard_auth_service.ts";
+import { HistoryJobStatus } from "../../expoimport/history.ts";
+import { Plan, Result } from "../../expoimport/service.ts";
+import { Decision } from "../../ratelimit/ratelimit.ts";
+import { DashboardSession, errAccountPendingApproval, errAuthUnavailable } from "../../services/dashboard_auth_service.ts";
+import { GroupOperationResult } from "../../services/deployment_service.ts";
+import { errInvalidCurrentPassword, errLastAdmin } from "../../services/user_service.ts";
+import { Service as ExpoImportService } from "../../expoimport/service.ts";
+import { Limiter } from "../../ratelimit/ratelimit.ts";
+import { AppService } from "../../services/app_service.ts";
+import { BranchService } from "../../services/branch_service.ts";
+import { BsDiffService } from "../../services/bsdiff_service.ts";
+import { ChannelService } from "../../services/channel_service.ts";
+import { CliAuthService } from "../../services/cli_auth_service.ts";
+import { DashboardAuthService } from "../../services/dashboard_auth_service.ts";
+import { DeploymentService } from "../../services/deployment_service.ts";
+import { RolloutService } from "../../services/rollout_service.ts";
+import { UpdateService } from "../../services/update_service.ts";
+import { UserService } from "../../services/user_service.ts";
 import { ApiKeyHandler } from "./api_keys_handler.ts";
 import { AppHandler } from "./apps_handler.ts";
 import { AuthHandler } from "./auth_handler.ts";
@@ -188,7 +180,7 @@ function fakeLimiter(overrides: Partial<Limiter>): Limiter {
     recordPasswordChangeFailure: async () => {},
     recordPasswordChangeSuccess: async () => {},
     ...overrides,
-  };
+  } as unknown as Limiter;
 }
 
 test("login throttled before password verification", async () => {
@@ -290,12 +282,12 @@ function fakeAppService(overrides: Partial<AppService>): AppService {
     deleteApp: async () => {},
     getApps: async () => [],
     getAppById: async () => new AppConfig(),
-    presentApp: async (_ctx, app) => app,
+    presentApp: async (_ctx: unknown, app: AppConfig) => app,
     updateAppName: async () => {},
     updateAppGitUrl: async () => {},
     certificateFor: async () => "-----BEGIN CERTIFICATE-----\n",
     ...overrides,
-  };
+  } as unknown as AppService;
 }
 
 test("getApps visibility filter error fails closed with 500", async () => {
@@ -342,7 +334,7 @@ test("app route without resolved app is 500", async () => {
   assert.match(await text(response), /app not resolved for this route/);
 });
 
-test("certificate download headers and signing-key seam fail-closed", async () => {
+test("certificate download headers; signing-key ops wired by default", async () => {
   const app = new AppConfig({ id: "app-1" });
   const handler = new AppHandler(fakeAppService({}), null);
   const cert = await handler.downloadAppCertificateHandler(
@@ -361,8 +353,10 @@ test("certificate download headers and signing-key seam fail-closed", async () =
     new Request("http://x/keys", { method: "POST", body: "" }),
     scope({ app }),
   );
-  assert.equal(add.status, 500);
-  assert.match(await text(add), /Could not access the app signing keys\./);
+  // The real addSigningKey runs (no seam to leave unwired): an app
+  // whose key mode does not support additional keys is a 400
+  // validation refusal, not a wiring 500.
+  assert.equal(add.status, 400);
 });
 
 // --- branches / channels ---
@@ -418,7 +412,7 @@ test("setBranchSurfing requires explicit pattern, caps body", async () => {
 // --- bundle patches ---
 
 test("bundle patch errors map to dashboard messages", async () => {
-  const { errBundleDiffingUnavailable } = await import("../services_seam.ts");
+  const { errBundleDiffingUnavailable } = await import("../../services/bsdiff_service.ts");
   const handler = new BundlePatchHandler({
     listPatches: async () => {
       throw errBundleDiffingUnavailable;
@@ -600,7 +594,7 @@ function fakeUpdateService(overrides: Partial<UpdateService>): UpdateService {
     },
     getUpdateFeed: async () => [],
     ...overrides,
-  };
+  } as unknown as UpdateService;
 }
 
 function fakeDeployment(
@@ -617,7 +611,7 @@ function fakeDeployment(
     republishPublishGroup: async () => new GroupOperationResult(),
     republishUpdate: async () => new Update({ updateId: "3" }),
     ...overrides,
-  };
+  } as unknown as DeploymentService;
 }
 
 test("dashboard rollback fans out both platforms, partial is 409", async () => {
@@ -712,7 +706,7 @@ function fakeUserService(overrides: Partial<UserService>): UserService {
     changePassword: async () => {},
     resetPassword: async () => {},
     ...overrides,
-  };
+  } as unknown as UserService;
 }
 
 test("change password throttled before verify; wrong current counted", async () => {
@@ -791,7 +785,7 @@ test("user service error mapping: last admin 409, validation 400", async () => {
         throw errLastAdmin;
       },
       createUser: async () => {
-        const { ServicesValidationError } = await import("../services_seam.ts");
+        const { ServicesValidationError } = await import("../../services/user_service.ts");
         throw new ServicesValidationError(
           new ValidationError({ field: "email", messageText: "is invalid" }),
         );
@@ -902,7 +896,7 @@ test("dashboard handlers refuse a null principal; token routes accept cliAuth", 
     scope({ principal: null, vars: { APP_ID: "app-1" } }),
   );
   assert.equal(anon.status, 401);
-  const { CliCredential } = await import("../http_seam.ts");
+  const { CliCredential } = await import("../../services/request_context.ts");
   const tokenRead = await branches.getRuntimeVersionsHandler(
     new Request("http://x/runtimeVersions"),
     scope({
@@ -914,7 +908,7 @@ test("dashboard handlers refuse a null principal; token routes accept cliAuth", 
   assert.equal(tokenRead.status, 200);
 });
 
-test("expo import history deps unwired is 500, not 404 or empty", async () => {
+test("expo import history wired by default: unknown job 404, no app job 200 null", async () => {
   const handler = new ExpoImportHandler(
     {} as ExpoImportService,
     {},
@@ -923,12 +917,13 @@ test("expo import history deps unwired is 500, not 404 or empty", async () => {
     new Request("http://x/job"),
     scope({ vars: { JOB_ID: "j1" } }),
   );
-  assert.equal(job.status, 500);
+  assert.equal(job.status, 404);
   const appJob = await handler.getExpoImportAppJobHandler(
     new Request("http://x/app-job"),
     scope({ vars: { APP_ID: "app-1" } }),
   );
-  assert.equal(appJob.status, 500);
+  assert.equal(appJob.status, 200);
+  assert.equal(await text(appJob), '{"jobId":null,"status":null}');
   const cancel = await handler.cancelExpoImportJobHandler(
     new Request("http://x/cancel", { method: "POST" }),
     scope({ vars: { JOB_ID: "j1" } }),
@@ -936,7 +931,7 @@ test("expo import history deps unwired is 500, not 404 or empty", async () => {
   assert.equal(cancel.status, 500);
 });
 
-test("rollout mutation refuses without forgetLastUpdate; forget throw absorbed", async () => {
+test("rollout mutation wired by default; forget throw absorbed", async () => {
   let mutated = false;
   const unwired = new RolloutHandler(
     {
@@ -953,8 +948,10 @@ test("rollout mutation refuses without forgetLastUpdate; forget throw absorbed",
       vars: { APP_ID: "app-1", BRANCH: "main", RUNTIME_VERSION: "3.0.0" },
     }),
   );
-  assert.equal(refused.status, 500);
-  assert.equal(mutated, false);
+  // forgetLastUpdate defaults to the real services function, so the
+  // mutation proceeds; there is no unwired state to refuse.
+  assert.equal(refused.status, 204);
+  assert.equal(mutated, true);
 
   const throwing = new RolloutHandler(
     {

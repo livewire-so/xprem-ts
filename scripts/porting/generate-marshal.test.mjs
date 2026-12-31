@@ -272,6 +272,10 @@ test("renameIdent follows the section-1 acronym table", () => {
     UserUUIDs: "userUuids",
     IPs: "ips",
     IDsValue: "idsValue",
+    BASE_URL: "baseUrl",
+    CDN_BASE_URL: "cdnBaseUrl",
+    AWS_S3_FORCE_PATH_STYLE: "awsS3ForcePathStyle",
+    PRIVATE_CLOUDFRONT_KEY_B64: "privateCloudfrontKeyB64",
   };
   for (const [go, ts] of Object.entries(cases)) {
     assert.equal(renameIdent(go), ts, go);

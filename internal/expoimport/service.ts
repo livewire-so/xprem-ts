@@ -223,7 +223,7 @@ export class Service {
     );
 
     const result = new Result({ appId, name: plan.name });
-    for (const branch of plan.branches) {
+    for (const branch of plan.branches ?? []) {
       if (branch.skipReason !== "") {
         result.skipped = [
           ...(result.skipped ?? []),
@@ -239,7 +239,7 @@ export class Service {
       }
       result.branchCount++;
     }
-    for (const channel of plan.channels) {
+    for (const channel of plan.channels ?? []) {
       if (channel.skipReason !== "") {
         result.skipped = [
           ...(result.skipped ?? []),
@@ -355,8 +355,8 @@ export class Plan {
   expoName = "";
   // Conflict is why the import cannot run at all; empty when it can.
   conflict = "";
-  branches: PlanItem[] = [];
-  channels: PlanItem[] = [];
+  branches: PlanItem[] | null = null;
+  channels: PlanItem[] | null = null;
 
   constructor(init?: Partial<Plan>) {
     Object.assign(this, init);
@@ -398,8 +398,12 @@ export function marshalPlan(plan: Plan): string {
   if (plan.conflict !== "") {
     parts.push(`"conflict":${jsonQuote(plan.conflict)}`);
   }
-  parts.push(`"branches":[${plan.branches.map(item).join(",")}]`);
-  parts.push(`"channels":[${plan.channels.map(item).join(",")}]`);
+  parts.push(
+    `"branches":${plan.branches === null ? "null" : `[${plan.branches.map(item).join(",")}]`}`,
+  );
+  parts.push(
+    `"channels":${plan.channels === null ? "null" : `[${plan.channels.map(item).join(",")}]`}`,
+  );
   return "{" + parts.join(",") + "}";
 }
 
@@ -436,7 +440,7 @@ export function buildImportPlan(
     } catch (err) {
       item.skipReason = validationMessage(err);
     }
-    plan.branches.push(item);
+    (plan.branches ??= []).push(item);
   }
   for (const channel of structure.channels ?? []) {
     const item = new PlanItem({ name: channel.name });
@@ -458,7 +462,7 @@ export function buildImportPlan(
     } catch (err) {
       item.skipReason = validationMessage(err);
     }
-    plan.channels.push(item);
+    (plan.channels ??= []).push(item);
   }
   return plan;
 }

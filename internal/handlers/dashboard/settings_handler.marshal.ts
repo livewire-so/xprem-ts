@@ -11,181 +11,181 @@ export const settingsEnvJsonFields: readonly JsonField<SettingsEnv>[] = [
   {
     name: "BASE_URL",
     decode: (d, t) => {
-      t.base_Url = d.readString(t.base_Url);
+      t.baseUrl = d.readString(t.baseUrl);
     },
   },
   {
     name: "SERVER_VERSION",
     decode: (d, t) => {
-      t.server_Version = d.readString(t.server_Version);
+      t.serverVersion = d.readString(t.serverVersion);
     },
   },
   {
     name: "CONTROL_PLANE_ENABLED",
     decode: (d, t) => {
-      t.control_Plane_Enabled = d.readBool(t.control_Plane_Enabled);
+      t.controlPlaneEnabled = d.readBool(t.controlPlaneEnabled);
     },
   },
   {
     name: "BUNDLE_DIFFING",
     decode: (d, t) => {
-      t.bundle_Diffing = d.readBool(t.bundle_Diffing);
+      t.bundleDiffing = d.readBool(t.bundleDiffing);
     },
   },
   {
     name: "UPLOAD_SOURCEMAPS",
     decode: (d, t) => {
-      t.upload_Sourcemaps = d.readBool(t.upload_Sourcemaps);
+      t.uploadSourcemaps = d.readBool(t.uploadSourcemaps);
     },
   },
   {
     name: "CACHE_MODE",
     decode: (d, t) => {
-      t.cache_Mode = d.readString(t.cache_Mode);
+      t.cacheMode = d.readString(t.cacheMode);
     },
   },
   {
     name: "REDIS_HOST",
     decode: (d, t) => {
-      t.redis_Host = d.readString(t.redis_Host);
+      t.redisHost = d.readString(t.redisHost);
     },
   },
   {
     name: "REDIS_PORT",
     decode: (d, t) => {
-      t.redis_Port = d.readString(t.redis_Port);
+      t.redisPort = d.readString(t.redisPort);
     },
   },
   {
     name: "REDIS_SENTINEL_ADDRS",
     decode: (d, t) => {
-      t.redis_Sentinel_Addrs = d.readString(t.redis_Sentinel_Addrs);
+      t.redisSentinelAddrs = d.readString(t.redisSentinelAddrs);
     },
   },
   {
     name: "REDIS_SENTINEL_MASTER_NAME",
     decode: (d, t) => {
-      t.redis_Sentinel_Master_Name = d.readString(t.redis_Sentinel_Master_Name);
+      t.redisSentinelMasterName = d.readString(t.redisSentinelMasterName);
     },
   },
   {
     name: "STORAGE_MODE",
     decode: (d, t) => {
-      t.storage_Mode = d.readString(t.storage_Mode);
+      t.storageMode = d.readString(t.storageMode);
     },
   },
   {
     name: "S3_BUCKET_NAME",
     decode: (d, t) => {
-      t.s3_Bucket_Name = d.readString(t.s3_Bucket_Name);
+      t.s3BucketName = d.readString(t.s3BucketName);
     },
   },
   {
     name: "CDN_BASE_URL",
     decode: (d, t) => {
-      t.cdn_Base_Url = d.readString(t.cdn_Base_Url);
+      t.cdnBaseUrl = d.readString(t.cdnBaseUrl);
     },
   },
   {
     name: "GCS_BUCKET_NAME",
     decode: (d, t) => {
-      t.gcs_Bucket_Name = d.readString(t.gcs_Bucket_Name);
+      t.gcsBucketName = d.readString(t.gcsBucketName);
     },
   },
   {
     name: "AZURE_BLOB_CONTAINER_NAME",
     decode: (d, t) => {
-      t.azure_Blob_Container_Name = d.readString(t.azure_Blob_Container_Name);
+      t.azureBlobContainerName = d.readString(t.azureBlobContainerName);
     },
   },
   {
     name: "AZURE_STORAGE_ACCOUNT_NAME",
     decode: (d, t) => {
-      t.azure_Storage_Account_Name = d.readString(t.azure_Storage_Account_Name);
+      t.azureStorageAccountName = d.readString(t.azureStorageAccountName);
     },
   },
   {
     name: "LOCAL_BUCKET_BASE_PATH",
     decode: (d, t) => {
-      t.local_Bucket_Base_Path = d.readString(t.local_Bucket_Base_Path);
+      t.localBucketBasePath = d.readString(t.localBucketBasePath);
     },
   },
   {
     name: "AWS_REGION",
     decode: (d, t) => {
-      t.aws_Region = d.readString(t.aws_Region);
+      t.awsRegion = d.readString(t.awsRegion);
     },
   },
   {
     name: "AWS_BASE_ENDPOINT",
     decode: (d, t) => {
-      t.aws_Base_Endpoint = d.readString(t.aws_Base_Endpoint);
+      t.awsBaseEndpoint = d.readString(t.awsBaseEndpoint);
     },
   },
   {
     name: "AWS_S3_FORCE_PATH_STYLE",
     decode: (d, t) => {
-      t.aws_S3_Force_Path_Style = d.readString(t.aws_S3_Force_Path_Style);
+      t.awsS3ForcePathStyle = d.readString(t.awsS3ForcePathStyle);
     },
   },
   {
     name: "AWS_ACCESS_KEY_ID",
     decode: (d, t) => {
-      t.aws_Access_Key_Id = d.readString(t.aws_Access_Key_Id);
+      t.awsAccessKeyId = d.readString(t.awsAccessKeyId);
     },
   },
   {
     name: "CLOUDFRONT_DOMAIN",
     decode: (d, t) => {
-      t.cloudfront_Domain = d.readString(t.cloudfront_Domain);
+      t.cloudfrontDomain = d.readString(t.cloudfrontDomain);
     },
   },
   {
     name: "CLOUDFRONT_KEY_PAIR_ID",
     decode: (d, t) => {
-      t.cloudfront_Key_Pair_Id = d.readString(t.cloudfront_Key_Pair_Id);
+      t.cloudfrontKeyPairId = d.readString(t.cloudfrontKeyPairId);
     },
   },
   {
     name: "PRIVATE_CLOUDFRONT_KEY_B64",
     decode: (d, t) => {
-      t.private_Cloudfront_Key_B64 = d.readString(t.private_Cloudfront_Key_B64);
+      t.privateCloudfrontKeyB64 = d.readString(t.privateCloudfrontKeyB64);
     },
   },
   {
     name: "AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID",
     decode: (d, t) => {
-      t.awssm_Cloudfront_Private_Key_Secret_Id = d.readString(t.awssm_Cloudfront_Private_Key_Secret_Id);
+      t.awssmCloudfrontPrivateKeySecretId = d.readString(t.awssmCloudfrontPrivateKeySecretId);
     },
   },
   {
     name: "PRIVATE_CLOUDFRONT_KEY_PATH",
     decode: (d, t) => {
-      t.private_Cloudfront_Key_Path = d.readString(t.private_Cloudfront_Key_Path);
+      t.privateCloudfrontKeyPath = d.readString(t.privateCloudfrontKeyPath);
     },
   },
   {
     name: "PROMETHEUS_ENABLED",
     decode: (d, t) => {
-      t.prometheus_Enabled = d.readString(t.prometheus_Enabled);
+      t.prometheusEnabled = d.readString(t.prometheusEnabled);
     },
   },
   {
     name: "CDN_TYPE",
     decode: (d, t) => {
-      t.cdn_Type = d.readString(t.cdn_Type);
+      t.cdnType = d.readString(t.cdnType);
     },
   },
   {
     name: "EXPO_ACCOUNT_USERNAME",
     decode: (d, t) => {
-      t.expo_Account_Username = d.readString(t.expo_Account_Username);
+      t.expoAccountUsername = d.readString(t.expoAccountUsername);
     },
   },
   {
     name: "SSO_ENABLED",
     decode: (d, t) => {
-      t.sso_Enabled = d.readBool(t.sso_Enabled);
+      t.ssoEnabled = d.readBool(t.ssoEnabled);
     },
   },
   {
@@ -198,41 +198,41 @@ export const settingsEnvJsonFields: readonly JsonField<SettingsEnv>[] = [
 
 export function isZeroSettingsEnv(value: SettingsEnv): boolean {
   if (value == null) return true;
-  return value.base_Url === "" && value.server_Version === "" && value.control_Plane_Enabled === false && value.bundle_Diffing === false && value.upload_Sourcemaps === false && value.cache_Mode === "" && value.redis_Host === "" && value.redis_Port === "" && value.redis_Sentinel_Addrs === "" && value.redis_Sentinel_Master_Name === "" && value.storage_Mode === "" && value.s3_Bucket_Name === "" && value.cdn_Base_Url === "" && value.gcs_Bucket_Name === "" && value.azure_Blob_Container_Name === "" && value.azure_Storage_Account_Name === "" && value.local_Bucket_Base_Path === "" && value.aws_Region === "" && value.aws_Base_Endpoint === "" && value.aws_S3_Force_Path_Style === "" && value.aws_Access_Key_Id === "" && value.cloudfront_Domain === "" && value.cloudfront_Key_Pair_Id === "" && value.private_Cloudfront_Key_B64 === "" && value.awssm_Cloudfront_Private_Key_Secret_Id === "" && value.private_Cloudfront_Key_Path === "" && value.prometheus_Enabled === "" && value.cdn_Type === "" && value.expo_Account_Username === "" && value.sso_Enabled === false && value.apps == null;
+  return value.baseUrl === "" && value.serverVersion === "" && value.controlPlaneEnabled === false && value.bundleDiffing === false && value.uploadSourcemaps === false && value.cacheMode === "" && value.redisHost === "" && value.redisPort === "" && value.redisSentinelAddrs === "" && value.redisSentinelMasterName === "" && value.storageMode === "" && value.s3BucketName === "" && value.cdnBaseUrl === "" && value.gcsBucketName === "" && value.azureBlobContainerName === "" && value.azureStorageAccountName === "" && value.localBucketBasePath === "" && value.awsRegion === "" && value.awsBaseEndpoint === "" && value.awsS3ForcePathStyle === "" && value.awsAccessKeyId === "" && value.cloudfrontDomain === "" && value.cloudfrontKeyPairId === "" && value.privateCloudfrontKeyB64 === "" && value.awssmCloudfrontPrivateKeySecretId === "" && value.privateCloudfrontKeyPath === "" && value.prometheusEnabled === "" && value.cdnType === "" && value.expoAccountUsername === "" && value.ssoEnabled === false && value.apps == null;
 }
 
 export function marshalSettingsEnv(value: SettingsEnv): string {
   const parts: string[] = [];
-  parts.push("\"BASE_URL\":" + jsonQuote(value.base_Url));
-  parts.push("\"SERVER_VERSION\":" + jsonQuote(value.server_Version));
-  parts.push("\"CONTROL_PLANE_ENABLED\":" + jsonEncodeBool(value.control_Plane_Enabled));
-  parts.push("\"BUNDLE_DIFFING\":" + jsonEncodeBool(value.bundle_Diffing));
-  parts.push("\"UPLOAD_SOURCEMAPS\":" + jsonEncodeBool(value.upload_Sourcemaps));
-  parts.push("\"CACHE_MODE\":" + jsonQuote(value.cache_Mode));
-  parts.push("\"REDIS_HOST\":" + jsonQuote(value.redis_Host));
-  parts.push("\"REDIS_PORT\":" + jsonQuote(value.redis_Port));
-  parts.push("\"REDIS_SENTINEL_ADDRS\":" + jsonQuote(value.redis_Sentinel_Addrs));
-  parts.push("\"REDIS_SENTINEL_MASTER_NAME\":" + jsonQuote(value.redis_Sentinel_Master_Name));
-  parts.push("\"STORAGE_MODE\":" + jsonQuote(value.storage_Mode));
-  parts.push("\"S3_BUCKET_NAME\":" + jsonQuote(value.s3_Bucket_Name));
-  parts.push("\"CDN_BASE_URL\":" + jsonQuote(value.cdn_Base_Url));
-  parts.push("\"GCS_BUCKET_NAME\":" + jsonQuote(value.gcs_Bucket_Name));
-  parts.push("\"AZURE_BLOB_CONTAINER_NAME\":" + jsonQuote(value.azure_Blob_Container_Name));
-  parts.push("\"AZURE_STORAGE_ACCOUNT_NAME\":" + jsonQuote(value.azure_Storage_Account_Name));
-  parts.push("\"LOCAL_BUCKET_BASE_PATH\":" + jsonQuote(value.local_Bucket_Base_Path));
-  parts.push("\"AWS_REGION\":" + jsonQuote(value.aws_Region));
-  parts.push("\"AWS_BASE_ENDPOINT\":" + jsonQuote(value.aws_Base_Endpoint));
-  parts.push("\"AWS_S3_FORCE_PATH_STYLE\":" + jsonQuote(value.aws_S3_Force_Path_Style));
-  parts.push("\"AWS_ACCESS_KEY_ID\":" + jsonQuote(value.aws_Access_Key_Id));
-  parts.push("\"CLOUDFRONT_DOMAIN\":" + jsonQuote(value.cloudfront_Domain));
-  parts.push("\"CLOUDFRONT_KEY_PAIR_ID\":" + jsonQuote(value.cloudfront_Key_Pair_Id));
-  parts.push("\"PRIVATE_CLOUDFRONT_KEY_B64\":" + jsonQuote(value.private_Cloudfront_Key_B64));
-  parts.push("\"AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID\":" + jsonQuote(value.awssm_Cloudfront_Private_Key_Secret_Id));
-  parts.push("\"PRIVATE_CLOUDFRONT_KEY_PATH\":" + jsonQuote(value.private_Cloudfront_Key_Path));
-  parts.push("\"PROMETHEUS_ENABLED\":" + jsonQuote(value.prometheus_Enabled));
-  parts.push("\"CDN_TYPE\":" + jsonQuote(value.cdn_Type));
-  parts.push("\"EXPO_ACCOUNT_USERNAME\":" + jsonQuote(value.expo_Account_Username));
-  parts.push("\"SSO_ENABLED\":" + jsonEncodeBool(value.sso_Enabled));
+  parts.push("\"BASE_URL\":" + jsonQuote(value.baseUrl));
+  parts.push("\"SERVER_VERSION\":" + jsonQuote(value.serverVersion));
+  parts.push("\"CONTROL_PLANE_ENABLED\":" + jsonEncodeBool(value.controlPlaneEnabled));
+  parts.push("\"BUNDLE_DIFFING\":" + jsonEncodeBool(value.bundleDiffing));
+  parts.push("\"UPLOAD_SOURCEMAPS\":" + jsonEncodeBool(value.uploadSourcemaps));
+  parts.push("\"CACHE_MODE\":" + jsonQuote(value.cacheMode));
+  parts.push("\"REDIS_HOST\":" + jsonQuote(value.redisHost));
+  parts.push("\"REDIS_PORT\":" + jsonQuote(value.redisPort));
+  parts.push("\"REDIS_SENTINEL_ADDRS\":" + jsonQuote(value.redisSentinelAddrs));
+  parts.push("\"REDIS_SENTINEL_MASTER_NAME\":" + jsonQuote(value.redisSentinelMasterName));
+  parts.push("\"STORAGE_MODE\":" + jsonQuote(value.storageMode));
+  parts.push("\"S3_BUCKET_NAME\":" + jsonQuote(value.s3BucketName));
+  parts.push("\"CDN_BASE_URL\":" + jsonQuote(value.cdnBaseUrl));
+  parts.push("\"GCS_BUCKET_NAME\":" + jsonQuote(value.gcsBucketName));
+  parts.push("\"AZURE_BLOB_CONTAINER_NAME\":" + jsonQuote(value.azureBlobContainerName));
+  parts.push("\"AZURE_STORAGE_ACCOUNT_NAME\":" + jsonQuote(value.azureStorageAccountName));
+  parts.push("\"LOCAL_BUCKET_BASE_PATH\":" + jsonQuote(value.localBucketBasePath));
+  parts.push("\"AWS_REGION\":" + jsonQuote(value.awsRegion));
+  parts.push("\"AWS_BASE_ENDPOINT\":" + jsonQuote(value.awsBaseEndpoint));
+  parts.push("\"AWS_S3_FORCE_PATH_STYLE\":" + jsonQuote(value.awsS3ForcePathStyle));
+  parts.push("\"AWS_ACCESS_KEY_ID\":" + jsonQuote(value.awsAccessKeyId));
+  parts.push("\"CLOUDFRONT_DOMAIN\":" + jsonQuote(value.cloudfrontDomain));
+  parts.push("\"CLOUDFRONT_KEY_PAIR_ID\":" + jsonQuote(value.cloudfrontKeyPairId));
+  parts.push("\"PRIVATE_CLOUDFRONT_KEY_B64\":" + jsonQuote(value.privateCloudfrontKeyB64));
+  parts.push("\"AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID\":" + jsonQuote(value.awssmCloudfrontPrivateKeySecretId));
+  parts.push("\"PRIVATE_CLOUDFRONT_KEY_PATH\":" + jsonQuote(value.privateCloudfrontKeyPath));
+  parts.push("\"PROMETHEUS_ENABLED\":" + jsonQuote(value.prometheusEnabled));
+  parts.push("\"CDN_TYPE\":" + jsonQuote(value.cdnType));
+  parts.push("\"EXPO_ACCOUNT_USERNAME\":" + jsonQuote(value.expoAccountUsername));
+  parts.push("\"SSO_ENABLED\":" + jsonEncodeBool(value.ssoEnabled));
   parts.push("\"APPS\":" + (value.apps == null ? "null" : "[" + value.apps.map((v0) => marshalAppDescriptor(v0)).join(",") + "]"));
   return "{" + parts.join(",") + "}";
 }

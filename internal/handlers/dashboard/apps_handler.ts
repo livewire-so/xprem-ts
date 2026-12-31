@@ -1,10 +1,4 @@
 // Port of internal/handlers/dashboard/apps_handler.go.
-//
-// TODO(port): the app service and signing-key sentinel come from
-// ../services_seam.ts until internal/services is integrated. The
-// signing-key free functions (addSigningKey, retireSigningKey,
-// signingKeyIds) are injected deps; without them the operations fail
-// closed instead of pretending a key was added or retired.
 
 import {
   AppDescriptor,
@@ -38,10 +32,8 @@ import {
 } from "../../validation/validation.ts";
 import { renderError, renderJson, requireDashboardPrincipal } from "../errors.ts";
 import {
-  type DashboardPrincipal,
   type Handler,
   type RequestScope,
-  type ServiceContext,
   cacheDelete,
   cacheGet,
   cacheSet,
@@ -52,11 +44,16 @@ import {
   maxApiBodyBytes,
   noContentResponse,
   serviceContext,
-} from "../http_seam.ts";
+} from "../../middleware/http.ts";
+import { type AppService } from "../../services/app_service.ts";
+import type { DashboardPrincipal } from "../../services/dashboard_auth_service.ts";
+import type { ServiceContext } from "../../services/request_context.ts";
 import {
-  type AppService,
+  addSigningKey,
   errNoOtherWorkingSigningKey,
-} from "../services_seam.ts";
+  retireSigningKey,
+  signingKeyIds,
+} from "../../services/signing_keys.ts";
 import { createAppResponse } from "./responses.ts";
 import { marshalcreateAppResponse } from "./responses.marshal.ts";
 
@@ -97,7 +94,7 @@ export class AppHandler {
   // app to a restricted account. Go treats a nil filter as
   // unrestricted; deliberate hardening divergence.
   visibleApps: AppVisibilityFilter | null;
-  deps: AppHandlerDeps;
+  deps: Required<AppHandlerDeps>;
 
   constructor(
     appService: AppService,
@@ -106,7 +103,10 @@ export class AppHandler {
   ) {
     this.appService = appService;
     this.visibleApps = visibleApps;
-    this.deps = deps;
+    // The signing-key operations are services free functions in Go;
+    // deps exist so tests can substitute them, never to leave the
+    // operations unwired.
+    this.deps = { addSigningKey, retireSigningKey, signingKeyIds, ...deps };
   }
 
   // filterVisibleApps applies the visibility filter for this request.
@@ -453,10 +453,6 @@ export class AppHandler {
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
     }
-    if (this.deps.signingKeyIds === undefined) {
-      logPrintf(scope, "Signing key operation failed: %v", "signingKeyIds seam is not wired");
-      return renderError(scope, 500, "Could not access the app signing keys.");
-    }
     const signingKeyIds = this.deps.signingKeyIds;
     return renderJson(scope, 200, () =>
       marshalSlice(signingKeyIds(app), jsonQuote),
@@ -491,9 +487,6 @@ export class AppHandler {
     }
     let keyId: string;
     try {
-      if (this.deps.addSigningKey === undefined) {
-        throw new Error("addSigningKey seam is not wired");
-      }
       keyId = await this.deps.addSigningKey(
         this.appService,
         serviceContext(scope),
@@ -516,9 +509,6 @@ export class AppHandler {
       return renderError(scope, 500, "app not resolved for this route");
     }
     try {
-      if (this.deps.retireSigningKey === undefined) {
-        throw new Error("retireSigningKey seam is not wired");
-      }
       await this.deps.retireSigningKey(
         this.appService,
         serviceContext(scope),

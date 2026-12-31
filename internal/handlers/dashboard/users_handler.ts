@@ -1,12 +1,6 @@
 // Port of internal/handlers/dashboard/users_handler.go.
-//
-// TODO(port): the user/dashboard-auth services, their sentinels, and
-// the rate limiter come from ../services_seam.ts until
-// internal/services and internal/ratelimit are integrated, and
-// UserResponse has no generated marshaler yet.
 
 import {
-  jsonEncodeBool,
   jsonQuote,
 } from "../../gostd/encoding_json.ts";
 import { formatRFC3339Nano, timeIsZero } from "../../gostd/time.ts";
@@ -16,6 +10,7 @@ import {
 } from "../../repository/errors.ts";
 import type { User } from "../../repository/user_postgres.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
+import { marshalUserResponse } from "./users_handler.marshal.ts";
 import { renderError, renderJson, renderThrottled, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
@@ -26,22 +21,10 @@ import {
   maxApiBodyBytes,
   noContentResponse,
   serviceContext,
-} from "../http_seam.ts";
-import {
-  type DashboardAuthService,
-  type Limiter,
-  ServicesValidationError,
-  type UserService,
-  errCannotChangeOwnAdminFlag,
-  errCannotDeleteOwnAccount,
-  errCannotDisableOwnAccount,
-  errCannotResetOwnPassword,
-  errInvalidCurrentPassword,
-  errLastAdmin,
-  errPasswordResetDisabledBySso,
-  errUserCreationDisabledBySso,
-  errUsersRequireControlPlane,
-} from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { type Limiter } from "../../ratelimit/ratelimit.ts";
+import { type DashboardAuthService } from "../../services/dashboard_auth_service.ts";
+import { ServicesValidationError, type UserService, errCannotChangeOwnAdminFlag, errCannotDeleteOwnAccount, errCannotDisableOwnAccount, errCannotResetOwnPassword, errInvalidCurrentPassword, errLastAdmin, errPasswordResetDisabledBySso, errUserCreationDisabledBySso, errUsersRequireControlPlane } from "../../services/user_service.ts";
 
 export class UsersHandler {
   userService: UserService;
@@ -447,19 +430,6 @@ function formatRfc3339Seconds(unixNanos: bigint): string {
   return formatRFC3339Nano(unixNanos).replace(/\.\d+Z$/, "Z");
 }
 
-function marshalUserResponse(response: UserResponse): string {
-  let body =
-    `{"id":${jsonQuote(response.id)},"email":${jsonQuote(response.email)},` +
-    `"isAdmin":${jsonEncodeBool(response.isAdmin)},` +
-    `"enabled":${jsonEncodeBool(response.enabled)}`;
-  if (response.createdAt !== "") {
-    body += `,"createdAt":${jsonQuote(response.createdAt)}`;
-  }
-  if (response.lastConnectedAt !== "") {
-    body += `,"lastConnectedAt":${jsonQuote(response.lastConnectedAt)}`;
-  }
-  return body + "}";
-}
 
 // renderUserServiceError maps the user service's business-rule errors
 // onto explicit status codes; anything unrecognized stays an opaque

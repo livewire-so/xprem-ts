@@ -1,13 +1,8 @@
 // Port of internal/handlers/dashboard/updates_handler.go.
-//
-// TODO(port): the update/deployment services and their errors come
-// from ../services_seam.ts until internal/services is integrated, and
-// publishResponse has no generated marshaler yet.
 
 import {
   computeGetUpdateDetailsCacheKey,
 } from "../../dashboard/dashboard.ts";
-import { jsonQuote } from "../../gostd/encoding_json.ts";
 import { sprintf } from "../../gostd/fmt.ts";
 import { atoi, parseBool, strconvParseInt } from "../../gostd/strconv.ts";
 import { trimSpace } from "../../gostd/strings.ts";
@@ -15,7 +10,6 @@ import { parseRFC3339Nano } from "../../gostd/time.ts";
 import { errNotSupportedInStatelessMode } from "../../repository/errors.ts";
 import {
   marshalPublishGroupsPage,
-  marshalUpdate,
   marshalUpdateDetails,
   marshalUpdateFeedPage,
   marshalUpdatesPage,
@@ -42,6 +36,7 @@ import {
   name as validateName,
   numericId as validateNumericId,
 } from "../../validation/validation.ts";
+import { marshalpublishResponse } from "./updates_handler.marshal.ts";
 import { renderError, renderJson, requireDashboardPrincipal, requireDashboardOrCliPrincipal, typedErrorStatusMessage } from "../errors.ts";
 import {
   type Handler,
@@ -51,18 +46,11 @@ import {
   decodeJsonBody,
   jsonResponse,
   logPrintf,
-  marshalSlice,
   queryValue,
   serviceContext,
-} from "../http_seam.ts";
-import {
-  type DeploymentService,
-  RepublishError,
-  type UpdateService,
-  errActiveRolloutBlocksPublish,
-  errPublishGroupNotFound,
-  errRolloutSuperseded,
-} from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { type DeploymentService, RepublishError, errActiveRolloutBlocksPublish, errPublishGroupNotFound, errRolloutSuperseded } from "../../services/deployment_service.ts";
+import { type UpdateService } from "../../services/update_service.ts";
 
 export const defaultUpdatesPageLimit = 20;
 export const maxUpdatesPageLimit = 100;
@@ -379,7 +367,7 @@ export class UpdateHandler {
       created.push(rollback);
     }
     return renderJson(scope, 201, () =>
-      marshalPublishResponse(new publishResponse({ updates: created })),
+      marshalpublishResponse(new publishResponse({ updates: created })),
     );
   };
 
@@ -443,7 +431,7 @@ export class UpdateHandler {
         );
       }
       return renderJson(scope, 201, () =>
-        marshalPublishResponse(
+        marshalpublishResponse(
           new publishResponse({
             updates: result.updates,
             publishGroup: result.publishGroup,
@@ -478,7 +466,7 @@ export class UpdateHandler {
       );
     }
     return renderJson(scope, 201, () =>
-      marshalPublishResponse(new publishResponse({ updates: [newUpdate] })),
+      marshalpublishResponse(new publishResponse({ updates: [newUpdate] })),
     );
   };
 
@@ -708,13 +696,6 @@ export class publishResponse {
   }
 }
 
-function marshalPublishResponse(response: publishResponse): string {
-  let body = `{"updates":${marshalSlice(response.updates, marshalUpdate)}`;
-  if (response.publishGroup !== "") {
-    body += `,"publishGroup":${jsonQuote(response.publishGroup)}`;
-  }
-  return body + "}";
-}
 
 // renderPublishError maps the deployment service errors onto the RFC
 // 7807 responses the dashboard expects. Shared by the rollback and
