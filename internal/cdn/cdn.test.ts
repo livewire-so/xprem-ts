@@ -439,7 +439,7 @@ test("cloudfront local PEM path without a reader seam stays selected and fails e
     assert.equal(resolvedType(), "cloudfront", mode);
     await assert.rejects(
       new CloudfrontCDN().computeRedirectionUrlForBlob("app-1", "hash"),
-      /CloudFront configuration is incomplete: PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM file reader seam is not wired/,
+      /CloudFront configuration is incomplete: PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM key could not be read/,
     );
   }
 });
@@ -458,4 +458,21 @@ test("cloudfront EC key is refused fail-closed (recorded divergence from Go)", a
     new CloudfrontCDN().computeRedirectionUrlForBlob("app-1", "hash"),
     /error parsing private key: error parsing private key: .*key is not an RSA private key/,
   );
+});
+
+test("joinPath matches Go net/url.JoinPath goldens", () => {
+  // Expected values produced by the Go original (url.JoinPath).
+  const cases: [string, string, string][] = [
+    ["https://cdn.example.com/base", "a/b.js", "https://cdn.example.com/base/a/b.js"],
+    ["https://cdn.example.com/base/", "a/../b.js", "https://cdn.example.com/base/b.js"],
+    ["https://cdn.example.com", "./a.js", "https://cdn.example.com/a.js"],
+    ["https://cdn.example.com/base?x=1#frag", "a.js", "https://cdn.example.com/base/a.js?x=1#frag"],
+    ["https://cdn.example.com/base", "a%2Fb.js", "https://cdn.example.com/base/a%2Fb.js"],
+    ["https://cdn.example.com/base", "a b.js", "https://cdn.example.com/base/a%20b.js"],
+    ["https://cdn.example.com/base", "dir/", "https://cdn.example.com/base/dir/"],
+    ["https://cdn.example.com", "..", "https://cdn.example.com"],
+  ];
+  for (const [base, elem, expected] of cases) {
+    assert.equal(joinPath(base, elem), expected, `${base} + ${elem}`);
+  }
 });
