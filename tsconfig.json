@@ -3,9 +3,7 @@
     "allowImportingTsExtensions": true,
     "exactOptionalPropertyTypes": false,
     "forceConsistentCasingInFileNames": true,
-    "lib": [
-      "ES2022"
-    ],
+    "lib": ["ES2022"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "noEmit": true,
@@ -13,9 +11,11 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2022",
-    "types": []
+    "types": ["node"]
   },
   "include": [
-    "internal/gostd/**/*.ts"
+    "internal/gostd/**/*.ts",
+    "internal/types/**/*.ts",
+    "cmd/api/**/*.ts"
   ]
 }

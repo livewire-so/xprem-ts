@@ -29,8 +29,17 @@ jobs:
         run: node --test internal/gostd/*.test.ts
       - name: gostd golden vectors (Bun)
         run: bun test internal/gostd/
-      - name: Typecheck (gostd, tsconfig.json)
-        run: npx -y -p typescript tsc --noEmit
+      - name: Entry-point boot/probe tests (Node)
+        run: node --test cmd/api/*.test.ts
+      # typescript and @types/node are pinned exactly in
+      # package.json/package-lock.json; CI installs from the
+      # lockfile, never a floating npx fetch.
+      - name: Install pinned dev dependencies
+        run: npm ci --ignore-scripts
+      - name: Typecheck (gostd + types + cmd/api, tsconfig.json)
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Token ledger row completeness
+        run: node scripts/porting/check-token-ledger.mjs
       - name: Golden vectors and mutation self-check (Node)
         run: node scripts/judge/run.mjs
       - name: Golden vectors and mutation self-check (Bun)

@@ -83,3 +83,26 @@ test("ParseBool / FormatBool", () => {
   assert.equal(formatBool(true), "true");
   assert.equal(formatBool(false), "false");
 });
+
+
+test("ParseInt/ParseUint bitSize range and illegal base/bitSize", () => {
+  assert.equal(strconvParseInt("127", 10, 8), 127n);
+  assert.equal(strconvParseInt("-128", 10, 8), -128n);
+  assert.throws(() => strconvParseInt("128", 10, 8), /value out of range/);
+  assert.throws(() => strconvParseInt("-129", 10, 8), /value out of range/);
+  assert.equal(parseUint("255", 10, 8), 255n);
+  assert.throws(() => parseUint("256", 10, 8), /value out of range/);
+  assert.equal(strconvParseInt("42", 10, 0), 42n); // bitSize 0 = int
+  assert.throws(
+    () => strconvParseInt("1", 1, 64),
+    /strconv: illegal ParseInt base 1/,
+  );
+  assert.throws(
+    () => parseUint("1", 37, 64),
+    /strconv: illegal ParseUint base 37/,
+  );
+  assert.throws(
+    () => strconvParseInt("1", 10, 65),
+    /strconv: illegal ParseInt bitSize 65/,
+  );
+});

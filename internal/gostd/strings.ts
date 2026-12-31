@@ -174,3 +174,43 @@ export function fields(s: string): string[] {
   if (current !== "") fields.push(current);
   return fields;
 }
+
+// strings.EqualFold: Unicode simple case folding equality, not
+// locale lowercasing. Go folds through unicode.SimpleFold cycles, so
+// 'K' = 'k' = U+212A (Kelvin), 's' = 'S' = U+017F (long s), and
+// Sigma has a three-rune cycle. JS toLowerCase alone misses the
+// Kelvin/long-s folds (and encoding/json's field fallback is
+// EqualFold, so the miss is observable there). The fold key below
+// canonicalizes each rune to the smallest code point in its fold
+// orbit as approximated by lower/upper mappings plus the recorded
+// special orbits; full SimpleFold table parity is a stage-5 gate
+// (stage4-freeze.md section 16).
+const FOLD_SPECIALS = new Map<number, number>([
+  [0x212a, 0x6b], // Kelvin sign folds with K/k
+  [0x017f, 0x73], // long s folds with S/s
+  [0x03c2, 0x03c3], // final sigma folds with Sigma/sigma
+]);
+
+function foldKey(ch: string): string {
+  const cp = ch.codePointAt(0) as number;
+  const special = FOLD_SPECIALS.get(cp);
+  if (special !== undefined) return String.fromCodePoint(special);
+  const lower = ch.toLowerCase();
+  // Multi-rune lower mappings (e.g. U+0130) are not simple folds;
+  // Go compares rune-by-rune, so such a rune folds only with itself.
+  if ([...lower].length !== 1) return ch;
+  const lowerCp = lower.codePointAt(0) as number;
+  return String.fromCodePoint(FOLD_SPECIALS.get(lowerCp) ?? lowerCp);
+}
+
+export function equalFold(a: string, b: string): boolean {
+  const aChars = [...a];
+  const bChars = [...b];
+  if (aChars.length !== bChars.length) return false;
+  for (let i = 0; i < aChars.length; i++) {
+    if (aChars[i] !== bChars[i] && foldKey(aChars[i]) !== foldKey(bChars[i])) {
+      return false;
+    }
+  }
+  return true;
+}

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   assertNoLoneSurrogates,
   byteLength,
+  equalFold,
   fields,
   stringCompare,
   stringFromUtf8,
@@ -67,4 +68,14 @@ test("trim prefix/suffix/cutset and Fields", () => {
   assert.equal(trimRight("foobar!!", "!"), "foobar");
   assert.deepEqual(fields(" a\t b\u3000c "), ["a", "b", "c"]);
   assert.deepEqual(fields("  "), []);
+});
+
+
+test("EqualFold uses simple case folding orbits", () => {
+  assert.equal(equalFold("Key", "kEY"), true);
+  assert.equal(equalFold("\u212a", "k"), true); // Kelvin sign
+  assert.equal(equalFold("\u017f", "S"), true); // long s
+  assert.equal(equalFold("\u03a3", "\u03c2"), true); // Sigma / final sigma
+  assert.equal(equalFold("abc", "abd"), false);
+  assert.equal(equalFold("ab", "abc"), false);
 });

@@ -1,7 +1,14 @@
 # Stage-4 interface freeze: decisions D-4–D-22
 
 Status: **frozen 2026-12-31**, branch `stage4/interface-freeze`, base
-`ee7fd74` (stage-3 merge). This document decides every decision item
+`ee7fd74` (stage-3 merge). Amended 2026-12-31 after the PR #5
+adversarial review (20 findings): entry-point request context
+frozen (§6), cancellation/lock/queue mechanisms completed
+(§§4, 5, 9), gostd target-vs-current surface separated (§1),
+executor interface and driver versions frozen (§4), D-18 premises
+corrected (§13), token-ledger accounting defined (§14). Each
+amendment is marked where it lands; unmarked text is the original
+freeze. This document decides every decision item
 that `PORTING.md` left open for stage 4 and replaces each
 **[do not decide unilaterally]** marker with a decided disposition and
 its grounds. It does not amend the semantics already frozen in
@@ -33,17 +40,18 @@ before stage 6 environments do.
 | D-20 | `internal/gostd/` single package, files mirror Go package names, pure and dependency-free | lint import boundary (4) |
 | D-21 | Struct marshal/decode generated from Go tags by `scripts/porting/generate-marshal.mjs`; hand translation forbidden | generator golden + `--check` (4) |
 | D-22 | WebCrypto async boundary inventoried (§3); cache keys and bucketing stay sync via gostd hashing | async-inventory lint diff (4), integration composition (5) |
-| D-4 | node-postgres (`pg`) on Node/Bun/Workers(Hyperdrive)/Vercel(pooler); Deno Postgres driver on Supabase Edge, behind one executor interface | real-pooler db-contract (6) |
-| D-5 | Transaction-scoped advisory locks only; session locks forbidden in TS code | pooler db-contract (5/6) |
+| D-4 | node-postgres (`pg` 8.x) on Node/Bun/Workers(Hyperdrive)/Vercel(pooler); deno-postgres (`jsr:@db/postgres@^0.19.5`) on Supabase Edge, behind the frozen executor interface; cancellation connection outside the pool cap | real-pooler db-contract (6) |
+| D-5 | Transaction-scoped advisory locks only (try and blocking forms; blocking keeps the 5-minute wait via `lock_timeout`); session locks forbidden in TS code | pooler db-contract (5/6) |
 | D-6 | Ported gorilla/mux subset in `internal/router/` | routing-matrix differential (5) |
 | D-8 | Graceful shutdown adopted as a recorded intentional difference, Node/Bun entry points only | kill-during-request differential, labeled divergence (6) |
 | D-9 | Pure-TS incremental SHA-256/MD5 (and SHA-512) in gostd; WebCrypto whole-input digest forbidden on unbounded paths | golden vectors (4), edge CPU/memory conformance (6) |
-| D-10 | Poll-only TS queue on the same River tables and semantics; no LISTEN, no leader election | db-contract job cases + mixed Go/TS queue (6) |
+| D-10 | Poll-only TS queue on the same River tables and semantics; no LISTEN, no leader election; periodic single-fire by unique index, rescuer claim transition, poll ≤1s | db-contract job cases + mixed Go/TS queue (6) |
 | D-11 | Pure-TS bcrypt, `$2a$` format-compatible | cross-verify vectors (5), edge CPU measurement (6) |
 | D-12 | Template-shaped DER encoder ported for the one self-signed certificate shape | parsed-field equivalence + cross-verify (5) |
 | D-13 | `timestamptz` = `bigint` nanoseconds in the generated layer | db-contract round-trip (5/6) |
 | D-18 | Redis availability per runtime (§13); unsupported `CACHE_MODE=redis` refuses startup | conformance + startup-refusal differential (6) |
 | Cap | Translation 9.0M, stages 4–6 all-in 18M, checkpoint 100 files / 4.5M (`token-ledger.md`) | checkpoint re-estimate |
+| Entry context | `FetchHandler(request, {rawTarget, peerAddress, httpVersion})` on every entry point; null where the platform cannot supply a value (§6) | boot/probe tests (4), routing matrix (5) |
 | Freeze | Frozen interfaces change only through the integrator (§15) | review gate |
 
 ## 1. D-20 — Go stdlib emulation home: `internal/gostd/`
@@ -52,24 +60,31 @@ before stage 6 environments do.
 `internal/gostd/`, split into files that mirror the Go package each
 function comes from:
 
-| File | Go package | Surface (from pilot stub requirements + rulebook) |
-|---|---|---|
-| `strings.ts` | `strings` | `trimSpace`, `trimSuffix`, `trimRight`, `split`/`fields` semantics, bytewise `compare`, case folding per §3 |
-| `bytes.ts` | `bytes` | byte-slice compare/index/trim over `Uint8Array` |
-| `strconv.ts` | `strconv` | `quote` (§3 `%q` printability table), `strconvParseInt`/`strconvParseFloat` (global-collision names, below), `formatInt`/`formatFloat` Go syntax, `atoi` |
-| `fmt.ts` | `fmt` | `sprintf`/`errorf` subset for the verbs/shapes actually used (`%q %v %+v %#v %T %w %s %d`, width/precision, `%!verb(BADTYPE)`), §3/§5 |
-| `encoding_json.ts` | `encoding/json` | string quoting with HTML escaping, RawMessage compaction, the decode runtime (raw-token scan, duplicate-key merge, null no-op, case-insensitive fallback, slice-backing reuse — §4) that D-21 generated decoders call, number formatting |
-| `encoding_base64.ts` | `encoding/base64` | Std/RawStd/URL/RawURL alphabets and padding, strict decode errors |
-| `encoding_hex.ts` | `encoding/hex` | lowercase hex encode/decode |
-| `time.ts` | `time` | RFC3339Nano format/parse over `bigint` nanoseconds (§8), `parseDuration`/`formatDuration` grammar (§2), location-offset handling |
-| `net_url.ts` | `net/url` | `parseUrl`/`urlString`, `queryEscape`/`pathEscape`, `parseQuery` (§11 semicolon/repeat rules), Go parse-error text |
-| `net_netip.ts` | `net/netip` | address parse/format incl. zone handling (rate-limit and client-IP paths) |
-| `unicode.ts` | `unicode` | `isSpace`/`isPrint`/`isControl` predicates as Go's tables define them |
-| `sort.ts` | `sort`/`slices` | bytewise string ordering (§3), stable sort where Go uses it |
-| `math.ts` | `math` | `round` (half away from zero), `fround` wrapping helpers, float edge formatting support |
-| `path.ts`, `path_filepath.ts` | `path`, `path/filepath` | POSIX vs OS path semantics kept separate (§15), traversal predicates |
-| `crypto_sha256.ts`, `crypto_md5.ts`, `crypto_sha512.ts` | `crypto/sha256` etc. | incremental hashers (D-9) |
-| `regexp.ts` | `regexp` | RE2-to-JS translation helpers for the 5 production patterns (§3); no general RE2 engine |
+The table separates the **frozen target surface** (what fan-out may
+assume will exist, and may not invent locally) from the **current
+implementation** at this freeze. A target row with no current
+implementation is a §16 gate item, not a surface a bundle may call
+today; the bundle that first needs it lands it in gostd first
+(rule 4 below).
+
+| File | Go package | Frozen target surface | Current implementation |
+|---|---|---|---|
+| `strings.ts` | `strings` | `trimSpace`, `trimSuffix`, `trimRight`, `split`/`fields` semantics, bytewise `compare`, case folding per §3 | partial: trim family, `fields`, `stringCompare`, `equalFold` (simple-fold orbits; full SimpleFold table is a §16 gate); `split` and `toLower`/`toUpper` case mapping **not implemented** (§16) |
+| `bytes.ts` | `bytes` | byte-slice compare/index/trim over `Uint8Array` | **not implemented** (§16) |
+| `strconv.ts` | `strconv` | `quote` (§3 `%q` printability table), `strconvParseInt`/`strconvParseFloat` (global-collision names, below), `formatInt`/`formatFloat` Go syntax, `atoi` | partial: `quote`, `strconvParseInt`/`parseUint` with bitSize, `formatInt`/`formatUint`, `atoi`, bool pair; `strconvParseFloat` and strconv `formatFloat` **not implemented** (§16; `fmt.ts` carries the `%v` float form only) |
+| `fmt.ts` | `fmt` | `sprintf`/`errorf` subset for the verbs/shapes actually used (`%q %v %+v %#v %T %w %s %d`, width/precision, `%!verb(BADTYPE)`), §3/§5 | partial: `sprintf` with `%s %d %q %v %T %%` and Go bad-verb/missing/extra rendering; unimplemented Go verb/flag/width/precision/index **throws** instead of rendering BADTYPE (amendment below); `errorf`, `%+v`/`%#v`, `%w`, width/precision **not implemented** (§16) |
+| `encoding_json.ts` | `encoding/json` | string quoting with HTML escaping, RawMessage compaction, the decode runtime (raw-token scan, duplicate-key merge, null no-op, case-insensitive fallback, slice-backing reuse — §4) that D-21 generated decoders call, number formatting | partial: `jsonQuote`, `jsonCompactRaw`, `jsonUnmarshal` bounds (float64-overflow and non-JSON-whitespace rejection; reduced syntax-error message, recorded divergence below), `jsonField` EqualFold fallback, string-map encoding; raw-token scan and the §4 decoder semantics **not implemented** — D-21 gate (§§2, 16) |
+| `encoding_base64.ts` | `encoding/base64` | Std/RawStd/URL/RawURL alphabets and padding, strict decode errors | implemented for the four alphabets plus Strict trailing-bit rejection and data-after-padding rejection; truncated-final-group error **offset** is approximate (§16) |
+| `encoding_hex.ts` | `encoding/hex` | lowercase hex encode/decode | **not implemented** (§16; hash files carry a local `bytesToHex`) |
+| `time.ts` | `time` | RFC3339Nano format/parse over `bigint` nanoseconds (§8), `parseDuration`/`formatDuration` grammar (§2), location-offset handling | partial: RFC3339Nano format/parse (comma fraction and >9 fraction digits accepted, truncated; offset normalized, not preserved — §12); `parseDuration`/`formatDuration` and offset-preserving forms **not implemented** (§16) |
+| `net_url.ts` | `net/url` | `parseUrl`/`urlString`, `queryEscape`/`pathEscape`, `parseQuery` (§11 semicolon/repeat rules), Go parse-error text | partial: parse/String with RawPath/RawFragment hints, decoded userinfo split, host percent-decoding, first-segment colon error; `parseQuery` **not implemented** (§16) |
+| `net_netip.ts` | `net/netip` | address parse/format incl. zone handling (rate-limit and client-IP paths) | **not implemented** (§16) |
+| `unicode.ts` | `unicode` | `isSpace`/`isPrint`/`isControl` predicates as Go's tables define them | partial predicates implemented; full table parity is golden-gated (§16) |
+| `sort.ts` | `sort`/`slices` | bytewise string ordering (§3), stable sort where Go uses it | **not implemented** (§16) |
+| `math.ts` | `math` | `round` (half away from zero), `fround` wrapping helpers, float edge formatting support | **not implemented** (§16) |
+| `path.ts`, `path_filepath.ts` | `path`, `path/filepath` | POSIX vs OS path semantics kept separate (§15), traversal predicates | **not implemented** (§16) |
+| `crypto_sha256.ts`, `crypto_md5.ts`, `crypto_sha512.ts` | `crypto/sha256` etc. | incremental hashers (D-9) | SHA-256 and MD5 implemented; SHA-512 **not implemented** — D-9 declares it part of the `CreateHash` set, so this is an explicit unimplemented gate (§§8, 16), not an optional extra |
+| `regexp.ts` | `regexp` | RE2-to-JS translation helpers for the 5 production patterns (§3); no general RE2 engine | **not implemented** (§16) |
 
 The API surface is the pilot stub surface made permanent: the 867 LOC
 of pilot stubs (`go_stdlib.ts` 614, `cache_config.ts` 56,
@@ -111,6 +126,23 @@ Import-boundary rules (lint-enforced from the first fan-out batch):
    it claims (§3 tables: `%q`, escapes over full ASCII, whitespace,
    float formatting, URL parse errors). A reduced error message is a
    recorded divergence per call site, never silent (§5).
+
+*Amendment (PR #5 review) — unimplemented surface fails loud.*
+A gostd function that exists but does not implement part of its Go
+surface throws on that part instead of returning a plausible
+approximation: `fmt.sprintf` throws on an unimplemented Go verb,
+flag, width, precision, explicit index, or `*` width (only a verb
+Go itself does not define renders Go's `%!verb(BADTYPE)`, because
+that rendering is Go's behavior). The freeze table above and the
+`fmt.ts` header state the same subset. Recorded gostd divergences
+at this freeze, each with its §16 gate: `encoding_json` syntax
+errors carry a reduced message (Go names character and offset);
+base64 truncated-final-group error offsets are approximate;
+`strconvParseInt` range errors throw without Go's clamped return
+value; `time` offsets are normalized, not preserved (§12);
+`equalFold` covers the recorded simple-fold orbits, not the full
+SimpleFold table. A divergence not on this list is a defect, not a
+choice.
 
 *Amendment (stage-4 integration, 2026-12-31) — gostd error type.*
 The freeze table has no `gostd/errors.ts`, and the shard-B skeleton's
@@ -214,6 +246,15 @@ generated/hand-written boundary unreviewable; the sibling
 `*.marshal.ts` keeps both clean and is recorded in `MAPPING.tsv` as
 `generated`.
 
+The decode runtime this depends on — raw-token scan over the
+input bytes (duplicate-key merge, null no-op, slice-backing reuse,
+int64 raw-token precision, case-insensitive fallback) — does not
+exist yet; `encoding_json.ts` today is boundary helpers only, and
+its `jsonUnmarshal` is not that decoder. Landing the raw-token
+scan in gostd, golden-tested against the §4 semantics, is a
+precondition gate for the first generated decoder (§16), not work
+a struct bundle may improvise per struct.
+
 *Gate.* Generator golden tests: fixture Go structs (embedding,
 `omitempty` matrix, `,string`, RawMessage, bigint, Duration, nil vs
 empty) → expected generated bytes, plus behavior vectors from the
@@ -299,12 +340,63 @@ the absorbing boundaries compose; floating-promise lint (§6).
 | Bun | node-postgres (`pg`) via Node compatibility | direct + own pool |
 | Workers | node-postgres (`pg`) | Hyperdrive, query cache disabled |
 | Vercel (Node functions) | node-postgres (`pg`) | transaction-mode pooler, pool max 1 per warm instance |
-| Supabase Edge (Deno) | Deno Postgres driver | transaction-mode pooler |
+| Supabase Edge (Deno) | deno-postgres (`jsr:@db/postgres`) | transaction-mode pooler |
+
+Driver versions, frozen as ranges (amendment, PR #5 review):
+`pg` **8.x, >= 8.16.3 < 9** — 8.16.3 is the version the stage-1
+contract harness measured (54/54), and any move inside the range
+re-runs the db-contract suite before it lands; the exact version
+is pinned by the platform lockfile. deno-postgres
+**`jsr:@db/postgres@^0.19.5`** (>= 0.19.5 < 0.20), exact-pinned in
+the function import map: it is the driver Supabase's own Edge
+Functions Postgres guide uses (`Pool` from `jsr:@db/postgres`,
+pool size 1), it speaks the wire protocol directly with no
+pipelining layer (the Postgres.js hazard that rejected that
+driver applies on this path too), and pre-1.0 minor releases may
+break, hence the narrow range. Postgres.js is rejected on Supabase
+Edge for the same pipelining reason as everywhere else, despite
+Supabase documenting it as an option with `prepare: false`.
 
 The generated query layer (§10) and repositories depend only on the
-executor interface — `query(text, params, signal)`,
-`transaction(fn, signal)` on one pinned connection — never on a
-driver type. Driver specifics live in `platform/<runtime>/`.
+executor interface, never on a driver type. Driver specifics live
+in `platform/<runtime>/`. The interface is frozen in shape
+(amendment, PR #5 review), not just in name:
+
+```ts
+interface QueryResult {
+  rows: unknown[][];      // positional, generated layer maps by index
+  rowCount: number;       // rows affected/returned, driver-reported
+}
+interface Executor {
+  query(text: string, params: unknown[], signal?: AbortSignal)
+    : Promise<QueryResult>;
+  transaction<T>(
+    fn: (tx: Executor) => Promise<T>,
+    options?: { isolation?: IsolationLevel; readOnly?: boolean;
+                signal?: AbortSignal },
+  ): Promise<T>;
+}
+type IsolationLevel =
+  "readCommitted" | "repeatableRead" | "serializable";
+```
+
+- **Return type** is positional rows of raw driver values after the
+  type-mapping rules below; there is no object-row form (column
+  name collisions and integer-like key reordering are exactly the
+  §4 hazards), and no streaming/cursor form until a call site
+  proves it needs one by amendment.
+- **Isolation** defaults to the database default (read committed),
+  matching pgx's default; a stronger level is requested per
+  transaction, never set as a session default. `transaction` on a
+  transaction executor nests via `SAVEPOINT`, as pgx nested `Begin`
+  does; a failed inner transaction rolls back to the savepoint and
+  the outer transaction decides.
+- **Error shape** is one `DbError` (a `PortError` with
+  `code: "DbError"`) carrying `sqlState: string | null`,
+  `constraint: string | null`, `table`, `column`, `detail`, and
+  the server message; driver error objects never cross the
+  interface. Connection-level failures have `sqlState: null` and
+  are distinguishable from server errors by that alone.
 Frozen driver configuration, identical in intent on every path:
 
 - **Type mapping is per column, in the generated layer** (§10), not
@@ -319,10 +411,40 @@ Frozen driver configuration, identical in intent on every path:
 - **AbortSignal.** No candidate driver honors `AbortSignal`
   natively, so the executor adapter owns cancellation: on abort it
   issues `pg_cancel_backend` for the pinned connection's backend pid
-  on a separate pooled connection and surfaces the resulting `57014`
+  on a separate connection and surfaces the resulting `57014`
   as the cancellation error (§7 caller-cancel vs deadline
   distinction preserved via `signal.reason`). A query whose signal
-  is already aborted never starts.
+  is already aborted never starts. The cancellation connection is
+  **outside the pool cap** (amendment, PR #5 review): cancelling
+  through the same pool deadlocks exactly when it matters — pool
+  exhausted by the queries being cancelled, the cancel waits for a
+  connection that only the cancel can free. Rules: on
+  direct-connection runtimes the adapter keeps one dedicated
+  cancellation connection outside `DB_MAX_CONNS` accounting (or
+  opens a one-shot connection per cancel burst); on pool-max-1
+  paths (Vercel, Workers/Hyperdrive, Supabase Edge) cancellation
+  always uses a separate one-shot connection, never the pooled
+  one. Before cancelling, the adapter re-reads the target's
+  identity — backend pid **and** `query_start` from
+  `pg_stat_activity` — and cancels only if both still match the
+  values captured when the query started, so a pid reassigned to
+  another session after the original query finished is never
+  cancelled by mistake; a mismatch means the query already ended
+  and the abort is a no-op. Whether a pid obtained through each
+  pooler (PgBouncer transaction mode, Supavisor, Hyperdrive) names
+  the real backend at cancel time is a **stage-6 verification
+  gate** per pooler (§16): if a pooler makes pid identity
+  unverifiable, cancellation on that path degrades to
+  connection-destroy, recorded per runtime, not silently assumed.
+- **57014 distinction.** `57014` (query_canceled) reaches the
+  repository layer as the cancellation error only when this
+  adapter issued the cancel for this signal; a `57014` the adapter
+  did not cause (server `statement_timeout`, an operator's
+  `pg_cancel_backend`, a pooler kill) surfaces as an ordinary
+  `DbError` with `sqlState: "57014"`, so §7's caller-cancel vs
+  deadline vs server-cancel distinction is never collapsed by
+  SQLSTATE alone. The adapter tags its own cancels by the
+  pid+query_start pair it verified, not by timing.
 - **Prepared statements.** Named prepared statements (name = hash of
   the executed SQL) only where the connection path supports them:
   direct connections and Hyperdrive yes; transaction-mode poolers
@@ -411,6 +533,46 @@ Impact paths, stated plainly:
   harness asserts the measured semantics.
 - **Queue schema migration** (D-10) follows the same rule: xact lock
   in the release job, never at edge request time.
+- **Blocking `AcquireAdvisoryLock`** (amendment, PR #5 review; the
+  original decision covered only the try form). Go's blocking form
+  (`internal/database/postgres/advisory_lock.go`) waits up to 5
+  minutes (`advisoryLockWaitTimeout`) on a dedicated session
+  connection, and its callers are the migration paths:
+  `migrations.go` (`AcquireMigrationLock`, goose schema) and
+  `jobs/client.go` (River schema), plus the other declared lock
+  IDs. The TS replacement preserves the wait semantics without a
+  session lock: a dedicated connection opens a transaction, sets
+  `SET LOCAL lock_timeout = '5min'`, and takes
+  `pg_advisory_xact_lock(id)`; the lock transaction is held for
+  the guarded section and released by commit/rollback. A
+  `lock_timeout` expiry (`55P03`) is the same observable failure
+  Go's 5-minute context deadline produces. Two preconditions are
+  explicit, because the xact form is not a drop-in for every
+  holder: (1) **mixed boot contention** — during mixed Go/TS
+  operation a Go holder holds the *session* lock and a TS waiter
+  waits on the *xact* lock for the same ID; Postgres treats them
+  as the same advisory lock, so exclusion holds across the mix,
+  but the TS holder's open transaction interacts with the Go
+  holder's work exactly as in the NO TRANSACTION case below, so
+  mixed-boot migration contention is a stage-6 gate case, not an
+  assumption; (2) **single-runner enforcement** for migrations
+  (the release job above) remains the primary exclusion, with the
+  lock as the backstop for racing replicas, as in Go.
+- **NO TRANSACTION segments.** A `-- +goose NO TRANSACTION`
+  migration (concurrent index builds) cannot run inside the lock
+  transaction, and holding the lock transaction open across it
+  deadlocks against `CREATE INDEX CONCURRENTLY` (measured, spike
+  §7). The frozen shape: the lock transaction covers the
+  transactional segments and the version-table check; for a
+  NO TRANSACTION segment the lock is released, the segment runs
+  under single-runner enforcement alone, and the lock is
+  re-acquired (same 5-minute wait) before the next transactional
+  segment re-checks the version table. A second migrator that
+  slips in during the unlocked window is therefore caught at the
+  next version check, and the concurrent-index segment itself is
+  idempotent-or-fails as goose leaves it — this window is the
+  recorded cost of xact locks, stated here so no implementer
+  "fixes" it by holding the transaction open.
 
 *Rationale.* Session locks are unsupported through Hyperdrive and
 silently wrong through transaction-mode PgBouncer (both measured /
@@ -464,6 +626,34 @@ the routing matrix. (b) Fetch `URL`-based matching — dot-segment
 normalization happens before dispatch and silently changes route
 selection (§11 raw-target rule).
 
+*Amendment (PR #5 review) — entry-point request context.* The raw
+request target reaches the router through a frozen context
+parameter, not through `Request.url` (which every platform
+normalizes): `FetchHandler = (request, context) => Promise<Response>`
+with `context: { rawTarget, peerAddress, httpVersion }`, each
+`string | null` (`cmd/api/boot.ts`). `rawTarget` is the wire
+request target (origin-form, absolute-form, or `*`), Go's
+`r.RequestURI`; `peerAddress` is Go's `r.RemoteAddr` form
+(`ip:port`, IPv6 bracketed) or a bare client IP where the platform
+exposes no port; `httpVersion` is Go's `r.Proto` form. Per entry
+point: Node supplies all three (`req.url` verbatim,
+`socket.remoteAddress/remotePort`, `req.httpVersion`); Bun supplies
+the peer via `server.requestIP` and null raw target/version;
+Workers supplies `cf-connecting-ip` (platform-set, not
+client-spoofable) and `request.cf.httpProtocol`, null raw target;
+Vercel supplies the first `x-forwarded-for` entry (platform-set on
+that deployment shape only), null raw target/version; Supabase
+Edge supplies the Deno serve-info peer, null raw target/version.
+A null raw target means probe/routing decisions on that runtime
+are platform-normalized — a recorded per-runtime divergence, and
+no code may reconstruct a "raw" target from `Request.url` and
+treat it as wire truth. The boot handler judges probes on the raw
+target when present, including Go ServeMux's cleaned-path 301
+(`/./hc` redirects to `/hc`, query preserved, CONNECT excepted),
+because the Go boot mux is a real `ServeMux`; on null-raw-target
+runtimes the normalized path decides and the redirect simply
+never fires.
+
 *Gate.* Routing-matrix differential: encoded slash, dot segments,
 double slash, trailing slash, wrong method, prefix-strip edges,
 preflight vs non-preflight OPTIONS, HEAD; 404/405 byte equality;
@@ -491,6 +681,23 @@ exact scope — Node/Bun entry points only:
 - One log line at drain start and one at exit, through the redaction
   wrapper (§14). No new env keys: the deadline is fixed, so the
   config surface stays Go-compatible.
+- Exit codes (amendment, PR #5 review): drain completion exits 0,
+  and a second signal also exits **0**, immediately. Go's default
+  SIGTERM death (143) is part of the recorded divergence; the
+  second-signal code is frozen here so Node and Bun cannot drift.
+- Drain/init race: a root that finishes initializing during drain
+  is stored and cleaned up by shutdown (fetch stays on the boot
+  shape); init failure during drain is logged and the drain owns
+  the exit, instead of racing it with a fatal. Bun in-flight
+  tracking counts a request until its response body finishes
+  streaming or the client disconnects, not until the handler
+  returns. Bun loads `.env` before user code runs, so the Go
+  pre-dotenv capture order (§14) cannot be reproduced there — a
+  recorded Bun divergence; Node preserves the order. Node server
+  timeouts match Go's shape: `headersTimeout` 10s
+  (ReadHeaderTimeout), `keepAliveTimeout` 120s (IdleTimeout), and
+  `requestTimeout` disabled (Go has no whole-request ReadTimeout;
+  Node's 300s default would be a divergence).
 - Edge entry points have no signals and invent none: `waitUntil`
   wiring (§6) is their whole lifecycle story, and probe semantics
   are reproduced or recorded per entry point (§14).
@@ -560,6 +767,24 @@ but for the import boundary is not worth it. (c) WASM hash module —
 binary asset, build pipeline, and audit surface for three small
 algorithms.
 
+SHA-512 is declared here as part of the `CreateHash` set but is
+**not implemented** at this freeze (§1 table); it is an explicit
+§16 gate that must land, golden-tested, before the first bundle
+that calls it — the declaration does not make it callable today.
+
+Blocking bound (amendment, PR #5 review), stated numerically so
+stage 6 can falsify it: measured locally (Node, 2026-12-31)
+pure-TS SHA-256 runs ≈25 MB/s and MD5 ≈39 MB/s. The freeze
+assumes a worst-case edge isolate floor of **5 MB/s** for SHA-256
+(one fifth of local). Callers therefore feed hashers in chunks of
+at most **256 KiB** and yield to the event loop between chunks on
+request paths, bounding one synchronous block to ≈50 ms at the
+assumed floor (≈10 ms locally). If stage-6 measurement finds a
+runtime below the 5 MB/s floor, the chunk bound for that runtime
+shrinks by the measured ratio or the runtime takes a recorded
+restriction (§8 gate) — the bound is an assumption with a
+measurement gate, not a claim about edge hardware.
+
 *Gate.* Golden: NIST/RFC vectors incl. empty, 55/56/64-byte padding
 boundaries, chunk-boundary invariance (every split point of a
 multi-block input), non-ASCII and invalid-UTF-8 byte inputs.
@@ -597,6 +822,46 @@ enqueue only). Frozen semantics:
   matches Go (default 10, bsdiff 2, sourcemap-index 1); retry
   backoff and max-attempts match the River configuration at the pin.
 - `TryAdvisoryLock`-guarded jobs use D-5 xact locks.
+- **Periodic single-fire** (amendment, PR #5 review). No leader
+  election means every scheduler may tick; exactly one insert per
+  period is enforced by the table, not by coordination: a
+  periodic insert carries a `unique_key` computed River-style
+  over kind + unique args + period bucket (interval schedules:
+  `floor(now / interval) * interval`; cron schedules: the
+  scheduled instant), with live-state uniqueness, so the
+  `river_job` unique index rejects every duplicate insert for the
+  period and the loser treats the conflict as already-fired. The
+  claim is the insert itself — there is no separate claim row and
+  no schema change. Mixed-operation caveat, explicit: a Go leader
+  inserting the same periodic job without that unique key does
+  not conflict with a TS insert, so during mixed Go/TS operation
+  periodic firing is owned by one side only (Go leader **or** TS
+  schedulers) as a deployment precondition, recorded in the
+  compatibility table; TS-only operation needs no such rule.
+- **Rescuer.** Stuck `running` jobs are recovered by an atomic
+  claim transition any poller may run (no leader): at most every
+  30 s per process, one `UPDATE` moves rows with
+  `state = 'running'` and `attempted_at` older than
+  `max(1h, worker Timeout)` (River's rescue-after default is 1h;
+  the worker timeouts at the pin are bsdiff 15m and history 1h)
+  to `retryable` with the next-retry backoff when
+  `attempt < max_attempts`, else to `discarded` with
+  `finalized_at` set — the same transitions River's rescuer
+  makes, with the error appended to the row's error list. The
+  transition is conditional on the row still being `running` with
+  the same `attempted_at`, so a job that completed or was already
+  rescued by another poller is never double-transitioned. A
+  worker with no timeout is never rescued (River's rule), which
+  is why every ported worker declares one.
+- **Poll bounds.** Fetch poll interval is at most **1 s** (plus
+  ±20% jitter), so enqueue-to-start latency is bounded by ≈1.2 s
+  plus fetch time; there is no empty-fetch backoff beyond that
+  cap, because the jobs are latency-tolerant but the bound is
+  what mixed-operation tests assert. The floor is 100 ms, bounding
+  fetch load per queue per poller; periodic tick checks ride the
+  same cycle. Job execution timeouts are enforced with
+  `AbortSignal` at the worker's declared `Timeout` (River's
+  default job timeout where a worker declares none).
 
 *Rationale.* The tables are the mixed-deployment contract: changing
 schema breaks Go↔TS shared-database operation, which is a core
@@ -726,10 +991,28 @@ Per-column choice — the decision table's original framing; declined
 because mixed shapes for one type across the generated layer is the
 inconsistency §2's bounded-int rule already forbids for integers.
 
+Premises and edges (amendment, PR #5 review): the text form is
+parsed only under `DateStyle = ISO` — the adapter sets it
+explicitly (startup parameter or `SET LOCAL` in transaction), so a
+server or role default of another style cannot silently change
+the wire format. `infinity` / `-infinity` timestamptz values have
+no `bigint` representation: parsing one is an error, and a column
+that can hold them is unsupported until an amendment gives them a
+representation — never mapped to a sentinel instant. BC dates and
+years outside [0, 9999] in PostgreSQL text (`4713-01-01 BC`) are
+representable in the scalar but the parser's handling is a §16
+gate case, as are offsets carrying seconds (`+05:53:28`, historical
+LMT offsets PostgreSQL can emit), which the parser must accept.
+Offset preservation is decided **against**: the scalar is the
+instant, formatting is UTC, and an offset input re-formats in Z
+form (instant-equal, not byte-equal) — the same decision
+`gostd/time.ts` records for RFC3339.
+
 *Gate.* db-contract round-trip: microsecond values, pre-1970,
 far-future within PostgreSQL range, NULL vs zero; golden
 parse/format table incl. offsets; ordering/equality at sub-
-millisecond differences.
+millisecond differences; DateStyle premise, infinity rejection,
+BC/year-range and seconds-offset cases above.
 
 ## 13. D-18 — Redis availability per runtime; in-memory scope
 
@@ -764,13 +1047,42 @@ or Redis, never in local memory, on every runtime (plan §4.3).
 Manifest responses are never shared-cached (plan §4.3). Hit-rate
 parity on serverless is not required and not claimed (gap G-09).
 
-*Rationale.* Raw TCP Redis is unavailable or impractical on the
-edge runtimes, and REST-shaped Redis proxies do not preserve Lua
-script, `SetNX`+TTL, or Sentinel semantics — adopting one would be
-a semantics change disguised as a transport change. Go itself
-supports local mode as a first-class configuration, so per-runtime
-availability with loud refusal is a deployment-shape difference,
+*Rationale, premises corrected (PR #5 review).* The original
+premise — raw TCP unavailable on the edge runtimes — is wrong and
+is withdrawn: Workers has the `cloudflare:sockets` `connect()` API
+and Deno has `Deno.connect`, so a Redis wire client is *possible*
+on both. The decision stands on narrower grounds: a Workers
+socket cannot be created in global scope or shared across
+requests, so every request would pay a fresh TCP+TLS+AUTH
+handshake with no pooling; Sentinel additionally needs several
+long-lived connections plus a pub/sub failover subscription,
+which neither Workers' per-request sockets nor Supabase Edge's
+ephemeral instances can hold; and a configured TLS CA replacing
+system roots (§13 semantics) is not expressible through either
+socket API's TLS options as documented. REST-shaped Redis proxies
+remain rejected: they do not preserve Lua script, `SetNX`+TTL, or
+Sentinel semantics. Vercel Sentinel is "no" on the same
+long-lived-connection grounds — Node functions can open TCP (hence
+redis yes), but instance freeze/thaw between invocations breaks
+the Sentinel subscription and multiplies persistent connections
+per warm instance. If a stage-6 spike proves a Redis-over-TCP
+client preserving the §13 semantics on Workers or Supabase Edge
+within request budgets, availability changes by amendment with
+that measurement; until then local-only with loud refusal stands.
+Go itself supports local mode as a first-class configuration, so
+per-runtime availability is a deployment-shape difference,
 recorded in the compatibility table, not a functional fork.
+
+Refusal timing and probe semantics (amendment): on Node/Bun the
+refusal happens during composition init, before readiness — the
+process exits like a Go config fatal and never serves. Edge
+runtimes have no startup phase to refuse in: refusal happens at
+composition init on first invocation, readiness never flips, and
+the probe shape is `/hc` 200 with `/ready` 503 (the boot shape) —
+liveness stays green so the platform does not restart-loop the
+function, readiness carries the misconfiguration signal, and the
+error is logged once per isolate. That probe shape is a recorded
+edge divergence from the Node/Bun exit.
 
 *Rejected.* (a) Silent local fallback — above. (b) REST Redis
 client on edge — semantics divergence (Lua, atomicity, error
@@ -807,12 +1119,25 @@ and checkpoint rules in `docs/porting/token-ledger.md`:
 - Quota bands unchanged: <40% normal allocation, 40–70% reserved
   for key work, ≥70% fan-out stops (stage3.md §5–6).
 
-The pilot's measurement shortfall — quota before/after, context
-composition, input/output split, and reviewer tokens all unmetered
-(stage3.md §2) — must not recur: a batch whose ledger row lacks any
-of the four is incomplete and does not count toward checkpoint
-re-estimation until completed. `token-ledger.md` is normative for
-the row format.
+Accounting definitions (amendment, PR #5 review).
+**Metered-equivalent** is defined, not a conversion: one
+metered-equivalent token is one token as reported by the running
+family's own session meter (input + output), summed across
+families with no cross-family weighting; quota percentages are
+recorded beside the counts and are never converted into tokens.
+The pilot's measurement shortfall (stage3.md §2) must not recur
+where measurement is possible: a row's token fields are either
+metered (split, or a total where the meter reports only a total)
+or the literal `unknown` with the reason in notes, and an
+unknown-token row is incomplete and excluded from checkpoint
+re-estimation until completed. Fields no meter exposes — the
+four-way context composition, and quota before/after where the
+operator did not read it — are optional recordings, not required
+fields; requiring the unmeasurable only manufactures estimates.
+`token-ledger.md` is normative for the row format, and
+`scripts/porting/check-token-ledger.mjs` enforces it in CI.
+Stage-4 actuals are recorded retroactively in
+`docs/porting/ledger-stage4.tsv` with unknown values explicit.
 
 ## 15. Interface freeze rules
 
@@ -853,6 +1178,15 @@ decision carries, with its stage.
 | Gate | Decision | Stage |
 |---|---|---|
 | gostd lint boundary + golden tables on Node/Bun | D-20 | 4 |
+| gostd unimplemented files, each lands golden-tested before its first caller: `bytes.ts`, `encoding_hex.ts`, `net_netip.ts`, `sort.ts`, `math.ts`, `path.ts`, `path_filepath.ts`, `regexp.ts`, `crypto_sha512.ts` | D-20, D-9 | 5 (before first use) |
+| gostd unimplemented functions, same rule: `strings.split`, `strings` case mapping (`toLower`/`toUpper`), full SimpleFold table for `equalFold`, `strconvParseFloat`, strconv `formatFloat`, `fmt.errorf` + `%+v`/`%#v`/`%w`/width/precision, `net_url.parseQuery`, `time.parseDuration`/`formatDuration`, offset-preserving time forms | D-20 | 5 (before first use) |
+| gostd recorded-divergence closure: encoding/json scanner error messages (with the D-21 raw-token scan), base64 truncated-group error offsets, strconv clamped-value-on-range-error if a caller needs it, unicode predicate full-table parity | D-20, D-21 | 5 |
+| D-21 raw-token decode scan in gostd (duplicate-key merge, null no-op, slice-backing reuse, int64 precision) before the first generated decoder | D-21 | 5 |
+| Cancellation pid identity per pooler (PgBouncer/Supavisor/Hyperdrive); degrade-to-connection-destroy recorded where unverifiable | D-4 | 6 |
+| Mixed Go/TS boot migration contention (session vs xact lock, NO TRANSACTION window) | D-5 | 6 |
+| Periodic single-fire under two TS schedulers; mixed-operation single-owner precondition check | D-10 | 5–6 |
+| timestamptz DateStyle premise, infinity rejection, BC/year-range, seconds-offset parse cases | D-13 | 5 |
+| Redis-over-TCP semantics spike on Workers/Supabase Edge (only reopens D-18 availability with a measurement) | D-18 | 6 |
 | Generator golden + `--check` zero-diff in CI | D-21 | 4 |
 | Async-inventory lint diff; floating-promise gate | D-22 | 4–5 |
 | Hash golden vectors + mutation | D-9 | 4 |

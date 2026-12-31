@@ -60,3 +60,27 @@ test("string map encoding sorts keys bytewise", () => {
     '{"10":10,"2":2,"a":"<x>"}',
   );
 });
+
+
+test("unmarshal rejects float64 overflow and non-JSON whitespace", () => {
+  assert.throws(
+    () => jsonUnmarshal(utf8Bytes("1e999")),
+    /cannot unmarshal number 1e999 into Go value of type float64/,
+  );
+  assert.throws(
+    () => jsonUnmarshal(utf8Bytes('{"a":1e999}')),
+    /cannot unmarshal number/,
+  );
+  // 1e999 inside a string is data, not a number literal.
+  assert.equal(jsonUnmarshal(utf8Bytes('"1e999"')), "1e999");
+  assert.throws(
+    () => jsonUnmarshal(utf8Bytes("\u00a01")),
+    /invalid character '\\u00a0' looking for beginning of value/,
+  );
+  assert.throws(() => jsonUnmarshal(utf8Bytes("\u00a0")), /invalid character/);
+});
+
+test("field fallback is EqualFold, not lowercasing", () => {
+  assert.equal(jsonField({ "\u212aey": "kelvin" }, "key"), "kelvin");
+  assert.equal(jsonField({ "\u017fecret": "long-s" }, "secret"), "long-s");
+});

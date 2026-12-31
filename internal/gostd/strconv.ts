@@ -64,7 +64,17 @@ function parseInteger(
   original: string,
   base: number,
   signed: boolean,
+  bitSize: number,
 ): bigint {
+  // Go panics on an illegal base/bitSize; the panic text is the
+  // contract a recovered panic would print.
+  if (base !== 0 && (base < 2 || base > 36)) {
+    throw new PortError(`strconv: illegal ${funcName} base ${base}`);
+  }
+  if (bitSize < 0 || bitSize > 64) {
+    throw new PortError(`strconv: illegal ${funcName} bitSize ${bitSize}`);
+  }
+  const bits = bitSize === 0 ? 64 : bitSize;
   const syntaxError = (): PortError =>
     new PortError(
       `strconv.${funcName}: parsing ${quote(original)}: invalid syntax`,
@@ -98,8 +108,6 @@ function parseInteger(
     } else {
       effectiveBase = 10;
     }
-  } else if (base < 2 || base > 36) {
-    throw new PortError(`strconv: illegal AppendInt/FormatInt base`);
   }
   if (s === "") throw syntaxError();
   let value = 0n;
@@ -119,8 +127,10 @@ function parseInteger(
   }
   if (!sawDigit || prevUnderscore) throw syntaxError();
   const result = negative ? -value : value;
-  const min = signed ? INT64_MIN : 0n;
-  const max = signed ? INT64_MAX : UINT64_MAX;
+  const min = signed ? -(2n ** BigInt(bits - 1)) : 0n;
+  const max = signed
+    ? 2n ** BigInt(bits - 1) - 1n
+    : 2n ** BigInt(bits) - 1n;
   if (result < min || result > max) {
     throw new PortError(
       `strconv.${funcName}: parsing ${quote(original)}: value out of range`,
@@ -129,15 +139,19 @@ function parseInteger(
   return result;
 }
 
-// strconv.ParseInt(s, base, 64). Default base 10, the form the pilot
-// surface used; underscores are base-0 only, as in Go.
-export function strconvParseInt(s: string, base = 10): bigint {
-  return parseInteger("ParseInt", s, base, true);
+// strconv.ParseInt(s, base, bitSize). Defaults are the pilot form
+// (base 10, 64-bit); bitSize 0 means int (64-bit here), and a value
+// outside the bitSize range is the same range error Go returns
+// (Go also returns the clamped value beside the error; the throw
+// convention here carries only the error, recorded in
+// stage4-freeze.md section 16). Underscores are base-0 only.
+export function strconvParseInt(s: string, base = 10, bitSize = 64): bigint {
+  return parseInteger("ParseInt", s, base, true, bitSize);
 }
 
-// strconv.ParseUint(s, base, 64).
-export function parseUint(s: string, base = 10): bigint {
-  return parseInteger("ParseUint", s, base, false);
+// strconv.ParseUint(s, base, bitSize).
+export function parseUint(s: string, base = 10, bitSize = 64): bigint {
+  return parseInteger("ParseUint", s, base, false, bitSize);
 }
 
 // strconv.Atoi on a 64-bit platform is ParseInt(s, 10, 0) with

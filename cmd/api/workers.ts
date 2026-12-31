@@ -11,6 +11,7 @@
 // difference (PORTING.md section 14); this one reproduces them.
 
 import { createApp, pendingCompositionRoot } from "./boot.ts";
+import type { RequestContext } from "./boot.ts";
 
 // Binding shapes are declared locally and minimally until the
 // platform implementations land (platform/README.md). The Postgres
@@ -48,7 +49,19 @@ export default {
   ): Promise<Response> {
     void env;
     void ctx;
-    return app.fetch(request);
+    // Frozen context (stage4-freeze.md section 6): Workers exposes
+    // no raw target, so rawTarget is null and decisions are
+    // platform-normalized. cf-connecting-ip is set and overwritten
+    // by Cloudflare itself (not client-spoofable) and carries the
+    // client IP without a port; request.cf.httpProtocol is the
+    // negotiated protocol ("HTTP/2") when present.
+    const cf = (request as Request & { cf?: { httpProtocol?: string } }).cf;
+    const context: RequestContext = {
+      rawTarget: null,
+      peerAddress: request.headers.get("cf-connecting-ip"),
+      httpVersion: cf?.httpProtocol ?? null,
+    };
+    return app.fetch(request, context);
   },
 
   // Cron trigger entry. Job definitions are shared with every

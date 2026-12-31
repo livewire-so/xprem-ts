@@ -12,14 +12,22 @@
 // docs/porting/stage4-slice.md, not assumed here.
 
 import { createApp, pendingCompositionRoot } from "./boot.ts";
+import type { RequestContext } from "./boot.ts";
 
 // Minimal local declaration of the Deno global this entry uses, so
 // the file needs no Deno type package. The guard keeps the module
 // importable outside Deno for conformance checks of the handler.
+interface DenoServeInfo {
+  remoteAddr: { hostname: string; port: number };
+}
+
 declare const Deno:
   | {
       serve(
-        handler: (request: Request) => Promise<Response>,
+        handler: (
+          request: Request,
+          info: DenoServeInfo,
+        ) => Promise<Response>,
       ): unknown;
     }
   | undefined;
@@ -35,8 +43,27 @@ declare const Deno:
 // TODO(port): wire composition root and cron dispatch (gap G-22)
 const app = createApp(() => pendingCompositionRoot());
 
-export const fetchHandler = (request: Request): Promise<Response> =>
-  app.fetch(request);
+// Frozen context (stage4-freeze.md section 6): Deno.serve exposes
+// the socket peer through the serve info, but no raw target or
+// HTTP version, so those are null and decisions are
+// platform-normalized on this runtime.
+export const fetchHandler = (
+  request: Request,
+  info?: DenoServeInfo,
+): Promise<Response> => {
+  const peer = info?.remoteAddr;
+  const context: RequestContext = {
+    rawTarget: null,
+    peerAddress:
+      peer === undefined
+        ? null
+        : peer.hostname.includes(":")
+          ? `[${peer.hostname}]:${peer.port}`
+          : `${peer.hostname}:${peer.port}`,
+    httpVersion: null,
+  };
+  return app.fetch(request, context);
+};
 
 if (typeof Deno !== "undefined") {
   Deno.serve(fetchHandler);

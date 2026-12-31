@@ -13,7 +13,7 @@ test("parse and String round-trip a full URL", () => {
   const raw = "https://user:pass@example.com:8080/a/b?x=1&y=2#frag";
   const url = parseUrl(raw);
   assert.equal(url.scheme, "https");
-  assert.equal(url.user, "user:pass");
+  assert.deepEqual(url.user, { username: "user", password: "pass" });
   assert.equal(url.host, "example.com:8080");
   assert.equal(url.path, "/a/b");
   assert.equal(url.rawQuery, "x=1&y=2");
@@ -85,4 +85,50 @@ test("the three escapes are distinct", () => {
   assert.equal(queryUnescape("a+b%2Bc"), "a b+c");
   assert.equal(pathUnescape("a+b%20c"), "a+b c");
   assert.throws(() => queryUnescape("%zz"), /invalid URL escape/);
+});
+
+
+test("colon in first relative segment is an error, scheme is not", () => {
+  assert.throws(
+    () => parseUrl("1a:b"),
+    /first path segment in URL cannot contain colon "1a"/,
+  );
+  assert.throws(() => parseUrl("a_b:c"), /cannot contain colon "a_b"/);
+  assert.equal(parseUrl("a:b").opaque, "b");
+  assert.equal(parseUrl("./a:b").path, "./a:b");
+  assert.equal(parseUrl("a/b:c").path, "a/b:c");
+});
+
+test("RawFragment preserved when it differs from default encoding", () => {
+  const url = parseUrl("https://example.com/p#fr%61g");
+  assert.equal(url.fragment, "frag");
+  assert.equal(url.rawFragment, "fr%61g");
+  assert.equal(urlString(url), "https://example.com/p#fr%61g");
+  const plain = parseUrl("https://example.com/p#frag");
+  assert.equal(plain.rawFragment, "");
+  assert.equal(urlString(plain), "https://example.com/p#frag");
+});
+
+test("userinfo decodes and re-encodes, password presence kept", () => {
+  const url = parseUrl("http://u%3Ap:p%40ss@example.com/");
+  assert.deepEqual(url.user, { username: "u:p", password: "p@ss" });
+  assert.equal(urlString(url), "http://u%3Ap:p%40ss@example.com/");
+  const noPass = parseUrl("http://user@example.com/");
+  assert.deepEqual(noPass.user, { username: "user", password: null });
+  assert.equal(urlString(noPass), "http://user@example.com/");
+  const emptyPass = parseUrl("http://user:@example.com/");
+  assert.deepEqual(emptyPass.user, { username: "user", password: "" });
+  assert.equal(urlString(emptyPass), "http://user:@example.com/");
+});
+
+test("host percent-decodes; decoded structural char rejected", () => {
+  const url = parseUrl("http://ho%73t:8080/p");
+  assert.equal(url.host, "host:8080");
+  assert.equal(urlString(url), "http://host:8080/p");
+  assert.throws(
+    () => parseUrl("http://ho%2Fst/"),
+    /invalid character in host name/,
+  );
+  // IPv6 zone escape stays encoded in Host, as Go keeps it.
+  assert.equal(parseUrl("http://[fe80::1%25eth0]/").host, "[fe80::1%25eth0]");
 });

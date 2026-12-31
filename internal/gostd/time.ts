@@ -155,14 +155,18 @@ export function formatRFC3339Nano(unixNanos: bigint): string {
 }
 
 // Parses the RFC3339Nano form Go's time.Time JSON unmarshal accepts.
-// Offset forms are accepted and normalized to UTC; Go keeps the parsed
-// location, which is observable only through formatting in that zone -
-// gostd formats and compares in UTC. Field ranges are validated the
-// way Go validates them (month/day including leap years, clock fields,
-// offset fields); a leap second (60) is rejected, as Go rejects it.
+// The fractional second accepts '.' or ',' and any digit count,
+// truncating past nanoseconds, as Go's parser does. Offset forms
+// are accepted and normalized to UTC: the frozen bigint scalar
+// does not preserve the offset (decision recorded in
+// stage4-freeze.md section 12), so re-formatting an offset input
+// yields the Z form of the same instant - instant-equal, not
+// byte-equal. A call site that must preserve wire bytes keeps the
+// original string. Field ranges are validated the way Go validates
+// them; a leap second (60) is rejected, as Go rejects it.
 export function parseRFC3339Nano(s: string): bigint {
   const match =
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(
       s,
     );
   if (match === null) {
@@ -198,6 +202,7 @@ export function parseRFC3339Nano(s: string): bigint {
     BigInt(mi) * 60n +
     BigInt(sec) -
     offsetSeconds;
-  const nanos = frac === undefined ? 0n : BigInt(frac.padEnd(9, "0"));
+  const nanos =
+    frac === undefined ? 0n : BigInt(frac.slice(0, 9).padEnd(9, "0"));
   return seconds * NANOS_PER_SECOND + nanos;
 }

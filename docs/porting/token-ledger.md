@@ -11,7 +11,7 @@ caps are planning bounds with checkpoints, not promises.
 | Cap | Value | Scope |
 |---|---|---|
 | Translation | **9.0M tokens** | Implementer tokens for the 203-file MIT production population (D1 60 / D2 72 / D3 71 after D-19 regrade). Basis: p80 median-sum 8.78M (8.93M at 71-file D3), rounded up. |
-| All-in, stages 4–6 | **18M metered-equivalent tokens** | Translation + opposite-family review + fix rounds + P0 test translation + generators + platform/entry code + glue + failed attempts. Basis: 8.8M × ~1.5 review/fix × ~1.25 test/generator/platform ≈ 16.5M, rounded up with failed-attempt margin. The multipliers are estimates; the checkpoint replaces them with measurements. |
+| All-in, stages 4–6 | **18M metered-equivalent tokens** (defined below) | Translation + opposite-family review + fix rounds + P0 test translation + generators + platform/entry code + glue + failed attempts. Basis: 8.8M × ~1.5 review/fix × ~1.25 test/generator/platform ≈ 16.5M, rounded up with failed-attempt margin. The multipliers are estimates; the checkpoint replaces them with measurements. |
 | Escalation trigger | **12M all-in** | Exceeding 12M before core parity is demonstrably close triggers a scope/pace decision by the coordinator/owner. Silent continuation past the trigger is a process defect. |
 
 Scope boundaries inside the all-in cap:
@@ -46,18 +46,34 @@ Scope boundaries inside the all-in cap:
    reserve excepted. Quota state is recorded per batch (below), so
    a paused week is visible in the ledger, not folklore.
 
+## Metered-equivalent, defined
+
+One metered-equivalent token is one token as reported by the
+running family's own session meter (input + output), summed across
+families with **no cross-family weighting or conversion rate**.
+Quota percentages are recorded beside the counts for the quota
+bands and are never converted into tokens. Where a meter reports
+only a combined total, the total is the metered-equivalent count
+and the split is `unknown`.
+
 ## Row format (required fields)
 
 One row per batch/shard run, appended to the batch's ledger TSV
-under `docs/porting/` (pilot precedent:
-`docs/porting/pilot/ledger-*.tsv`). A row missing any required
-field is incomplete: the batch is not counted toward checkpoint
-re-estimation until the row is completed. This rule exists because
-the pilot shipped without four of these measurements (quota
-before/after, context composition, input/output split, reviewer
-tokens — stage3.md §2 "Measurement limits"), which left the all-in
-cap's review multiplier unvalidatable. That shortfall must not
-recur.
+under `docs/porting/` (`ledger-stage4.tsv` for stage 4; pilot
+ledgers under `docs/porting/pilot/` predate this format). The
+header is frozen and enforced by
+`scripts/porting/check-token-ledger.mjs` in CI: every field
+present, numeric fields numeric or the literal `unknown`, and a
+row whose token fields are unknown must state why in `notes`.
+Such a row is incomplete and excluded from checkpoint
+re-estimation until completed. This rule exists because the pilot
+shipped without these measurements (stage3.md §2 "Measurement
+limits"); it applies where measurement is possible. Fields no
+meter exposes are **optional recordings**, marked as such below —
+requiring the unmeasurable manufactures estimates, which is worse
+than an explicit unknown. Stage-4 actuals were recorded
+retroactively in `ledger-stage4.tsv` with unknown values explicit,
+never back-estimated.
 
 | Field | Content |
 |---|---|
@@ -67,18 +83,19 @@ recur.
 | `model` | Model + reasoning level actually used |
 | `files` | Files in scope, with difficulty grade each (D1/D2/D3/D4) |
 | `go_loc` | Go LOC in scope; `accepted_loc` = Go LOC accepted after judge/review |
-| `quota_before_pct` / `quota_after_pct` | Shared-subscription quota % immediately before and after the run. **Required** — `unknown` only with the reason recorded |
-| `context_rulebook_tokens` | Context tokens spent on rulebook/freeze excerpts |
-| `context_signatures_tokens` | Context tokens on stub/interface signatures (signatures only, per D-20; bodies here are a process smell to flag) |
-| `context_source_tokens` | Context tokens on Go source + existing TS |
-| `context_other_tokens` | Remaining context (judge output, review findings, tool results) |
-| `input_tokens` / `output_tokens` | Metered split for the run. **Required**; a combined total without split is incomplete |
-| `reviewer_tokens` | Opposite-family/coordinator review tokens for the batch, metered the same way (session token report). **Required** on review rows; implement rows reference the review row |
+| `quota_before_pct` / `quota_after_pct` | Shared-subscription quota % immediately before and after the run. Optional recording: no meter exposes it to the run itself, so `unknown` is normal and never estimated |
+| `context_rulebook_tokens` | Context tokens spent on rulebook/freeze excerpts. Optional: no meter reports context composition |
+| `context_signatures_tokens` | Context tokens on stub/interface signatures (signatures only, per D-20; bodies here are a process smell to flag). Optional, as above |
+| `context_source_tokens` | Context tokens on Go source + existing TS. Optional, as above |
+| `context_other_tokens` | Remaining context (judge output, review findings, tool results). Optional, as above |
+| `input_tokens` / `output_tokens` / `total_tokens` | Metered counts for the run. **Required** as split or total, whichever the meter reports; all three `unknown` only with the reason in `notes`, and the row is then incomplete |
+| `reviewer_tokens` | Opposite-family/coordinator review tokens for the batch, metered the same way. **Required** on review rows (or `unknown` with reason); implement rows reference the review row |
 | `wall_minutes` | Implementer/reviewer execution wall time |
 | `first_judge` | pass/fail at first coordinator-side submission |
 | `rework_rounds` | Fix rounds after first submission |
 | `outcome` | `accepted` / `rework` / `failed` / `abandoned`, with failure mode for non-accepted (hang, quota stop, judge red) |
 | `allocation` | How per-file figures were derived when the run was a bundle: `metered` per file, or `loc-proportional` estimate (the pilot's method — declared, because it understates fixed overhead for small files) |
+| `notes` | Failure mode, unknown-value reasons, and anything the checkpoint re-estimation must know |
 
 Rules:
 
@@ -86,8 +103,8 @@ Rules:
   allocations, quota readings taken late, and session-report token
   counts all say so in `allocation`/notes; they are never presented
   as metered per-file truth.
-- Context composition must sum plausibly against `input_tokens`;
-  a row where the four context fields are all zero is incomplete.
+- When context composition is recorded, it must sum plausibly
+  against `input_tokens`; it is never required.
 - The checkpoint re-estimation uses accepted-LOC rates and
   median/p80 per grade from completed rows only, and states how
   many rows were excluded as incomplete.

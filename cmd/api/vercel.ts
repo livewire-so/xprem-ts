@@ -12,6 +12,7 @@
 // docs/porting/stage4-slice.md, not assumed here.
 
 import { createApp, pendingCompositionRoot } from "./boot.ts";
+import type { RequestContext } from "./boot.ts";
 
 export const config = { runtime: "nodejs" };
 
@@ -27,5 +28,18 @@ export const config = { runtime: "nodejs" };
 const app = createApp(() => pendingCompositionRoot());
 
 export default function handler(request: Request): Promise<Response> {
-  return app.fetch(request);
+  // Frozen context (stage4-freeze.md section 6): Vercel exposes no
+  // raw target or HTTP version to the fetch handler, so both are
+  // null. x-forwarded-for is set by the platform edge; its first
+  // entry is the client IP (no port). It is trusted only because
+  // the platform overwrites it - the same header from any other
+  // deployment shape must not be read as the peer.
+  const forwarded = request.headers.get("x-forwarded-for");
+  const context: RequestContext = {
+    rawTarget: null,
+    peerAddress:
+      forwarded === null ? null : forwarded.split(",")[0].trim() || null,
+    httpVersion: null,
+  };
+  return app.fetch(request, context);
 }

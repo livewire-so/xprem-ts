@@ -6,36 +6,61 @@
 //
 // Startup ordering is contractual, mirroring cmd/api/main.go: the port
 // binds (or the fetch handler registers) and /hc answers 200 while
-// bucket migrations run, so the orchestrator does not kill a pod in
-// the middle of a long migration. /ready is deliberately not served
-// in that state: it falls into the catch-all and answers 503 with
-// Retry-After: 15, which drops the pod from the Service endpoints
-// without killing it, so nothing is served from a half-migrated
-// bucket. Every other request gets that same 503. Once initialization
-// completes, the handler swaps atomically to the real router, where
-// /ready answers 200 like /hc (internal/router/routes_infra.go).
+// bucket migrations run. /ready is deliberately not served in that
+// state: it falls into the catch-all and answers 503 with
+// Retry-After: 15. Once initialization completes, the handler swaps
+// atomically to the real router, where /ready answers 200 like /hc.
 //
 // Drain (D-8, docs/porting/stage4-freeze.md section 7): beginDrain()
-// flips the app back to the boot probe shape - /hc 200, /ready and
-// everything else 503 - so an orchestrator drops the pod from the
-// Service endpoints while the Node/Bun entry point stops accepting
-// connections and lets in-flight handlers finish inside the fixed
-// drain deadline. Requests already dispatched keep the handler they
-// started with; only new fetch calls see the drain shape. Edge entry
-// points never call beginDrain (no signals there).
+// flips the app back to the boot probe shape while the Node/Bun entry
+// point stops accepting connections and lets in-flight handlers
+// finish inside the fixed drain deadline. Edge entry points never
+// call beginDrain (no signals there).
 
-export type FetchHandler = (request: Request) => Promise<Response>;
+// Frozen entry-point request context (stage4-freeze.md section 6).
+// Fetch Request.url is normalized by the platform (dot segments
+// resolved, absolute-form rewritten), so the values Go reads off
+// http.Request that normalization would destroy travel explicitly:
+// - rawTarget: request target exactly as it arrived (origin-form
+//   "/./hc?x=1", absolute-form, or "*" for OPTIONS *), Go's
+//   r.RequestURI. null when the platform does not expose it
+//   (Bun/Workers/Vercel/Supabase Edge); consumers must then treat
+//   decisions as platform-normalized, a recorded divergence, never
+//   reconstruct a "raw" target from Request.url.
+// - peerAddress: Go's r.RemoteAddr form "ip:port" (IPv6 bracketed)
+//   when the socket peer is exposed; edge platforms exposing only a
+//   client IP pass the bare IP; null when neither is available. It
+//   is never a client-spoofable forwarding header, except where the
+//   platform itself sets/overwrites that header (Workers
+//   cf-connecting-ip, Vercel x-forwarded-for), documented at the
+//   wiring site.
+// - httpVersion: Go's r.Proto form "HTTP/1.1" / "HTTP/2", or null.
+export interface RequestContext {
+  rawTarget: string | null;
+  peerAddress: string | null;
+  httpVersion: string | null;
+}
+
+export const UNKNOWN_REQUEST_CONTEXT: RequestContext = Object.freeze({
+  rawTarget: null,
+  peerAddress: null,
+  httpVersion: null,
+});
+
+// Frozen handler signature: every entry point calls the app with
+// this shape, and the composition root's router receives the same
+// context, so raw-target routing (PORTING.md section 11) and
+// peer-address logging/redaction (section 14) never depend on a
+// platform Request alone.
+export type FetchHandler = (
+  request: Request,
+  context: RequestContext,
+) => Promise<Response>;
 
 // Fixed graceful-shutdown drain deadline (D-8). Deliberately not an
 // env key: the config surface stays Go-compatible.
 export const DRAIN_DEADLINE_MS = 25_000;
 
-// What the composition root hands back once dependencies are built:
-// the real router as a fetch handler, plus the cleanup the Go main
-// defers. This shape is entry-point-local skeleton wiring, not a
-// frozen domain contract; the router is the ported gorilla/mux subset
-// (D-6, stage4-freeze.md section 6), which may reshape how the router
-// is constructed, not the probe semantics above.
 export interface CompositionRoot {
   handler: FetchHandler;
   cleanup: () => Promise<void>;
@@ -43,32 +68,111 @@ export interface CompositionRoot {
 
 export interface App {
   fetch: FetchHandler;
-  // Resolves after the handler swap; rejects if initialization fails.
-  // Entry points decide what failure means on their runtime (the Node
-  // entry exits, matching Go log.Fatalf on migration failure).
   ready: Promise<void>;
   isReady: () => boolean;
-  // D-8 drain start: /ready flips to the boot 503 shape and new fetch
-  // calls get the boot handler; in-flight requests are unaffected.
-  // Idempotent. The entry point owns the deadline and the exit.
   beginDrain: () => void;
   isDraining: () => boolean;
-  // Runs the composition root cleanup if initialization completed.
-  // Signal wiring lives in the Node/Bun entries (D-8); see
-  // cmd/api/main.ts and cmd/api/bun.ts.
+  // Waits for initialization to settle, then runs cleanup if a root
+  // arrived. A drain starting during init therefore still cleans up
+  // a root that completes during the drain; entry points race this
+  // against the drain deadline so hung init cannot extend it.
   shutdown: () => Promise<void>;
 }
 
 const BOOT_BODY = "storage migration in progress, updates are on hold\n";
 
-function bootHandler(request: Request): Response {
-  const { pathname } = new URL(request.url);
-  if (pathname === "/hc") {
-    return new Response(null, { status: 200 });
+// The decoded path Go's server puts in r.URL.Path, judged from the
+// raw target when available. Origin-form and absolute-form are both
+// accepted; "*" (OPTIONS *) is its own path in Go. Percent-escapes
+// decode before the probe decision, as Go decodes before ServeMux
+// matching. Without a raw target, the normalized Request.url path
+// is all there is.
+function requestPath(request: Request, context: RequestContext): string {
+  const raw = context.rawTarget;
+  if (raw === null) return new URL(request.url).pathname;
+  if (raw === "*") return "*";
+  let path = raw;
+  const schemeEnd = raw.indexOf("://");
+  if (schemeEnd >= 0) {
+    const pathStart = raw.indexOf("/", schemeEnd + 3);
+    path = pathStart >= 0 ? raw.slice(pathStart) : "/";
   }
-  // Go http.Error shape: text/plain body with trailing newline,
-  // X-Content-Type-Options: nosniff, plus the Retry-After the boot
-  // handler sets before delegating.
+  const queryStart = path.indexOf("?");
+  if (queryStart >= 0) path = path.slice(0, queryStart);
+  return percentDecodePath(path);
+}
+
+function requestRawQuery(request: Request, context: RequestContext): string {
+  const raw = context.rawTarget;
+  if (raw === null) return new URL(request.url).search.replace(/^\?/, "");
+  const queryStart = raw.indexOf("?");
+  return queryStart >= 0 ? raw.slice(queryStart + 1) : "";
+}
+
+// Invalid escapes stay literal; the Go server rejects them with 400
+// before routing and the Node entry owns that rejection, so the
+// target reaching here is well-formed. Invalid UTF-8 becomes
+// U+FFFD, which can never equal "/hc".
+function percentDecodePath(path: string): string {
+  if (!path.includes("%")) return path;
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = 0; i < path.length; i++) {
+    const hex = path.slice(i + 1, i + 3);
+    if (path[i] === "%" && /^[0-9a-fA-F]{2}$/.test(hex)) {
+      bytes.push(parseInt(hex, 16));
+      i += 2;
+    } else {
+      for (const b of encoder.encode(path[i])) bytes.push(b);
+    }
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(
+    new Uint8Array(bytes),
+  );
+}
+
+// Go net/http ServeMux cleanPath: path.Clean with a leading slash
+// forced and a trailing slash preserved. The boot mux is a real
+// ServeMux in Go, so an unclean path ("/./hc", "//hc", "/x/../hc")
+// 301-redirects to the cleaned path instead of reaching /hc.
+function cleanPath(path: string): string {
+  if (path === "") return "/";
+  const p = path.startsWith("/") ? path : "/" + path;
+  const trailingSlash = p.length > 1 && p.endsWith("/");
+  const segments: string[] = [];
+  for (const segment of p.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  let cleaned = "/" + segments.join("/");
+  if (trailingSlash && cleaned !== "/") cleaned += "/";
+  return cleaned;
+}
+
+function bootHandler(request: Request, context: RequestContext): Response {
+  const path = requestPath(request, context);
+  // ServeMux canonical redirect, skipped for CONNECT as Go skips it.
+  if (request.method !== "CONNECT") {
+    const cleaned = cleanPath(path);
+    if (cleaned !== path) {
+      const query = requestRawQuery(request, context);
+      const location = cleaned + (query === "" ? "" : "?" + query);
+      const body =
+        request.method === "GET"
+          ? `<a href="${location}">Moved Permanently</a>.\n`
+          : "";
+      return new Response(body === "" ? null : body, {
+        status: 301,
+        headers: {
+          Location: location,
+          "Content-Type": "text/html; charset=utf-8",
+        },
+      });
+    }
+  }
+  if (path === "/hc") return new Response(null, { status: 200 });
+  // Go http.Error shape plus the Retry-After the boot handler sets.
   return new Response(BOOT_BODY, {
     status: 503,
     headers: {
@@ -79,29 +183,28 @@ function bootHandler(request: Request): Response {
   });
 }
 
-// createApp starts initialization immediately and serves the boot
-// handler until it resolves, then swaps. The swap is a single
-// reference assignment, the equivalent of Go's atomic.Pointer store:
-// a request in flight keeps the handler it started with.
 export function createApp(
   initDependencies: () => Promise<CompositionRoot>,
 ): App {
   let root: CompositionRoot | null = null;
   let draining = false;
+  let shutdownPromise: Promise<void> | null = null;
   const ready = initDependencies().then((resolved) => {
+    // Stored even when drain began during init: fetch stays on the
+    // boot shape, but shutdown() must still clean this root up.
     root = resolved;
   });
-  // The rejection is the caller's to handle through `ready`; this
-  // branch only keeps a runtime that never awaits it from reporting
-  // an unhandled rejection before the entry point can log the cause.
   ready.catch(() => undefined);
 
   return {
-    fetch(request: Request): Promise<Response> {
-      if (root === null || draining) {
-        return Promise.resolve(bootHandler(request));
-      }
-      return root.handler(request);
+    // async so a synchronous throw from the root handler surfaces as
+    // a rejection the entry point catches, never escaping dispatch.
+    async fetch(
+      request: Request,
+      context: RequestContext,
+    ): Promise<Response> {
+      if (root === null || draining) return bootHandler(request, context);
+      return root.handler(request, context);
     },
     ready,
     isReady: () => root !== null && !draining,
@@ -109,21 +212,20 @@ export function createApp(
       draining = true;
     },
     isDraining: () => draining,
-    async shutdown(): Promise<void> {
-      if (root !== null) {
-        await root.cleanup();
-      }
+    shutdown(): Promise<void> {
+      if (shutdownPromise !== null) return shutdownPromise;
+      shutdownPromise = (async () => {
+        await ready.catch(() => undefined);
+        if (root !== null) await root.cleanup();
+      })();
+      return shutdownPromise;
     },
   };
 }
 
-// Placeholder composition root for the stage-4 skeleton: never
-// resolves, so the entry point stays in the Go boot probe state
-// (/hc 200, /ready 503) instead of claiming readiness with no
-// migrations run and no router wired. Stage 5 replaces this with the
-// real initialization sequence (config, bucket migrations, dependency
-// construction, router) in package dependency order; see
-// docs/porting/stage4-slice.md.
+// Placeholder composition root: never resolves, so the entry point
+// stays in the Go boot probe state instead of claiming readiness
+// with no migrations run and no router wired. Stage 5 replaces it.
 export function pendingCompositionRoot(): Promise<CompositionRoot> {
   return new Promise<CompositionRoot>(() => undefined);
 }

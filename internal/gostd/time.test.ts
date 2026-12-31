@@ -61,7 +61,6 @@ test("parse validates field ranges including leap years", () => {
     "2026-01-01T00:00:60Z",
     "2026-01-01 00:00:00Z",
     "2026-01-01T00:00:00",
-    "2026-01-01T00:00:00.1234567890Z",
   ]) {
     assert.throws(() => parseRFC3339Nano(bad), /parsing time/, bad);
   }
@@ -94,4 +93,21 @@ test("year outside [0,9999] is a marshal error", () => {
     () => formatRFC3339Nano(timeAdd(year10000, 86400n * 1000000000n)),
     /year outside of range/,
   );
+});
+
+
+test("fraction accepts comma and >9 digits, truncating to nanos", () => {
+  assert.equal(
+    parseRFC3339Nano("2024-01-02T15:04:05,123456789012Z"),
+    parseRFC3339Nano("2024-01-02T15:04:05.123456789Z"),
+  );
+  assert.equal(
+    parseRFC3339Nano("2024-01-02T15:04:05.9999999999Z"),
+    parseRFC3339Nano("2024-01-02T15:04:05.999999999Z"),
+  );
+});
+
+test("offset is normalized, not preserved (recorded decision)", () => {
+  const parsed = parseRFC3339Nano("2024-01-02T15:04:05+09:00");
+  assert.equal(formatRFC3339Nano(parsed), "2024-01-02T06:04:05Z");
 });

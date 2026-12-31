@@ -30,7 +30,7 @@ import {
   DRAIN_DEADLINE_MS,
   pendingCompositionRoot,
 } from "./boot.ts";
-import type { App, CompositionRoot } from "./boot.ts";
+import type { App, CompositionRoot, RequestContext } from "./boot.ts";
 
 // Go log default flags: local date/time prefix on every line.
 function logLine(message: string): void {
@@ -110,6 +110,28 @@ function initDependencies(
   return pendingCompositionRoot();
 }
 
+// The frozen RequestContext for one node:http request
+// (stage4-freeze.md section 6): req.url is the raw request target
+// exactly as it arrived (origin-form, absolute-form, or "*"),
+// the socket peer in Go RemoteAddr form, and the HTTP version in
+// Go Proto form. Passing these beside the Request is what keeps
+// URL normalization in the Request constructor from changing
+// routing/probe decisions (PORTING.md section 11).
+function requestContext(req: IncomingMessage): RequestContext {
+  const remote = req.socket.remoteAddress;
+  const port = req.socket.remotePort;
+  let peerAddress: string | null = null;
+  if (remote !== undefined && port !== undefined) {
+    peerAddress =
+      isIP(remote) === 6 ? `[${remote}]:${port}` : `${remote}:${port}`;
+  }
+  return {
+    rawTarget: req.url ?? null,
+    peerAddress,
+    httpVersion: `HTTP/${req.httpVersion}`,
+  };
+}
+
 function toRequest(
   req: IncomingMessage,
   bindAddress: string,
@@ -118,15 +140,34 @@ function toRequest(
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (Array.isArray(value)) {
-      for (const entry of value) {
-        headers.append(name, entry);
-      }
+      for (const entry of value) headers.append(name, entry);
     } else if (value !== undefined) {
       headers.set(name, value);
     }
   }
   const method = req.method ?? "GET";
-  const url = `http://${bindAddress}${req.url ?? "/"}`;
+  // The Request URL is a carrier for method/headers/body only; the
+  // raw target travels in RequestContext and decides routing. The
+  // carrier still has to parse: an IPv6 bind address needs brackets,
+  // absolute-form targets are already absolute, and OPTIONS * has
+  // no path at all. A malformed percent-escape in the target is
+  // Go's pre-routing 400, raised here as a throw the dispatcher
+  // converts (see startServer).
+  const target = req.url ?? "/";
+  if (/%(?![0-9a-fA-F]{2})/.test(target)) {
+    throw new Error(`invalid URL escape in request target ${target}`);
+  }
+  const host = isIP(bindAddress) === 6 ? `[${bindAddress}]` : bindAddress;
+  let url: string;
+  if (/^https?:\/\//i.test(target)) {
+    url = target;
+  } else if (target === "*") {
+    url = `http://${host}/`;
+  } else if (target.startsWith("/")) {
+    url = `http://${host}${target}`;
+  } else {
+    url = `http://${host}/${target}`;
+  }
   if (method === "GET" || method === "HEAD") {
     return new Request(url, { method, headers, signal });
   }
@@ -222,8 +263,23 @@ export function startServer(options?: {
         notifyDrainWaiters();
       }
     });
-    app
-      .fetch(toRequest(req, env.bindAddress, scope.signal))
+    // Conversion and dispatch are both inside the try: toRequest
+    // throws synchronously on a malformed target (Go answers 400
+    // before routing) and a handler may throw synchronously before
+    // returning its promise (500). Neither may escape the server
+    // callback or hang the socket.
+    let dispatched: Promise<Response>;
+    try {
+      dispatched = app.fetch(
+        toRequest(req, env.bindAddress, scope.signal),
+        requestContext(req),
+      );
+    } catch {
+      res.statusCode = 400;
+      res.end("400 Bad Request\n");
+      return;
+    }
+    dispatched
       .then((response) => writeResponse(res, response))
       .catch(() => {
         // The Go logging middleware recovers handler panics; that
@@ -235,11 +291,17 @@ export function startServer(options?: {
         res.end();
       });
   });
-  // Go http.Server timeouts: ReadHeaderTimeout 10s, IdleTimeout 120s.
-  // headersTimeout is the header-read deadline; keepAliveTimeout is
-  // the idle wait for the next request on a kept-alive connection.
+  // Go http.Server timeouts: ReadHeaderTimeout 10s, IdleTimeout
+  // 120s, and no ReadTimeout/WriteTimeout. headersTimeout is the
+  // header-read deadline; keepAliveTimeout is the idle wait for the
+  // next request. Node's requestTimeout defaults to 300s for the
+  // whole request, which Go does not impose (a slow upload body is
+  // bounded by the body-limit middleware, not the server), so it is
+  // disabled to match; server.timeout (socket inactivity) already
+  // defaults to 0, Go's no-WriteTimeout shape.
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 120_000;
+  server.requestTimeout = 0;
 
   const address = `${env.bindAddress}:${env.port}`;
   server.on("error", (err) => {
@@ -254,9 +316,16 @@ export function startServer(options?: {
   app.ready.then(
     () => logLine("✅ Server is ready to serve traffic."),
     (err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      if (app.isDraining()) {
+        // Init failure racing a drain: the drain owns the exit
+        // (code 0, D-8); a fatal here would race it. Log and let
+        // shutdown finish; there is no root to clean up.
+        logLine(`Initialization failed during drain: ${message}`);
+        return;
+      }
       // Go: migration failure is log.Fatalf, exit 1, and the lock
       // release lets a crash-looping pod retry on every boot.
-      const message = err instanceof Error ? err.message : String(err);
       fatal(`🚨 [BUCKET] ${message}`);
     },
   );
@@ -319,7 +388,9 @@ if (
 ) {
   const started = startServer();
   // D-8 signal wiring: first SIGTERM/SIGINT drains and exits 0, a
-  // second exits immediately. One log line at drain start, one at
+  // second exits immediately, also with code 0 (frozen in
+  // stage4-freeze.md section 7; Go's default SIGTERM death is 143,
+  // part of the recorded D-8 divergence). One log line at drain start, one at
   // exit (through the same log wrapper as every other line; the
   // section 14 redaction wrapper ports with the logging middleware).
   let signals = 0;

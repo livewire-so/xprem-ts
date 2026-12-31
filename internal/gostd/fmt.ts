@@ -2,10 +2,14 @@
 // (%s %d %q %v %T %%), including Go's bad-verb / missing / extra
 // operand rendering, which is part of the observable contract when a
 // format string reaches a log or error body (PORTING.md section 3).
-// Width/precision and the remaining verbs are outside the frozen
-// subset; an unsupported verb renders Go's %!verb(BADTYPE) form rather
-// than guessing.
+// Width/precision/flags and the remaining Go verbs are outside the
+// frozen subset: using one throws (a missing gostd surface is a
+// freeze amendment, stage4-freeze.md section 1), it never renders a
+// quiet BADTYPE that looks like Go output. Only a verb Go itself
+// does not define renders Go's %!verb(BADTYPE) form, because that
+// rendering is Go's observable behavior for a bad format string.
 
+import { PortError } from "../types/errors.ts";
 import { quote } from "./strconv.ts";
 import { stringFromUtf8 } from "./strings.ts";
 
@@ -83,9 +87,25 @@ function badVerb(verb: string, arg: unknown): string {
   return `%!${verb}(${typeName(arg)}=${formatValue(arg)})`;
 }
 
+// Verbs Go's fmt defines. One of these outside the implemented
+// subset (%s %d %q %v %T %%) is an unimplemented surface and throws;
+// a verb outside this set is a bad format string and renders Go's
+// BADTYPE form.
+const GO_VERBS = new Set([..."bcdeEfFgGoOqpstTUvVwWxX"]);
+
+function unsupportedDirective(directive: string): PortError {
+  return new PortError(
+    `fmt: unsupported format directive ${directive} in gostd subset; ` +
+      `a freeze amendment (stage4-freeze.md section 15) must land the ` +
+      `surface before a caller uses it`,
+  );
+}
+
 // fmt.Sprintf, pilot verb subset. %q on a string is strconv.Quote;
-// %q on an integer is a single-quoted rune literal; %s on a byte slice
-// decodes it as Go does; %d accepts bigint (int64) and integer number.
+// %q on an integer is a single-quoted rune literal; %s on a byte
+// slice decodes it as Go does; %d accepts bigint (int64) and
+// integer number (bounded int). A non-integer number is a float64
+// and renders Go's %!d(float64=...) BADTYPE, as Go does.
 export function sprintf(format: string, ...args: unknown[]): string {
   let out = "";
   let argIndex = 0;
@@ -94,15 +114,38 @@ export function sprintf(format: string, ...args: unknown[]): string {
       out += format[i];
       continue;
     }
-    const verb = format[i + 1];
+    // Scan the full directive so flags/width/precision/index/star
+    // are detected and rejected, not misread as verbs.
+    let j = i + 1;
+    if (format[j] === "[") {
+      const close = format.indexOf("]", j);
+      throw unsupportedDirective(
+        format.slice(i, close >= 0 ? close + 2 : j + 1),
+      );
+    }
+    while (j < format.length && "#0+- ".includes(format[j])) j++;
+    if (format[j] === "*") throw unsupportedDirective(format.slice(i, j + 2));
+    while (j < format.length && format[j] >= "0" && format[j] <= "9") j++;
+    if (format[j] === ".") {
+      j++;
+      if (format[j] === "*") {
+        throw unsupportedDirective(format.slice(i, j + 2));
+      }
+      while (j < format.length && format[j] >= "0" && format[j] <= "9") j++;
+    }
+    const verb = format[j];
     if (verb === undefined) {
       out += "%!(NOVERB)";
       break;
     }
-    i++;
+    if (j > i + 1) throw unsupportedDirective(format.slice(i, j + 1));
+    i = j;
     if (verb === "%") {
       out += "%";
       continue;
+    }
+    if (GO_VERBS.has(verb) && !"sdqvT".includes(verb)) {
+      throw unsupportedDirective("%" + verb);
     }
     if (argIndex >= args.length) {
       out += `%!${verb}(MISSING)`;
@@ -118,14 +161,19 @@ export function sprintf(format: string, ...args: unknown[]): string {
         break;
       case "d":
         if (typeof arg === "bigint") out += String(arg);
-        else if (typeof arg === "number" && Number.isInteger(arg)) out += String(arg);
-        else out += badVerb(verb, arg);
+        // Integer-valued number is a bounded int; render through
+        // BigInt so 1e21 prints as digits, not JS "1e+21".
+        else if (typeof arg === "number" && Number.isInteger(arg)) {
+          out += BigInt(arg).toString();
+        } else out += badVerb(verb, arg);
         break;
       case "q":
         if (typeof arg === "string") out += quote(arg);
         else if (arg instanceof Uint8Array) out += quote(stringFromUtf8(arg));
         else if (typeof arg === "bigint") out += quoteRune(Number(arg));
-        else out += badVerb(verb, arg);
+        else if (typeof arg === "number" && Number.isInteger(arg)) {
+          out += quoteRune(arg);
+        } else out += badVerb(verb, arg);
         break;
       case "v":
         out += formatValue(arg);
@@ -149,7 +197,14 @@ export function sprintf(format: string, ...args: unknown[]): string {
 
 // strconv.QuoteRune: single-quoted character literal.
 function quoteRune(cp: number): string {
-  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff) {
+  // utf8.ValidRune excludes surrogates; QuoteRune substitutes
+  // U+FFFD for an invalid rune instead of throwing.
+  if (
+    !Number.isInteger(cp) ||
+    cp < 0 ||
+    cp > 0x10ffff ||
+    (cp >= 0xd800 && cp <= 0xdfff)
+  ) {
     return "'�'";
   }
   const ch = String.fromCodePoint(cp);

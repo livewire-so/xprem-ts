@@ -15,16 +15,25 @@ import {
   utf8Bytes,
 } from "./strings.ts";
 
+// Go *url.Userinfo: decoded username and password, password null
+// when no ':' was present (Go's Password() ok=false). String()
+// re-encodes each part in userPassword mode.
+export interface Userinfo {
+  username: string;
+  password: string | null;
+}
+
 export interface Url {
   scheme: string;
   opaque: string;
-  user: string | null; // raw userinfo, null when absent (Go *Userinfo nil)
-  host: string;
+  user: Userinfo | null; // null when absent (Go *Userinfo nil)
+  host: string; // percent-decoded reg-name, or bracketed IP literal
   path: string; // decoded
   rawPath: string; // encoded path hint, "" when it equals the default encoding
   rawQuery: string;
   forceQuery: boolean;
   fragment: string; // decoded
+  rawFragment: string; // encoded fragment hint, "" when default encoding
 }
 
 type EscapeMode =
@@ -143,15 +152,24 @@ export function parseUrl(raw: string): Url {
   }
   let rest = raw;
   let fragment = "";
+  let rawFragment = "";
   const hashIndex = rest.indexOf("#");
   if (hashIndex >= 0) {
+    const rawFrag = rest.slice(hashIndex + 1);
     try {
-      fragment = unescape(rest.slice(hashIndex + 1), "fragment");
+      fragment = unescape(rawFrag, "fragment");
     } catch (err) {
       throw wrapParseError(raw, err);
     }
+    // Go setFragment: RawFragment keeps the encoded form only when
+    // it differs from the default encoding of the decoded fragment.
+    rawFragment = escape(fragment, "fragment") !== rawFrag ? rawFrag : "";
     rest = rest.slice(0, hashIndex);
   }
+  // Go getScheme: a scheme is [a-zA-Z][a-zA-Z0-9+.-]* followed by
+  // ':' before any '/', '?', or '#'. Anything else is not a scheme,
+  // and a colon in the first segment of a relative reference is
+  // then an error (it would be misread as a scheme).
   let scheme = "";
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(rest);
   if (rest.startsWith(":")) {
@@ -160,6 +178,16 @@ export function parseUrl(raw: string): Url {
   if (schemeMatch !== null) {
     scheme = schemeMatch[0].slice(0, -1).toLowerCase();
     rest = rest.slice(schemeMatch[0].length);
+  } else if (!rest.startsWith("/")) {
+    const firstSegment = rest.split(/[/?]/, 1)[0];
+    const colon = firstSegment.indexOf(":");
+    if (colon >= 0) {
+      const segment = firstSegment.slice(0, colon);
+      throw new PortError(
+        `parse ${quote(raw)}: first path segment in URL cannot ` +
+          `contain colon ${quote(segment)}`,
+      );
+    }
   }
   let forceQuery = false;
   let rawQuery = "";
@@ -179,6 +207,7 @@ export function parseUrl(raw: string): Url {
     rawQuery,
     forceQuery,
     fragment,
+    rawFragment,
   };
   if (!rest.startsWith("/")) {
     if (scheme !== "") {
@@ -204,10 +233,20 @@ export function parseUrl(raw: string): Url {
     const atIndex = authority.lastIndexOf("@");
     let host = authority;
     if (atIndex >= 0) {
-      url.user = authority.slice(0, atIndex);
+      const rawUserinfo = authority.slice(0, atIndex);
       host = authority.slice(atIndex + 1);
       try {
-        unescape(url.user, "userPassword"); // validate userinfo escapes
+        const colon = rawUserinfo.indexOf(":");
+        url.user = {
+          username: unescape(
+            colon >= 0 ? rawUserinfo.slice(0, colon) : rawUserinfo,
+            "userPassword",
+          ),
+          password:
+            colon >= 0
+              ? unescape(rawUserinfo.slice(colon + 1), "userPassword")
+              : null,
+        };
       } catch (err) {
         throw wrapParseError(raw, err);
       }
@@ -238,12 +277,32 @@ export function parseUrl(raw: string): Url {
         `parse ${quote(raw)}: invalid port ${quote(host.slice(portColon))} after host`,
       );
     }
-    try {
-      unescape(host, "host"); // validate percent escapes (zone ids)
-    } catch (err) {
-      throw wrapParseError(raw, err);
+    // Go parseHost percent-decodes a reg-name host (ho%73t ->
+    // host); a decoded structural character is an invalid host
+    // character, not a separator. A bracketed IP literal keeps its
+    // zone escape encoded (%25eth0), as Go's Host does.
+    if (host.startsWith("[")) {
+      try {
+        unescape(host, "host"); // validate percent escapes (zone ids)
+      } catch (err) {
+        throw wrapParseError(raw, err);
+      }
+      url.host = host;
+    } else {
+      const colon = portColon >= 0 ? portColon : host.length;
+      let decodedName: string;
+      try {
+        decodedName = unescape(host.slice(0, colon), "host");
+      } catch (err) {
+        throw wrapParseError(raw, err);
+      }
+      if (/[\s<>"^`{|}\/\?#@\[\]\\]/.test(decodedName)) {
+        throw new PortError(
+          `parse ${quote(raw)}: invalid character in host name`,
+        );
+      }
+      url.host = decodedName + host.slice(colon);
     }
-    url.host = host;
   }
   try {
     url.path = unescape(rest, "path");
@@ -278,7 +337,13 @@ export function urlString(url: Url): string {
       if (url.host !== "" || url.path !== "" || url.user !== null) {
         out += "//";
       }
-      if (url.user !== null) out += url.user + "@";
+      if (url.user !== null) {
+        out += escape(url.user.username, "userPassword");
+        if (url.user.password !== null) {
+          out += ":" + escape(url.user.password, "userPassword");
+        }
+        out += "@";
+      }
       out += url.host;
     }
     let path: string;
@@ -291,6 +356,13 @@ export function urlString(url: Url): string {
     out += path;
   }
   if (url.forceQuery || url.rawQuery !== "") out += "?" + url.rawQuery;
-  if (url.fragment !== "") out += "#" + escape(url.fragment, "fragment");
+  if (url.fragment !== "") {
+    const frag =
+      url.rawFragment !== "" &&
+      unescape(url.rawFragment, "fragment") === url.fragment
+        ? url.rawFragment
+        : escape(url.fragment, "fragment");
+    out += "#" + frag;
+  }
   return out;
 }

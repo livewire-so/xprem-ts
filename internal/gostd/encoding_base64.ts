@@ -30,7 +30,12 @@ function encode(bytes: Uint8Array, alphabet: string, padded: boolean): string {
   return out;
 }
 
-function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
+function decode(
+  s: string,
+  alphabet: string,
+  padded: boolean,
+  strict = false,
+): Uint8Array {
   const values = new Map([...alphabet].map((c, i) => [c, i]));
   // Go reports the input byte offset in CorruptInputError; iterate the
   // UTF-8 bytes so a non-ASCII character reports its first byte offset.
@@ -42,9 +47,16 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
   let quantum = 0; // data characters in the current 4-char group
   let lastDataOffset = -1;
   let padding = 0;
+  let finished = false; // a padded final group has closed the input
+  let groupData: Array<{ value: number; offset: number }> = [];
   for (let i = 0; i < input.length; i++) {
     const ch = String.fromCharCode(input[i]);
     if (ch === "\r" || ch === "\n") continue;
+    if (finished) {
+      // Data after the closing padding group: Go rejects it at the
+      // first extra byte ("QQ==QQ==" is not two messages).
+      throw new PortError(`illegal base64 data at input byte ${i}`);
+    }
     if (ch === "=") {
       if (!padded) {
         throw new PortError(`illegal base64 data at input byte ${i}`);
@@ -55,8 +67,11 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
         throw new PortError(`illegal base64 data at input byte ${i}`);
       }
       if (quantum === 4) {
+        if (strict) assertStrictTrailingBits(groupData, padding);
         quantum = 0;
         padding = 0;
+        groupData = [];
+        finished = true;
       }
       continue;
     }
@@ -68,10 +83,14 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
       throw new PortError(`illegal base64 data at input byte ${i}`);
     }
     lastDataOffset = i;
+    groupData.push({ value, offset: i });
     acc = (acc << 6) | value;
     accBits += 6;
     quantum++;
-    if (quantum === 4) quantum = 0;
+    if (quantum === 4) {
+      quantum = 0;
+      groupData = [];
+    }
     if (accBits >= 8) {
       accBits -= 8;
       bytes.push((acc >> accBits) & 0xff);
@@ -85,13 +104,38 @@ function decode(s: string, alphabet: string, padded: boolean): Uint8Array {
         `illegal base64 data at input byte ${Math.max(lastDataOffset, 0)}`,
       );
     }
-  } else if (quantum === 1) {
+  } else if (strict && (quantum === 2 || quantum === 3)) {
+    assertStrictTrailingBits(groupData, 4 - quantum);
+  }
+  if (!padded && quantum === 1) {
     // A single dangling character carries 6 bits, never a whole byte.
     throw new PortError(
       `illegal base64 data at input byte ${Math.max(lastDataOffset, 0)}`,
     );
   }
   return new Uint8Array(bytes);
+}
+
+// Go Strict() decoding rejects non-zero trailing bits in the final
+// group ("QR==" where the low 4 bits of R are padding bits). The
+// error offset is the character carrying the bad bits.
+function assertStrictTrailingBits(
+  groupData: Array<{ value: number; offset: number }>,
+  padding: number,
+): void {
+  if (padding === 2 && groupData.length === 2) {
+    if ((groupData[1].value & 0x0f) !== 0) {
+      throw new PortError(
+        `illegal base64 data at input byte ${groupData[1].offset}`,
+      );
+    }
+  } else if (padding === 1 && groupData.length === 3) {
+    if ((groupData[2].value & 0x03) !== 0) {
+      throw new PortError(
+        `illegal base64 data at input byte ${groupData[2].offset}`,
+      );
+    }
+  }
 }
 
 // base64.RawURLEncoding.EncodeToString.
@@ -122,4 +166,22 @@ export function base64UrlEncode(bytes: Uint8Array): string {
 
 export function base64UrlDecode(s: string): Uint8Array {
   return decode(s, URL_ALPHABET, true);
+}
+
+// base64.RawStdEncoding (standard alphabet, no padding).
+export function base64RawStdEncode(bytes: Uint8Array): string {
+  return encode(bytes, STD_ALPHABET, false);
+}
+
+export function base64RawStdDecode(s: string): Uint8Array {
+  return decode(s, STD_ALPHABET, false);
+}
+
+// Strict variants: base64.StdEncoding.Strict() and friends.
+export function base64StdStrictDecode(s: string): Uint8Array {
+  return decode(s, STD_ALPHABET, true, true);
+}
+
+export function base64RawUrlStrictDecode(s: string): Uint8Array {
+  return decode(s, URL_ALPHABET, false, true);
 }

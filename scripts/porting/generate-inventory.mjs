@@ -41,6 +41,8 @@ const TS_ONLY = [
   "docs/porting/license-inventory.md",
   "scripts/porting/generate-inventory.mjs",
   "scripts/porting/check-ee-boundary.mjs",
+  "scripts/porting/check-token-ledger.mjs",
+  "docs/porting/ledger-stage4.tsv",
   "scripts/porting/ee-import-baseline.tsv",
   ".github/workflows/porting-boundary.yml",
   // internal/gostd: Go stdlib emulation home (D-20), files mirror Go
@@ -57,7 +59,6 @@ const TS_ONLY = [
   "internal/gostd/fmt.ts",
   "internal/gostd/net_url.test.ts",
   "internal/gostd/net_url.ts",
-  "internal/gostd/node-test.d.ts",
   "internal/gostd/strconv.test.ts",
   "internal/gostd/strconv.ts",
   "internal/gostd/strings.test.ts",
@@ -71,6 +72,7 @@ const TS_ONLY = [
   "internal/types/errors.ts",
   // Entry points and the shared boot/probe state machine.
   "cmd/api/boot.ts",
+  "cmd/api/boot.test.ts",
   "cmd/api/bun.ts",
   "cmd/api/supabase-edge.ts",
   "cmd/api/vercel.ts",

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  base64RawStdDecode,
+  base64RawStdEncode,
   base64RawUrlDecode,
+  base64RawUrlStrictDecode,
+  base64StdStrictDecode,
   base64RawUrlEncode,
   base64StdDecode,
   base64StdEncode,
@@ -53,4 +57,25 @@ test("raw decode rejects padding, ignores newlines, reports offsets", () => {
   // A single dangling character can never form a byte.
   assert.throws(() => base64RawUrlDecode("Z"), /illegal base64 data/);
   assert.throws(() => base64StdDecode("Zg"), /illegal base64 data/);
+});
+
+
+test("data after closing padding is rejected at its offset", () => {
+  assert.throws(() => base64StdDecode("QQ==QQ=="), /input byte 4/);
+  assert.throws(() => base64StdDecode("QQ==\nQQ=="), /input byte 5/);
+  assert.deepEqual(base64StdDecode("QQ==\n"), utf8Bytes("A"));
+});
+
+test("strict decoding rejects non-zero trailing bits", () => {
+  assert.deepEqual(base64StdDecode("QR=="), utf8Bytes("A"));
+  assert.throws(() => base64StdStrictDecode("QR=="), /input byte 1/);
+  assert.deepEqual(base64StdStrictDecode("QQ=="), utf8Bytes("A"));
+  assert.throws(() => base64RawUrlStrictDecode("QR"), /input byte 1/);
+  assert.deepEqual(base64RawUrlStrictDecode("QQ"), utf8Bytes("A"));
+});
+
+test("raw standard encoding round-trips without padding", () => {
+  assert.equal(base64RawStdEncode(utf8Bytes("f")), "Zg");
+  assert.deepEqual(base64RawStdDecode("Zg"), utf8Bytes("f"));
+  assert.throws(() => base64RawStdDecode("Zg=="), /input byte 2/);
 });

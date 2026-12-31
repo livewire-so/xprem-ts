@@ -42,3 +42,27 @@ test("%v float64 uses Go 'g' shortest with exponent at 1e6 / 1e-5", () => {
   assert.equal(formatFloat(-Infinity), "-Inf");
   assert.equal(sprintf("%v", 0.1 + 0.2), "0.30000000000000004");
 });
+
+
+test("unimplemented verb/flag/width/precision throws, never BADTYPE", () => {
+  assert.throws(() => sprintf("%f", 1.5), /unsupported format directive %f/);
+  assert.throws(() => sprintf("%x", 255n), /unsupported format directive %x/);
+  assert.throws(() => sprintf("%5d", 42n), /unsupported format directive %5d/);
+  assert.throws(() => sprintf("%-5s", "x"), /unsupported format directive/);
+  assert.throws(() => sprintf("%.2s", "xyz"), /unsupported format directive/);
+  assert.throws(() => sprintf("%+v", 1n), /unsupported format directive/);
+  assert.throws(() => sprintf("%#v", 1n), /unsupported format directive/);
+  assert.throws(() => sprintf("%[1]d", 1n), /unsupported format directive/);
+  assert.throws(() => sprintf("%*d", 5n, 1n), /unsupported format directive/);
+  // A verb Go does not define still renders Go's BADTYPE form.
+  assert.equal(sprintf("%z", 1n), "%!z(int64=1)");
+});
+
+test("%q surrogate rune substitutes U+FFFD; %d float is BADTYPE", () => {
+  assert.equal(sprintf("%q", 0xd800n), "'�'");
+  assert.equal(sprintf("%q", 0x110000n), "'�'");
+  assert.equal(sprintf("%q", 97), "'a'");
+  assert.equal(sprintf("%d", 1.5), "%!d(float64=1.5)");
+  assert.equal(sprintf("%d", 1e21), "1000000000000000000000");
+  assert.equal(sprintf("%v", 1e21), "1e+21");
+});
