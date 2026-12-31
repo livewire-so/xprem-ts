@@ -1,7 +1,13 @@
 // Port of internal/assets/assets.go.
 
 import { configLogger } from "../../config/config.ts";
-import { requireBucket, closeReader, readAllBytes } from "../bucket/bucket.ts";
+import {
+  closeBucketFile,
+  readAllBytes,
+  requireBucket,
+  requireReader,
+  requireUpdateStore,
+} from "../bucket/bucket.ts";
 import type { CDN } from "../cdn/cdn.ts";
 import { utf8Bytes } from "../gostd/strings.ts";
 import { errorsIs } from "../types/errors.ts";
@@ -172,51 +178,71 @@ export function expoProtocolHeaders(): Map<string, string> {
   ]);
 }
 
+// handleAssetsWithFile/handleAssetsWithUrl return Go's
+// (AssetsResponse, error) pair as a tuple: a non-null error comes
+// WITH its 500 response shape, never as a throw that loses it.
+// Caller contract (Go's expo protocol service): when the error is
+// non-null the caller answers its own generic 500 and must not
+// serve the response body; when it is null the response --
+// including a non-200 refusal -- is served as-is. A missing update
+// store is wiring failure and throws before either shape exists.
 export async function handleAssetsWithFile(
   ctx: AbortSignal,
   req: AssetsRequest,
-): Promise<AssetsResponse> {
+): Promise<[AssetsResponse, unknown | null]> {
   const [validated, errResp] = await validateAssetRequest(ctx, req);
   if (errResp !== null) {
-    return errResp;
+    return [errResp, null];
   }
 
+  const updateStore = requireUpdateStore(requireBucket());
   let asset;
   try {
-    asset = await requireBucket().updateStore?.getFile(
+    asset = await updateStore.getFile(
       ctx,
       validated.update as Update,
       req.assetName,
     );
   } catch (err) {
     configLogger().printf("[RequestID: %s] Error getting asset: %v", req.requestId, err);
-    return new AssetsResponse({
-      statusCode: 500,
-      body: utf8Bytes("Error getting asset"),
-    });
+    return [
+      new AssetsResponse({
+        statusCode: 500,
+        body: utf8Bytes("Error getting asset"),
+      }),
+      null,
+    ];
   }
-  if (asset === null || asset === undefined) {
+  if (asset === null) {
     configLogger().printf("[RequestID: %s] Resolved file is nil", req.requestId);
-    return new AssetsResponse({
-      statusCode: 500,
-      body: utf8Bytes("Resolved file is nil"),
-    });
+    return [
+      new AssetsResponse({
+        statusCode: 500,
+        body: utf8Bytes("Resolved file is nil"),
+      }),
+      null,
+    ];
   }
 
+  const reader = requireReader(asset);
   let buffer: Uint8Array;
   try {
-    buffer = await readAllBytes(asset.reader);
+    buffer = await readAllBytes(reader);
   } catch (err) {
     configLogger().printf(
       "[RequestID: %s] Error converting asset to buffer: %v",
       req.requestId,
       err,
     );
-    // Go returns the response AND the error; the throw carries the
-    // error, and the 500 shape is what the handler renders from it.
-    throw err;
+    return [
+      new AssetsResponse({
+        statusCode: 500,
+        body: utf8Bytes("Error converting asset to buffer"),
+      }),
+      err,
+    ];
   } finally {
-    await closeReader(asset.reader);
+    await closeBucketFile(asset);
   }
 
   const contentType = assetContentType(validated.assetMetadata.ext, validated.isLaunchAsset);
@@ -224,22 +250,25 @@ export async function handleAssetsWithFile(
   const headers = expoProtocolHeaders();
   headers.set("Content-Type", contentType);
 
-  return new AssetsResponse({
-    statusCode: 200,
-    headers,
-    contentType,
-    body: buffer,
-  });
+  return [
+    new AssetsResponse({
+      statusCode: 200,
+      headers,
+      contentType,
+      body: buffer,
+    }),
+    null,
+  ];
 }
 
 export async function handleAssetsWithUrl(
   ctx: AbortSignal,
   req: AssetsRequest,
   resolvedCdn: CDN,
-): Promise<AssetsResponse> {
+): Promise<[AssetsResponse, unknown | null]> {
   const [validated, errResp] = await validateAssetRequest(ctx, req);
   if (errResp !== null) {
-    return errResp;
+    return [errResp, null];
   }
 
   let redirectUrl: string;
@@ -257,11 +286,20 @@ export async function handleAssetsWithUrl(
       req.requestId,
       err,
     );
-    throw err;
+    return [
+      new AssetsResponse({
+        statusCode: 500,
+        body: utf8Bytes("Error computing redirection URL"),
+      }),
+      err,
+    ];
   }
-  return new AssetsResponse({
-    statusCode: 200,
-    headers: expoProtocolHeaders(),
-    url: redirectUrl,
-  });
+  return [
+    new AssetsResponse({
+      statusCode: 200,
+      headers: expoProtocolHeaders(),
+      url: redirectUrl,
+    }),
+    null,
+  ];
 }

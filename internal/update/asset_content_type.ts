@@ -6,10 +6,20 @@
 // the host. The port has no host database on any runtime, so the
 // table below is Go's builtin table plus the init-pinned fonts and
 // the asset-common types a Linux host database supplies (woff/woff2,
-// heic/heif, aac, mov, md, yaml/yml, toml). Any other extension a
-// host database might have named falls through to octet-stream
+// heic/heif, aac, mov, md, yaml/yml, toml, and the media/document/
+// model types pinned from a Debian /etc/mime.types snapshot via
+// Go's mime.TypeByExtension: m4v, 3gp, jxl, cur, mkv, avi, wmv,
+// mpg/mpeg, mid/midi, tga, psd, glb/gltf, stl, epub, odt/ods/odp,
+// atom/rss, vcf, kml/kmz, markdown). Any other extension a host
+// database might have named falls through to octet-stream
 // deterministically; that is a recorded divergence from a Go
-// deployment on a host with a fuller MIME database.
+// deployment on a host with a fuller MIME database. Host-accident
+// mappings are deliberately not pinned (.ts as
+// text/vnd.trolltech.linguist, .py/.sh script types, .log): an
+// Expo asset with such an extension is announced octet-stream here
+// where a Go host with mime.types would name the accident. Types
+// the snapshot host did not name (.eot, .weba, .ipa, .usdz, .fbx)
+// likewise stay octet-stream, matching that host.
 
 import { toLower, trimPrefix } from "../gostd/strings.ts";
 
@@ -94,6 +104,34 @@ const builtinTypesLower = new Map<string, string>([
   [".yaml", "application/yaml"],
   [".yml", "application/yaml"],
   [".toml", "application/toml"],
+  // Debian mime.types snapshot (see the header note).
+  [".m4v", "video/mp4"],
+  [".3gp", "video/3gpp"],
+  [".3gpp", "video/3gpp"],
+  [".jxl", "image/jxl"],
+  [".cur", "image/x-win-bitmap"],
+  [".mkv", "video/x-matroska"],
+  [".avi", "video/vnd.avi"],
+  [".wmv", "video/x-ms-wmv"],
+  [".mpg", "video/mpeg"],
+  [".mpeg", "video/mpeg"],
+  [".mid", "audio/midi"],
+  [".midi", "audio/midi"],
+  [".tga", "image/x-tga"],
+  [".psd", "image/vnd.adobe.photoshop"],
+  [".glb", "model/gltf-binary"],
+  [".gltf", "model/gltf+json"],
+  [".stl", "model/stl"],
+  [".epub", "application/epub+zip"],
+  [".odt", "application/vnd.oasis.opendocument.text"],
+  [".ods", "application/vnd.oasis.opendocument.spreadsheet"],
+  [".odp", "application/vnd.oasis.opendocument.presentation"],
+  [".atom", "application/atom+xml"],
+  [".rss", "application/rss+xml"],
+  [".vcf", "text/vcard; charset=utf-8"],
+  [".kml", "application/vnd.google-earth.kml+xml"],
+  [".kmz", "application/vnd.google-earth.kmz"],
+  [".markdown", "text/markdown; charset=utf-8"],
 ]);
 
 // AssetContentType is the media type an update's asset is announced with in the

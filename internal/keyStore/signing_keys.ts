@@ -27,6 +27,7 @@ import {
 import { PortError } from "../types/errors.ts";
 import {
   appKeyAad,
+  assertAadSegment,
   decodeB64,
   readDbKeysMasterKey,
   readPemFile,
@@ -144,11 +145,18 @@ export function sealedKeyAad(
   keyId: string,
   isPublicKey: boolean,
 ): Uint8Array {
-  let boundAppId = appId;
-  if (keyId !== mainSigningKeyId) {
-    boundAppId += "|" + keyId;
+  // Each segment is validated on its own before joining: a "|"
+  // inside appId or keyId would forge another (app, key) pair's
+  // AAD. The joined bytes for valid inputs are Go's exactly --
+  // appKeyAad cannot be reused for the joined form because it now
+  // (correctly) refuses the separator it is handed.
+  assertAadSegment("app id", appId);
+  if (keyId === mainSigningKeyId) {
+    return appKeyAad(appId, isPublicKey);
   }
-  return appKeyAad(boundAppId, isPublicKey);
+  assertAadSegment("key id", keyId);
+  const half = isPublicKey ? "public" : "private";
+  return utf8Bytes(appId + "|" + keyId + "|" + half);
 }
 
 // ReadSecret returns the value of a secret of the mode's manager, from memory

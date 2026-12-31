@@ -7,6 +7,19 @@
 // errgroup equivalent (section 6) shared by this package and
 // internal/update. Context is the caller's AbortSignal throughout
 // (section 7); a detached scope is a fresh never-aborting signal.
+//
+// BucketFile ownership: internal/types owns the type (types.BucketFile,
+// reader nullable, createdAt bigint Unix nanoseconds); this shard only
+// consumes it. internal/objectstore still carries a duplicate
+// interface (non-null reader, plus a close() the types shape does
+// not declare).
+// TODO(integration): converge on one BucketFile -- objectstore
+// returning types.BucketFile, with reader-close ownership settled
+// in that single shape. Until then closeBucketFile prefers the
+// store's close() when the runtime object carries one and falls
+// back to cancelling the reader, and a null reader reaching this
+// shard is a corrupt store result that fails closed
+// (requireReader), never an empty file.
 
 import type { Clock } from "../types/clock.ts";
 import { systemClock } from "../types/clock.ts";
@@ -23,7 +36,7 @@ import {
   type UploadRequest,
 } from "../objectstore/store.ts";
 import { withPrefix } from "../objectstore/prefixed.ts";
-import { Update } from "../types/types.ts";
+import { Update, type BucketFile } from "../types/types.ts";
 import { BlobStore } from "./blobs.ts";
 import { InstanceStore } from "./instance.ts";
 import { resolveKeyPrefix } from "./keys.ts";
@@ -47,6 +60,14 @@ export interface BucketDeps {
 // os.ReadDir order), mkdir -p, rename, and stat existence. Errors
 // carry Go's os error text where the caller wraps them; isNotExist
 // mirrors os.IsNotExist.
+//
+// Symlink contract (Go parity, security-relevant): readDir's isDir is
+// DirEntry.IsDir() -- lstat semantics, so a symlink to a directory
+// reports isDir=false and is never renamed as a branch; rename moves
+// the named entry itself, never its target. stat is os.Stat (follows
+// links), so a symlinked marker file still marks its update. A seam
+// that resolves links in readDir would let a planted link move a
+// directory outside the bucket root under {appId}/; do not wire one.
 export interface MigrationFs {
   readDir(path: string): Promise<Array<{ name: string; isDir: boolean }>>;
   mkdirAll(path: string): Promise<void>;
@@ -129,8 +150,21 @@ export function stringReader(text: string): ReadableStream<Uint8Array> {
   return bytesReader(utf8Bytes(text));
 }
 
+// requireReader unwraps a BucketFile's reader, failing closed on the
+// null the types-owned shape allows: a store that returns a file
+// without a reader is corrupt, and treating it as empty would verify
+// uploads and serve assets against bytes nobody read.
+export function requireReader(file: BucketFile): ReadableStream<Uint8Array> {
+  if (file.reader === null) {
+    throw new PortError("bucket: store returned a file with no reader");
+  }
+  return file.reader;
+}
+
 // readAllBytes is io.ReadAll over a BucketFile reader. The caller
 // still owns closing the reader (closeReader), as Go's defer does.
+// The lock taken here is always released, including on a read error,
+// so the caller's closeReader can actually cancel the stream.
 export async function readAllBytes(
   reader: ReadableStream<Uint8Array>,
 ): Promise<Uint8Array> {
@@ -160,6 +194,11 @@ export async function readAllBytes(
 
 // closeReader is file.Reader.Close() with Go's discarded error: a
 // stream cancel, awaited so cleanup ordering matches the defer.
+// The reader must be unlocked: cancel() on a locked stream rejects
+// and the underlying source (a file descriptor in the local store)
+// leaks. readAllBytes and hashCheckedReader release their locks on
+// every path so this cancel lands; a caller holding its own lock
+// must release it first.
 export async function closeReader(
   reader: ReadableStream<Uint8Array>,
 ): Promise<void> {
@@ -168,6 +207,62 @@ export async function closeReader(
   } catch {
     // Go discards the Close error at every call site in this shard.
   }
+}
+
+// closeBucketFile is file.Reader.Close() for a whole BucketFile:
+// the store's close() when present (it may release more than the
+// stream, e.g. a connection), otherwise a reader cancel. Errors
+// are discarded as Go discards them. The reader must be unlocked
+// either way; readAllBytes/hashCheckedReader guarantee that.
+export async function closeBucketFile(file: BucketFile): Promise<void> {
+  const close = (file as { close?: unknown }).close;
+  if (typeof close === "function") {
+    try {
+      await (close as () => Promise<void>).call(file);
+    } catch {
+      // Go discards the Close error.
+    }
+    return;
+  }
+  if (file.reader !== null) {
+    await closeReader(file.reader);
+  }
+}
+
+// Fail-closed store accessors. Bucket and the sub-stores carry
+// nullable store fields (Go's nil pointers); optional chaining at a
+// call site would turn a missing store into a skipped verification
+// or an empty result -- the fail-open shape the review flagged.
+// Every consumer resolves its store through one of these and throws
+// before any try/catch that could swallow the refusal as a storage
+// error or a cache-style miss.
+export function requireObjectStore(bucket: Bucket): Store {
+  if (bucket.objectStore === null) {
+    throw new PortError("bucket: object store is not configured");
+  }
+  return bucket.objectStore;
+}
+
+export function requireBlobStore(bucket: Bucket): BlobStore {
+  if (bucket.blobStore === null) {
+    throw new PortError("bucket: blob store is not configured");
+  }
+  return bucket.blobStore;
+}
+
+export function requireUpdateStore(bucket: Bucket): UpdateStore {
+  if (bucket.updateStore === null) {
+    throw new PortError("bucket: update store is not configured");
+  }
+  return bucket.updateStore;
+}
+
+// requireStore is requireObjectStore for a sub-store's own field.
+export function requireStore(store: Store | null, owner: string): Store {
+  if (store === null) {
+    throw new PortError(`bucket: ${owner} has no object store`);
+  }
+  return store;
 }
 
 export class Bucket {
@@ -241,6 +336,24 @@ export function resetBucketInstance(): void {
   bucketOnceDone = false;
 }
 
+// setBucketInstanceForTest installs a fake-harness bucket as the
+// process instance, consuming the once so getBucket returns it
+// instead of opening the environment bucket. Test seam only: the
+// composition root never calls it, and resetBucketInstance clears it.
+export function setBucketInstanceForTest(bucket: Bucket | null): void {
+  bucketInstance = bucket;
+  bucketOnceDone = true;
+}
+
+// TODO(marshal): FileUploadRequest has Go json tags
+// (requestUploadUrl/fileName/filePath/originalFileName/hash, headers
+// omitempty with null distinct from an empty map) but no generated
+// marshal/decode pair yet (D-21: bucket.marshal.ts is the
+// generator's output, never hand-written). Until it lands, callers
+// must not JSON.stringify this class -- the field names differ from
+// the wire names and a null headers map would serialize instead of
+// being omitted. The handlers/services shard that first puts this
+// on the wire owns generating the pair.
 export class FileUploadRequest {
   requestUploadUrl = "";
   fileName = "";
@@ -285,6 +398,10 @@ export async function requestUploadUrlsForFileUpdates(
   files: UploadFile[],
 ): Promise<FileUploadRequest[] | null> {
   const resolvedBucket = requireBucket();
+  // Resolve both stores up front: a missing store refuses the whole
+  // presign instead of failing open per file kind.
+  const updateStore = requireUpdateStore(resolvedBucket);
+  const blobStore = requireBlobStore(resolvedBucket);
   const update = new Update({ appId, branch, runtimeVersion, updateId });
   let requests: FileUploadRequest[] | null = null;
   // Several files may name the same blob; presign it once.
@@ -292,7 +409,7 @@ export async function requestUploadUrlsForFileUpdates(
   for (const file of files) {
     let upload: UploadRequest;
     if (file.inUpdateFolder) {
-      upload = await (resolvedBucket.updateStore as UpdateStore).presignPut(
+      upload = await updateStore.presignPut(
         ctx,
         appId,
         branch,
@@ -305,7 +422,7 @@ export async function requestUploadUrlsForFileUpdates(
         continue;
       }
       presignedBlobs.add(file.hash);
-      upload = await (resolvedBucket.blobStore as BlobStore).presignPut(
+      upload = await blobStore.presignPut(
         ctx,
         update,
         file.hash,
@@ -334,6 +451,18 @@ export async function requestUploadUrlsForFileUpdates(
 // every task and throws the first error by completion. go() resolves
 // once the task is launched, blocking the launch loop while the
 // limit is reached, as Go's Go does.
+//
+// Floating-promise trap: go() is async only because the limit can
+// block the launch, and a caller that forgets to await it would
+// otherwise race wait() -- wait could return before the launch even
+// registered its task, losing the task and its error. Launches are
+// therefore counted synchronously inside go(), before any await,
+// and wait() drains pending launches as well as running tasks; the
+// returned promise also carries an internal catch branch so a
+// floated launch rejection is never an unhandled rejection (an
+// awaiting caller still sees it). Misuse Go panics on -- setLimit
+// after the first go(), go() after wait() -- throws synchronously
+// here, so it cannot hide inside a floated promise either.
 export class ErrGroup {
   readonly ctx: AbortSignal;
   private readonly controller: AbortController;
@@ -341,6 +470,10 @@ export class ErrGroup {
   private running = 0;
   private readonly waiters: Array<() => void> = [];
   private readonly tasks: Array<Promise<void>> = [];
+  private readonly launches: Array<Promise<void>> = [];
+  private pendingLaunches = 0;
+  private launched = false;
+  private waitStarted = false;
   private firstError: unknown = null;
   private hasError = false;
 
@@ -350,41 +483,74 @@ export class ErrGroup {
   }
 
   setLimit(limit: number): void {
+    if (this.launched || this.waitStarted) {
+      throw new PortError(
+        "bucket: ErrGroup.setLimit called after go(); the limit is fixed before launching",
+      );
+    }
     this.limit = limit;
   }
 
-  async go(task: (ctx: AbortSignal) => Promise<void>): Promise<void> {
-    if (this.limit >= 0) {
-      while (this.running >= this.limit) {
-        await new Promise<void>((resolve) => {
-          this.waiters.push(resolve);
-        });
-      }
+  go(task: (ctx: AbortSignal) => Promise<void>): Promise<void> {
+    if (this.waitStarted) {
+      throw new PortError("bucket: ErrGroup.go called after wait()");
     }
-    this.running++;
-    const running = (async (): Promise<void> => {
+    this.launched = true;
+    this.pendingLaunches++;
+    const launch = (async (): Promise<void> => {
       try {
-        await task(this.ctx);
-      } catch (err) {
-        if (!this.hasError) {
-          this.hasError = true;
-          this.firstError = err;
-          this.controller.abort(err);
+        if (this.limit >= 0) {
+          while (this.running >= this.limit) {
+            await new Promise<void>((resolve) => {
+              this.waiters.push(resolve);
+            });
+          }
         }
+        this.running++;
+        const running = (async (): Promise<void> => {
+          try {
+            await task(this.ctx);
+          } catch (err) {
+            if (!this.hasError) {
+              this.hasError = true;
+              this.firstError = err;
+              this.controller.abort(err);
+            }
+          } finally {
+            this.running--;
+            const waiter = this.waiters.shift();
+            if (waiter !== undefined) {
+              waiter();
+            }
+          }
+        })();
+        this.tasks.push(running);
       } finally {
-        this.running--;
-        const waiter = this.waiters.shift();
-        if (waiter !== undefined) {
-          waiter();
-        }
+        this.pendingLaunches--;
       }
     })();
-    this.tasks.push(running);
+    this.launches.push(launch);
+    // Mark handled for a floated caller; awaiters still observe the
+    // rejection through the returned promise itself.
+    launch.catch(() => {});
+    return launch;
   }
 
   async wait(): Promise<void> {
+    this.waitStarted = true;
     try {
-      await Promise.all(this.tasks);
+      // Drain launches first (a floated go() may still be blocked on
+      // the limit), then every task they registered; loop because a
+      // launch completing can register a task after the snapshot.
+      for (;;) {
+        await Promise.allSettled([...this.launches, ...this.tasks]);
+        // A launch that was blocked on the limit registers its
+        // task after the snapshot above; only stop when no launch
+        // is pending AND no registered task is still running.
+        if (this.pendingLaunches === 0 && this.running === 0) {
+          break;
+        }
+      }
     } finally {
       // errgroup cancels the derived context when Wait returns, even
       // on success.

@@ -26,6 +26,7 @@ import {
   validateSegment,
   validateUpdate,
 } from "./keys.ts";
+import { requireStore } from "./bucket.ts";
 import {
   errBlobHashMismatch,
   hashCheckedReader,
@@ -70,7 +71,7 @@ export class SourcemapStore {
 
   async exists(ctx: AbortSignal, appId: string, hash: string): Promise<boolean> {
     const key = this.key(appId, hash);
-    return (this.objectStore as Store).exists(ctx, key);
+    return requireStore(this.objectStore, "SourcemapStore").exists(ctx, key);
   }
 
   // Get returns nil, nil when the store holds no map with that hash.
@@ -80,7 +81,7 @@ export class SourcemapStore {
     hash: string,
   ): Promise<BucketFile | null> {
     const key = this.key(appId, hash);
-    return (this.objectStore as Store).get(ctx, key);
+    return requireStore(this.objectStore, "SourcemapStore").get(ctx, key);
   }
 
   async indexExists(
@@ -89,7 +90,7 @@ export class SourcemapStore {
     hash: string,
   ): Promise<boolean> {
     const key = this.indexKey(appId, hash);
-    return (this.objectStore as Store).exists(ctx, key);
+    return requireStore(this.objectStore, "SourcemapStore").exists(ctx, key);
   }
 
   // GetIndex returns nil, nil when the map has no index yet.
@@ -99,7 +100,7 @@ export class SourcemapStore {
     hash: string,
   ): Promise<BucketFile | null> {
     const key = this.indexKey(appId, hash);
-    return (this.objectStore as Store).get(ctx, key);
+    return requireStore(this.objectStore, "SourcemapStore").get(ctx, key);
   }
 
   async putIndex(
@@ -109,7 +110,7 @@ export class SourcemapStore {
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
     const key = this.indexKey(appId, hash);
-    await (this.objectStore as Store).put(ctx, key, body);
+    await requireStore(this.objectStore, "SourcemapStore").put(ctx, key, body);
   }
 
   // Put stores a source map, refusing bytes that do not hash to hash.
@@ -120,7 +121,7 @@ export class SourcemapStore {
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
     const key = this.key(appId, hash);
-    await (this.objectStore as Store).put(ctx, key, hashCheckedReader(body, hash));
+    await requireStore(this.objectStore, "SourcemapStore").put(ctx, key, hashCheckedReader(body, hash));
   }
 
   stagedKey(update: Update, hash: string): string {
@@ -156,7 +157,7 @@ export class SourcemapStore {
     }
     return presignUpload(
       ctx,
-      this.objectStore as Store,
+      requireStore(this.objectStore, "SourcemapStore"),
       this.localUploads,
       update.appId,
       update.branch,
@@ -168,11 +169,11 @@ export class SourcemapStore {
     const key = this.key(update.appId, hash);
     const staged = this.stagedKey(update, hash);
     try {
-      await promoteUpload(ctx, this.objectStore as Store, staged, key, hash);
+      await promoteUpload(ctx, requireStore(this.objectStore, "SourcemapStore"), staged, key, hash);
     } catch (err) {
       if (errorsIs(err, errBlobHashMismatch)) {
         try {
-          await (this.objectStore as Store).delete(ctx, staged);
+          await requireStore(this.objectStore, "SourcemapStore").delete(ctx, staged);
         } catch {
           // Go discards the delete error.
         }
@@ -180,7 +181,7 @@ export class SourcemapStore {
       throw err;
     }
     try {
-      await (this.objectStore as Store).delete(ctx, staged);
+      await requireStore(this.objectStore, "SourcemapStore").delete(ctx, staged);
     } catch {
       // Go discards the delete error.
     }

@@ -8,8 +8,9 @@ import type { AppConfig } from "../../config/apps.ts";
 import { mainSigningKeyId } from "../../config/apps.ts";
 import { configLogger, getEnv } from "../../config/config.ts";
 import { base64StdDecode } from "../gostd/encoding_base64.ts";
-import { sprintf } from "../gostd/fmt.ts";
+import { errorf, sprintf } from "../gostd/fmt.ts";
 import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
+import { errorsIs, PortError } from "../types/errors.ts";
 import {
   checkSecret as awsCheckSecret,
   fetchSecret as awsFetchSecret,
@@ -18,10 +19,23 @@ import { readPrivateKey, readPublicKey, readSecret } from "./signing_keys.ts";
 
 export interface KeyStoreDeps {
   // os.Open + io.ReadAll for a PEM file. Errors carry Go's os error
-  // text where readPemFile prints them.
+  // text where readPemFile prints them. An error may carry
+  // phase: "open" | "read" to select Go's two messages ("Error
+  // opening key file:" vs "Error reading key file:"); unmarked
+  // errors are reported as opening failures, the first operation.
   readFile?: (path: string) => Promise<Uint8Array>;
   print?: (line: string) => void;
 }
+
+// errKeyStoreConfig marks a deployment misconfiguration (master
+// key sources, AAD inputs) as opposed to a key that simply is not
+// configured or cannot be read. It is a TS hardening identity with
+// no Go sentinel: mainPublicKey/mainPrivateKey rethrow it instead
+// of collapsing it into the empty key Go's error discard produces.
+export const errKeyStoreConfig = new PortError(
+  "key store is misconfigured",
+  { code: "ErrKeyStoreConfig" },
+);
 
 let keyStoreDeps: KeyStoreDeps = {};
 
@@ -47,8 +61,8 @@ function printLine(line: string): void {
 export async function mainPublicKey(app: AppConfig): Promise<string> {
   try {
     return await readPublicKey(app, mainSigningKeyId, readSecret);
-  } catch {
-    return "";
+  } catch (err) {
+    return swallowKeyLoadError(err);
   }
 }
 
@@ -56,9 +70,24 @@ export async function mainPublicKey(app: AppConfig): Promise<string> {
 export async function mainPrivateKey(app: AppConfig): Promise<string> {
   try {
     return await readPrivateKey(app, mainSigningKeyId, readSecret);
-  } catch {
+  } catch (err) {
+    return swallowKeyLoadError(err);
+  }
+}
+
+// swallowKeyLoadError is Go's discarded ReadPublicKey error, narrowed:
+// an unconfigured or unreadable key (a PortError from the load path)
+// still reads as "", but a misconfiguration (errKeyStoreConfig) and
+// any non-PortError -- a programmer or runtime failure, not a key
+// state -- propagate instead of masquerading as "no key".
+function swallowKeyLoadError(err: unknown): string {
+  if (errorsIs(err, errKeyStoreConfig)) {
+    throw err;
+  }
+  if (err instanceof PortError) {
     return "";
   }
+  throw err;
 }
 
 // AppKeyAAD binds a mode=database sealed key blob to the app id it belongs to
@@ -75,8 +104,25 @@ export async function mainPrivateKey(app: AppConfig): Promise<string> {
 // app id of the row the blob was actually read from, which is what makes the
 // check meaningful. Changing this format invalidates every existing blob.
 export function appKeyAad(appId: string, isPublic: boolean): Uint8Array {
+  assertAadSegment("app id", appId);
   const half = isPublic ? "public" : "private";
   return utf8Bytes(appId + "|" + half);
+}
+
+// assertAadSegment refuses an AAD segment that could forge another
+// segment boundary: the AAD is a "|"-joined string, so an appId or
+// keyId containing "|" would let (app "a|b", main key) and (app
+// "a", key "b") seal under the identical AAD, defeating the
+// binding. Empty segments are refused for the same reason. Valid
+// inputs keep the exact Go byte layout.
+export function assertAadSegment(name: string, value: string): void {
+  if (value === "" || value.includes("|")) {
+    throw errorf(
+      "%w: %s must not be empty or contain '|'",
+      errKeyStoreConfig,
+      name,
+    );
+  }
 }
 
 // ReadDBKeysMasterKey retrieves the 32-byte symmetric master key as raw
@@ -88,25 +134,82 @@ export function appKeyAad(appId: string, isPublic: boolean): Uint8Array {
 // returns the raw bytes in a string, which a JS string cannot hold.
 export async function readDbKeysMasterKey(): Promise<Uint8Array> {
   const secretId = getEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID");
+  const b64Env = getEnv("DB_KEYS_MASTER_KEY_B64");
+  assertSingleMasterKeySource(secretId, b64Env);
   if (secretId !== "") {
     const b64Secret = await awsFetchSecret(secretId);
     if (b64Secret === "") {
       return new Uint8Array(0);
     }
-    return decodeB64Bytes(b64Secret);
+    return decodeMasterKey(b64Secret, "AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID secret");
   }
-  const b64Env = getEnv("DB_KEYS_MASTER_KEY_B64");
   if (b64Env !== "") {
-    return decodeB64Bytes(b64Env);
+    return decodeMasterKey(b64Env, "DB_KEYS_MASTER_KEY_B64");
   }
   return new Uint8Array(0);
 }
 
+// checkDbKeysMasterKey pre-validates the configured master key so a
+// misconfiguration fails at boot instead of at first seal/unseal:
+// both sources set is refused, and a configured value must decode
+// to exactly 32 bytes. An AWSSM secret that cannot be fetched right
+// now is not a boot failure (awsCheckSecret already distinguishes
+// a transient outage); the read path still fails closed on it.
 export async function checkDbKeysMasterKey(): Promise<void> {
   const secretId = getEnv("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID");
+  const b64Env = getEnv("DB_KEYS_MASTER_KEY_B64");
+  assertSingleMasterKeySource(secretId, b64Env);
+  if (b64Env !== "") {
+    decodeMasterKey(b64Env, "DB_KEYS_MASTER_KEY_B64");
+    return;
+  }
   if (secretId !== "") {
     await awsCheckSecret(secretId);
+    const b64Secret = await awsFetchSecret(secretId);
+    if (b64Secret !== "") {
+      decodeMasterKey(b64Secret, "AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID secret");
+    }
   }
+}
+
+// assertSingleMasterKeySource refuses the ambiguous deployment
+// where both master-key sources are set (divergence from Go, which
+// silently prefers AWSSM): sealed blobs give no hint which source
+// sealed them, so picking one silently risks unsealing with the
+// wrong key -- or sealing new keys under a source a later cleanup
+// removes.
+function assertSingleMasterKeySource(secretId: string, b64Env: string): void {
+  if (secretId !== "" && b64Env !== "") {
+    throw errorf(
+      "%w: both AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID and DB_KEYS_MASTER_KEY_B64 are set; configure exactly one master key source",
+      errKeyStoreConfig,
+    );
+  }
+}
+
+// decodeMasterKey is decodeB64Bytes with the master key's contract
+// enforced: valid standard base64 decoding to exactly 32 bytes.
+// The value itself is never included in the error.
+function decodeMasterKey(b64: string, source: string): Uint8Array {
+  let decoded: Uint8Array;
+  try {
+    decoded = base64StdDecode(b64);
+  } catch {
+    throw errorf(
+      "%w: %s is not valid base64",
+      errKeyStoreConfig,
+      source,
+    );
+  }
+  if (decoded.length !== 32) {
+    throw errorf(
+      "%w: %s must decode to a 32-byte master key, got %d bytes",
+      errKeyStoreConfig,
+      source,
+      decoded.length,
+    );
+  }
+  return decoded;
 }
 
 // GetPrivateCloudfrontKey is deployment-global (one CDN per server) so it
@@ -208,9 +311,14 @@ export async function readPemFile(path: string): Promise<string> {
   try {
     content = await readFile(path);
   } catch (err) {
+    // Go distinguishes the os.Open failure from the io.ReadAll
+    // failure; the seam marks the phase when it knows it.
+    const phase = (err as { phase?: unknown } | null)?.phase;
     printLine(
       sprintf(
-        "Error opening key file: %v",
+        phase === "read"
+          ? "Error reading key file: %v"
+          : "Error opening key file: %v",
         err instanceof Error ? err.message : String(err),
       ),
     );

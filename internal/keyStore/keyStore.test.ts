@@ -23,13 +23,16 @@ import { utf8Bytes } from "../gostd/strings.ts";
 import { errorsIs } from "../types/errors.ts";
 import {
   appKeyAad,
+  checkDbKeysMasterKey,
   decodeB64,
+  errKeyStoreConfig,
   getPrivateCloudfrontKey,
   hasPrivateCloudfrontKey,
   initKeyStoreDeps,
   mainPrivateKey,
   mainPublicKey,
   readDbKeysMasterKey,
+  readPemFile,
   resetKeyStoreDepsForTest,
 } from "./keyStore.ts";
 import {
@@ -278,6 +281,141 @@ test("decodeB64 and readableSecret fail closed without leaking values", () => {
       () => readableSecret("name", "value", new Error("down")),
       /secret "name" could not be read/,
     );
+  } finally {
+    teardown();
+  }
+});
+
+test("master key pre-validation: decode, length, single source", async () => {
+  setup({ DB_KEYS_MASTER_KEY_B64: "!!!not-base64!!!" });
+  try {
+    await assert.rejects(
+      () => checkDbKeysMasterKey(),
+      (err: unknown) => errorsIs(err, errKeyStoreConfig),
+    );
+    await assert.rejects(
+      () => readDbKeysMasterKey(),
+      (err: unknown) => errorsIs(err, errKeyStoreConfig),
+    );
+  } finally {
+    teardown();
+  }
+
+  setup({
+    DB_KEYS_MASTER_KEY_B64: base64StdEncode(new Uint8Array(16).fill(1)),
+  });
+  try {
+    await assert.rejects(
+      () => checkDbKeysMasterKey(),
+      /must decode to a 32-byte master key, got 16 bytes/,
+    );
+  } finally {
+    teardown();
+  }
+
+  // Both sources set is refused before either is read.
+  setup({
+    DB_KEYS_MASTER_KEY_B64: masterKeyB64,
+    AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID: "master-secret",
+  });
+  try {
+    await assert.rejects(
+      () => checkDbKeysMasterKey(),
+      /exactly one master key source/,
+    );
+    await assert.rejects(
+      () => readDbKeysMasterKey(),
+      /exactly one master key source/,
+    );
+  } finally {
+    teardown();
+  }
+
+  setup({ DB_KEYS_MASTER_KEY_B64: masterKeyB64 });
+  try {
+    await checkDbKeysMasterKey();
+    assert.deepEqual(await readDbKeysMasterKey(), masterKey);
+  } finally {
+    teardown();
+  }
+
+  // Neither source: check passes, read is empty (Go contract).
+  setup();
+  try {
+    await checkDbKeysMasterKey();
+    assert.deepEqual(await readDbKeysMasterKey(), new Uint8Array(0));
+  } finally {
+    teardown();
+  }
+});
+
+test("AAD segments cannot forge a boundary, misconfiguration is not swallowed", async () => {
+  setup({ DB_KEYS_MASTER_KEY_B64: masterKeyB64 });
+  try {
+    assert.throws(() => appKeyAad("a|b", true), /must not be empty or contain/);
+    assert.throws(() => appKeyAad("", true), /must not be empty or contain/);
+    assert.throws(
+      () => sealedKeyAad("app-1", "key|2", true),
+      /must not be empty or contain/,
+    );
+    assert.throws(
+      () => sealedKeyAad("a|b", "main", true),
+      /must not be empty or contain/,
+    );
+    await assert.rejects(
+      () => sealKeyPair("a|b", "main", "pub", "priv"),
+      (err: unknown) => errorsIs(err, errKeyStoreConfig),
+    );
+    // mainPublicKey rethrows misconfiguration instead of "".
+    const sealed = await sealKeyPair("app-1", "main", "db-public", "db-private");
+    const pipeApp = appWithKeys("a|b", sealed);
+    await assert.rejects(
+      () => mainPublicKey(pipeApp),
+      (err: unknown) => errorsIs(err, errKeyStoreConfig),
+    );
+    // Both master sources set: also rethrown, not "".
+    env.set("AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID", "master-secret");
+    const app = appWithKeys("app-1", sealed);
+    await assert.rejects(
+      () => mainPrivateKey(app),
+      (err: unknown) => errorsIs(err, errKeyStoreConfig),
+    );
+  } finally {
+    teardown();
+  }
+});
+
+test("readPemFile distinguishes open and read failures", async () => {
+  setup();
+  try {
+    const lines: string[] = [];
+    initKeyStoreDeps({
+      readFile: async (path) => {
+        const err = new Error(`read ${path}: input/output error`) as Error & {
+          phase?: string;
+        };
+        err.phase = "read";
+        throw err;
+      },
+      print: (line) => lines.push(line),
+    });
+    assert.equal(await readPemFile("/keys/public.pem"), "");
+    assert.deepEqual(lines, [
+      "Error reading key file: read /keys/public.pem: input/output error",
+    ]);
+
+    lines.length = 0;
+    initKeyStoreDeps({
+      readFile: async (path) => {
+        throw new Error(`open ${path}: no such file or directory`);
+      },
+      print: (line) => lines.push(line),
+    });
+    assert.equal(await readPemFile("/keys/public.pem"), "");
+    assert.deepEqual(lines, [
+      "Error opening key file: open /keys/public.pem: no such file or directory",
+    ]);
+    assert.equal(await readPemFile(""), "");
   } finally {
     teardown();
   }

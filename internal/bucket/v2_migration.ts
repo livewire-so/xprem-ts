@@ -6,7 +6,14 @@ import { filepathJoin } from "../gostd/path_filepath.ts";
 import { atoi } from "../gostd/strconv.ts";
 import type { Store } from "../objectstore/store.ts";
 import { PortError } from "../types/errors.ts";
-import { bucketMigrationFs, ErrGroup, type Bucket, type MigrationFs } from "./bucket.ts";
+import {
+  bucketMigrationFs,
+  ErrGroup,
+  requireObjectStore,
+  type Bucket,
+  type MigrationFs,
+} from "./bucket.ts";
+import { validateSegment } from "./keys.ts";
 
 // ErrAppIdCollidesWithV1Branch refuses a re-path that would nest a v1
 // branch named like the app under itself.
@@ -64,11 +71,15 @@ export async function moveRootEntriesUnder(
   ctx: AbortSignal,
   appId: string,
 ): Promise<void> {
+  // The appId becomes a directory/prefix segment: validate it here
+  // (hardening; Go relies on the caller) so "../x" or "a/b" can
+  // never re-path entries outside the bucket root.
+  validateSegment("appId", appId);
   if (bucket.localRoot !== "") {
     await moveLocalRootEntriesUnder(bucket.localRoot, appId);
     return;
   }
-  await moveRootKeysUnder(ctx, bucket.objectStore as Store, appId);
+  await moveRootKeysUnder(ctx, requireObjectStore(bucket), appId);
 }
 
 function requireMigrationFs(): MigrationFs {
@@ -89,6 +100,7 @@ export async function moveLocalRootEntriesUnder(
   root: string,
   appId: string,
 ): Promise<void> {
+  validateSegment("appId", appId);
   const fs = requireMigrationFs();
   let entries: Array<{ name: string; isDir: boolean }>;
   try {
@@ -181,6 +193,7 @@ export async function moveRootKeysUnder(
   objectStore: Store,
   appId: string,
 ): Promise<void> {
+  validateSegment("appId", appId);
   const appPrefix = appId + "/";
 
   let nested: string[];

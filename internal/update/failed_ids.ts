@@ -1,6 +1,13 @@
 // Port of internal/update/failed_ids.go.
 
-import { byteLength, trimLeft, trimRight, trimSpace } from "../gostd/strings.ts";
+import {
+  byteLength,
+  stringFromUtf8,
+  trimLeft,
+  trimRight,
+  trimSpace,
+  utf8Bytes,
+} from "../gostd/strings.ts";
 
 // maxFailedUpdateIDs matches the cap expo-updates applies on its side
 // (SELECT ... WHERE failed_launch_count > 0 ORDER BY commit_time DESC LIMIT 5).
@@ -16,8 +23,22 @@ export const maxFailedUpdateIdsRaw = 512;
 // form, as Go implements it), and 32-char raw hex. Hex is
 // case-insensitive; hyphen positions are checked, nothing else.
 export function parseUuid(value: string): string | null {
+  // google/uuid.Parse measures and slices BYTES. Every accepted
+  // form is pure ASCII, so any non-ASCII byte rejects outright --
+  // slicing the JS string by characters instead would let a
+  // multi-byte first character satisfy the 38-byte braced form
+  // ("é" + canonical UUID is 38 bytes) that Go rejects.
+  let bytes: number;
+  try {
+    bytes = byteLength(value);
+  } catch {
+    return null;
+  }
+  if (bytes !== value.length) {
+    return null;
+  }
   let s = value;
-  switch (byteLength(s)) {
+  switch (bytes) {
     case 36:
       break;
     case 36 + 9:
@@ -62,14 +83,24 @@ export function parseFailedUpdateIds(raw: string): string[] | null {
   // Bound the input before splitting it: the cap below stops at five VALID
   // entries, so a header of nothing but invalid ones is walked in full, and Go
   // accepts request headers up to 1 MiB. Five quoted UUIDs fit in ~200 bytes.
-  // Go slices bytes; a multi-byte rune straddling the bound is cut, and
-  // the entry it belonged to then fails UUID parsing either way.
-  let bounded = raw;
-  if (byteLength(bounded) > maxFailedUpdateIdsRaw) {
-    bounded = bounded.slice(0, maxFailedUpdateIdsRaw);
-    while (byteLength(bounded) > maxFailedUpdateIdsRaw) {
-      bounded = bounded.slice(0, -1);
-    }
+  // Go slices raw[:512] BYTES: a multi-byte rune straddling the
+  // bound is cut mid-rune, and the entry it belonged to then fails
+  // UUID parsing. Truncating by characters (or trimming characters
+  // until the byte count fits) would keep entries Go never reaches
+  // when multi-byte filler precedes them, so the bound is applied
+  // to the encoded bytes and decoded Go-style (invalid bytes become
+  // U+FFFD, which no UUID form accepts).
+  let bounded: string;
+  try {
+    const encoded = utf8Bytes(raw);
+    bounded =
+      encoded.length > maxFailedUpdateIdsRaw
+        ? stringFromUtf8(encoded.subarray(0, maxFailedUpdateIdsRaw))
+        : raw;
+  } catch {
+    // A lone surrogate cannot be a Go header byte string; drop the
+    // header rather than throw on a client-supplied value.
+    return null;
   }
   const ids: string[] = [];
   const seen = new Set<string>();

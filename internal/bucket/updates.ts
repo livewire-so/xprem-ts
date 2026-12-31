@@ -17,6 +17,7 @@ import {
   bucketNumCpu,
   copyObject,
   ErrGroup,
+  requireStore,
 } from "./bucket.ts";
 import {
   reservedBranchName,
@@ -53,7 +54,7 @@ export class UpdateStore {
   // their level are not branches.
   async branches(ctx: AbortSignal, appId: string): Promise<string[] | null> {
     validateSegment("appId", appId);
-    const names = await (this.objectStore as Store).listPrefixes(ctx, appId + "/");
+    const names = await requireStore(this.objectStore, "UpdateStore").listPrefixes(ctx, appId + "/");
     if (names === null) {
       return null;
     }
@@ -77,17 +78,17 @@ export class UpdateStore {
     validateBranch(branch);
     const branchPrefix = appId + "/" + branch + "/";
     const runtimeVersions =
-      (await (this.objectStore as Store).listPrefixes(ctx, branchPrefix)) ?? [];
+      (await requireStore(this.objectStore, "UpdateStore").listPrefixes(ctx, branchPrefix)) ?? [];
     let stats: RuntimeVersionWithStats[] | null = null;
     for (const runtimeVersion of runtimeVersions) {
       const updates =
-        (await (this.objectStore as Store).listPrefixes(
+        (await requireStore(this.objectStore, "UpdateStore").listPrefixes(
           ctx,
           branchPrefix + runtimeVersion + "/",
         )) ?? [];
       const timestamps: bigint[] = [];
       for (const updateId of updates) {
-        const checked = await (this.objectStore as Store).exists(
+        const checked = await requireStore(this.objectStore, "UpdateStore").exists(
           ctx,
           updatePrefix(appId, branch, runtimeVersion, updateId) + ".check",
         );
@@ -116,7 +117,9 @@ export class UpdateStore {
           lastUpdatedAt: formatRFC3339(
             normalizeTimestamp(timestamps[timestamps.length - 1]),
           ),
-          numberOfUpdates: timestamps.length,
+          // types.RuntimeVersionWithStats.numberOfUpdates is a Go
+          // int: bigint in TS, never a JS number.
+          numberOfUpdates: BigInt(timestamps.length),
         }),
       );
     }
@@ -133,7 +136,7 @@ export class UpdateStore {
     validateBranch(branch);
     validateSegment("runtimeVersion", runtimeVersion);
     const names =
-      (await (this.objectStore as Store).listPrefixes(
+      (await requireStore(this.objectStore, "UpdateStore").listPrefixes(
         ctx,
         appId + "/" + branch + "/" + runtimeVersion + "/",
       )) ?? [];
@@ -168,7 +171,7 @@ export class UpdateStore {
     path: string,
   ): Promise<BucketFile | null> {
     const key = updateFileKey(update, path);
-    return (this.objectStore as Store).get(ctx, key);
+    return requireStore(this.objectStore, "UpdateStore").get(ctx, key);
   }
 
   async putFile(
@@ -178,7 +181,7 @@ export class UpdateStore {
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
     const key = updateFileKey(update, path);
-    await (this.objectStore as Store).put(ctx, key, body);
+    await requireStore(this.objectStore, "UpdateStore").put(ctx, key, body);
   }
 
   async presignPut(
@@ -195,7 +198,7 @@ export class UpdateStore {
     );
     return presignUpload(
       ctx,
-      this.objectStore as Store,
+      requireStore(this.objectStore, "UpdateStore"),
       this.localUploads,
       appId,
       branch,
@@ -207,18 +210,18 @@ export class UpdateStore {
   async acceptUploads(ctx: AbortSignal, update: Update): Promise<void> {
     for (const name of uploadedConfigFiles) {
       const staged = stagedUploadKey(update, name);
-      const exists = await (this.objectStore as Store).exists(ctx, staged);
+      const exists = await requireStore(this.objectStore, "UpdateStore").exists(ctx, staged);
       if (!exists) {
         continue;
       }
       const key = updateFileKey(update, name);
-      await copyObject(ctx, this.objectStore as Store, staged, key);
+      await copyObject(ctx, requireStore(this.objectStore, "UpdateStore"), staged, key);
     }
   }
 
   async discardUploads(ctx: AbortSignal, update: Update): Promise<void> {
     validateUpdate(update);
-    await (this.objectStore as Store).deletePrefix(
+    await requireStore(this.objectStore, "UpdateStore").deletePrefix(
       ctx,
       updatePrefix(update.appId, update.branch, update.runtimeVersion, update.updateId) +
         uploadsDir +
@@ -234,7 +237,7 @@ export class UpdateStore {
     updateId: string,
   ): Promise<void> {
     validateUpdateRef(appId, branch, runtimeVersion, updateId);
-    await (this.objectStore as Store).deletePrefix(
+    await requireStore(this.objectStore, "UpdateStore").deletePrefix(
       ctx,
       updatePrefix(appId, branch, runtimeVersion, updateId),
     );
@@ -271,7 +274,7 @@ export class UpdateStore {
     );
 
     const group = new ErrGroup(ctx);
-    const keys = (await (this.objectStore as Store).list(ctx, sourcePrefix)) ?? [];
+    const keys = (await requireStore(this.objectStore, "UpdateStore").list(ctx, sourcePrefix)) ?? [];
     group.setLimit(bucketNumCpu());
     for (const key of keys) {
       const relative = key.startsWith(sourcePrefix)
@@ -285,7 +288,7 @@ export class UpdateStore {
         continue;
       }
       await group.go(async (groupCtx) => {
-        await copyObject(groupCtx, this.objectStore as Store, key, targetPrefix + relative);
+        await copyObject(groupCtx, requireStore(this.objectStore, "UpdateStore"), key, targetPrefix + relative);
       });
     }
     await group.wait();

@@ -30,6 +30,18 @@ test("assetContentType", () => {
     { name: "svg", ext: "svg", isLaunchAsset: false, want: "image/svg+xml" },
     { name: "mp4", ext: "mp4", isLaunchAsset: false, want: "video/mp4" },
     { name: "webm keeps Go's builtin audio type", ext: "webm", isLaunchAsset: false, want: "audio/webm" },
+    // Debian mime.types snapshot rows.
+    { name: "m4v", ext: "m4v", isLaunchAsset: false, want: "video/mp4" },
+    { name: "3gp", ext: "3gp", isLaunchAsset: false, want: "video/3gpp" },
+    { name: "jxl", ext: "jxl", isLaunchAsset: false, want: "image/jxl" },
+    { name: "cur", ext: "cur", isLaunchAsset: false, want: "image/x-win-bitmap" },
+    { name: "mkv", ext: "mkv", isLaunchAsset: false, want: "video/x-matroska" },
+    { name: "avi", ext: "avi", isLaunchAsset: false, want: "video/vnd.avi" },
+    { name: "mov", ext: "mov", isLaunchAsset: false, want: "video/quicktime" },
+    { name: "glb", ext: "glb", isLaunchAsset: false, want: "model/gltf-binary" },
+    { name: "epub", ext: "epub", isLaunchAsset: false, want: "application/epub+zip" },
+    // Host-accident mappings are not pinned (recorded divergence).
+    { name: "ts is not the linguist accident", ext: "ts", isLaunchAsset: false, want: "application/octet-stream" },
     // An empty type would go on the wire as an empty Content-Type header.
     { name: "an unknown extension still names something", ext: "wat", isLaunchAsset: false, want: "application/octet-stream" },
     { name: "no extension still names something", ext: "", isLaunchAsset: false, want: "application/octet-stream" },

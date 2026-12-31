@@ -17,18 +17,23 @@ import {
 import { errorsIs } from "../types/errors.ts";
 import { FakeClock } from "../types/clock.ts";
 import { Update } from "../types/types.ts";
-import { UploadRequest, type Store } from "../objectstore/store.ts";
+import { generateJWTToken } from "../crypto/jwt.ts";
+import {
+  UploadRequest,
+  type BucketFile as StoreBucketFile,
+  type Store,
+} from "../objectstore/store.ts";
 import {
   Bucket,
   ErrGroup,
   bytesReader,
-  getBucket,
   initBucketDeps,
   open as openBucket,
   readAllBytes,
   requestUploadUrlsForFileUpdates,
   resetBucketDepsForTest,
   resetBucketInstance,
+  setBucketInstanceForTest,
   stringReader,
   UploadFile,
   type MigrationFs,
@@ -45,7 +50,10 @@ import {
   hashCheckedReader,
   joinUrlPath,
   localUploadTokenHeader,
+  mintUploadToken,
+  presignUpload,
   promoteUpload,
+  redactUrlUserinfo,
   resolveUploadTokenBranch,
   validateUploadToken,
 } from "./upload.ts";
@@ -70,10 +78,22 @@ class FakeStore implements Store {
   async exists(_ctx: AbortSignal, key: string): Promise<boolean> {
     return this.objects.has(key);
   }
-  async get(_ctx: AbortSignal, key: string) {
+  async get(
+    _ctx: AbortSignal,
+    key: string,
+  ): Promise<StoreBucketFile | null> {
     const found = this.objects.get(key);
     if (found === undefined) return null;
-    return { reader: bytesReader(found.bytes), createdAt: found.createdAt };
+    // The Store seam shape (non-null reader + close); types.BucketFile
+    // is the owned type integration converges on (bucket.ts header).
+    const reader = bytesReader(found.bytes);
+    return {
+      reader,
+      createdAt: found.createdAt,
+      close: async () => {
+        await reader.cancel().catch(() => {});
+      },
+    };
   }
   async put(_ctx: AbortSignal, key: string, body: ReadableStream<Uint8Array>) {
     const bytes = await readAllBytes(body);
@@ -147,6 +167,21 @@ function teardown(): void {
   resetConfigForTest();
 }
 
+// installFakeBucket wires a Bucket over a FakeStore as the process
+// instance, so global-bucket entry points run against the fake
+// harness instead of the local filesystem store.
+function installFakeBucket(store: FakeStore, localUploads = true): Bucket {
+  const bucket = new Bucket({
+    objectStore: store,
+    blobStore: new BlobStore({ objectStore: store, localUploads }),
+    updateStore: new UpdateStore({ objectStore: store, localUploads }),
+    patchStore: new PatchStore({ objectStore: store }),
+    instanceStore: new InstanceStore({ objectStore: store }),
+  });
+  setBucketInstanceForTest(bucket);
+  return bucket;
+}
+
 function makeUpdate(partial: Partial<Update> = {}): Update {
   return new Update({
     appId: "app-1",
@@ -174,6 +209,75 @@ test("joinUrlPath matches url.JoinPath golden vectors", () => {
     joinUrlPath("/a b/", "app-1", "uploadLocalFile"),
     "/a%20b/app-1/uploadLocalFile",
   );
+  // Element special characters, golden from Go url.JoinPath: the
+  // element is escaped once here, then again by the caller that
+  // assigns the result to URL.Path (presign test below).
+  const elemCases: Array<[string, string]> = [
+    ["a b", "/sub/a%20b/uploadLocalFile"],
+    ["a%20b", "/sub/a%20b/uploadLocalFile"],
+    ["a?b", "/sub/a%3Fb/uploadLocalFile"],
+    ["a#b", "/sub/a%23b/uploadLocalFile"],
+    ["a%2Fb", "/sub/a%2Fb/uploadLocalFile"],
+    ["a+b", "/sub/a+b/uploadLocalFile"],
+    ["a;b", "/sub/a;b/uploadLocalFile"],
+    ["a:b", "/sub/a:b/uploadLocalFile"],
+    ["a@b", "/sub/a@b/uploadLocalFile"],
+    ["a&b", "/sub/a&b/uploadLocalFile"],
+    ["a=b", "/sub/a=b/uploadLocalFile"],
+  ];
+  for (const [elem, want] of elemCases) {
+    assert.equal(joinUrlPath("/sub", elem, "uploadLocalFile"), want, elem);
+  }
+  assert.throws(
+    () => joinUrlPath("/sub", "%zz", "uploadLocalFile"),
+    /invalid URL escape "%zz"/,
+  );
+});
+
+test("presignUpload double-escapes, keeps ForceQuery, redacts userinfo errors", async () => {
+  const store = new FakeStore();
+  const cases: Array<[string, string, string]> = [
+    // [BASE_URL, appId, want URL] -- golden from Go presignUpload.
+    ["http://localhost:3000", "app-1", "http://localhost:3000/app-1/uploadLocalFile"],
+    ["http://localhost:3000/a b/", "app-1", "http://localhost:3000/a%2520b/app-1/uploadLocalFile"],
+    ["http://localhost:3000/a%20b/", "app-1", "http://localhost:3000/a%2520b/app-1/uploadLocalFile"],
+    ["http://localhost:3000/sub?", "app-1", "http://localhost:3000/sub/app-1/uploadLocalFile?"],
+    ["http://localhost:3000/sub?x=1#frag", "app-1", "http://localhost:3000/sub/app-1/uploadLocalFile"],
+    ["http://localhost:3000/sub", "a b", "http://localhost:3000/sub/a%2520b/uploadLocalFile"],
+    ["http://localhost:3000/sub", "a?b", "http://localhost:3000/sub/a%253Fb/uploadLocalFile"],
+    ["http://localhost:3000/sub", "a#b", "http://localhost:3000/sub/a%2523b/uploadLocalFile"],
+    ["http://localhost:3000/sub", "a%2Fb", "http://localhost:3000/sub/a%252Fb/uploadLocalFile"],
+  ];
+  for (const [baseUrl, appId, want] of cases) {
+    setup({ BASE_URL: baseUrl });
+    try {
+      const req = await presignUpload(ctx, store, true, appId, "main", "k");
+      assert.equal(req.url, want, `${baseUrl} ${appId}`);
+    } finally {
+      teardown();
+    }
+  }
+  // A BASE_URL password never reaches the error text or its causes.
+  setup({ BASE_URL: "http://user:secretpass@localhost:3000/%zz" });
+  try {
+    await assert.rejects(
+      () => presignUpload(ctx, store, true, "app-1", "main", "k"),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.message.includes("secretpass"), false, err.message);
+        assert.match(err.message, /invalid base URL/);
+        assert.match(err.message, /\*\*\*@/);
+        return true;
+      },
+    );
+  } finally {
+    teardown();
+  }
+  assert.equal(
+    redactUrlUserinfo("https://user:pass@example.com/x"),
+    "https://***@example.com/x",
+  );
+  assert.equal(redactUrlUserinfo("https://example.com/x"), "https://example.com/x");
 });
 
 test("blob store cloud presign stages, promote stores, mismatch keeps staged", async () => {
@@ -227,9 +331,10 @@ test("blob store cloud presign stages, promote stores, mismatch keeps staged", a
   }
 });
 
-test("promoteUpload copy failure with final present succeeds, else missing", async () => {
+test("promoteUpload already-stored shortcut is hash-verified, not exists-only", async () => {
   setup();
   try {
+    // Concurrent promote stored the right bytes: success.
     const store = new FakeStore();
     store.seed(`app-1/cas/${testBlobHash}`, "hello");
     store.failCopy = true;
@@ -240,6 +345,23 @@ test("promoteUpload copy failure with final present succeeds, else missing", asy
       `app-1/cas/${testBlobHash}`,
       testBlobHash,
     );
+    // Wrong bytes planted at the content address do NOT pass by
+    // existence (M1 divergence from Go's exists-only shortcut).
+    const planted = new FakeStore();
+    planted.seed(`app-1/cas/${testBlobHash}`, "tampered");
+    planted.failCopy = true;
+    await assert.rejects(
+      () =>
+        promoteUpload(
+          ctx,
+          planted,
+          `app-1/main/1.0.0/1/.uploads/${testBlobHash}`,
+          `app-1/cas/${testBlobHash}`,
+          testBlobHash,
+        ),
+      (err: unknown) => errorsIs(err, errBlobHashMismatch),
+    );
+    // Nothing stored anywhere: ErrUploadMissing.
     const store2 = new FakeStore();
     store2.failCopy = true;
     await assert.rejects(
@@ -253,13 +375,31 @@ test("promoteUpload copy failure with final present succeeds, else missing", asy
 });
 
 test("hashCheckedReader errors at EOF on mismatch only", async () => {
-  const good = hashCheckedReader(stringReader("hello"), testBlobHash);
+  const goodBody = stringReader("hello");
+  const good = hashCheckedReader(goodBody, testBlobHash);
   assert.equal(dec.decode(await readAllBytes(good)), "hello");
-  const bad = hashCheckedReader(stringReader("tampered"), testBlobHash);
+  assert.equal(goodBody.locked, false, "the internal lock is released at EOF");
+  const badBody = stringReader("tampered");
+  const bad = hashCheckedReader(badBody, testBlobHash);
   await assert.rejects(
     () => readAllBytes(bad),
     (err: unknown) => errorsIs(err, errBlobHashMismatch),
   );
+  assert.equal(badBody.locked, false, "the internal lock is released on mismatch");
+
+  // Cancelling the checked stream cancels the underlying source
+  // and releases the lock, so no descriptor leaks.
+  let sourceCancelled = false;
+  const source = new ReadableStream<Uint8Array>({
+    pull() {},
+    cancel() {
+      sourceCancelled = true;
+    },
+  });
+  const checked = hashCheckedReader(source, testBlobHash);
+  await checked.cancel();
+  assert.equal(sourceCancelled, true);
+  assert.equal(source.locked, false);
 });
 
 test("local presign token is pinned to one key, app, and branch", async () => {
@@ -302,10 +442,7 @@ test("local presign token is pinned to one key, app, and branch", async () => {
 test("requestUploadUrlsForFileUpdates routes and deduplicates", async () => {
   setup();
   try {
-    const dir = mkdtempSync(join(tmpdir(), "bucket-test-"));
-    setup({ LOCAL_BUCKET_BASE_PATH: dir });
-    const bucket = getBucket();
-    assert.notEqual(bucket, null);
+    installFakeBucket(new FakeStore());
     const requests = await requestUploadUrlsForFileUpdates(
       ctx, "app-1", "main", "1.0.0", "17000000000001", [
       new UploadFile({ name: "metadata.json", hash: testBlobHash, inUpdateFolder: true }),
@@ -326,21 +463,43 @@ test("requestUploadUrlsForFileUpdates routes and deduplicates", async () => {
   }
 });
 
-test("handleUpload hash-verifies blob keys and stores other keys unchecked", async () => {
+test("handleUpload hash-verifies blob and sourcemap keys, stores other keys unchecked", async () => {
   setup();
   try {
-    const dir = mkdtempSync(join(tmpdir(), "bucket-test-"));
-    setup({ LOCAL_BUCKET_BASE_PATH: dir });
-    const bucket = getBucket() as Bucket;
+    const store = new FakeStore();
+    installFakeBucket(store);
     await handleUpload(ctx, "app-1", `app-1/cas/${testBlobHash}`, stringReader("hello"));
-    assert.equal(
-      await bucket.objectStore?.exists(ctx, `app-1/cas/${testBlobHash}`),
-      true,
-    );
+    assert.equal(store.text(`app-1/cas/${testBlobHash}`), "hello");
     await assert.rejects(
       () => handleUpload(ctx, "app-1", `app-1/cas/${testBlobHash}`, stringReader("tampered")),
       (err: unknown) => errorsIs(err, errBlobHashMismatch),
     );
+    // Source map keys are content-addressed too (M2).
+    await handleUpload(
+      ctx,
+      "app-1",
+      `sourcemaps/app-1/${testBlobHash}.map`,
+      stringReader("hello"),
+    );
+    assert.equal(store.text(`sourcemaps/app-1/${testBlobHash}.map`), "hello");
+    await assert.rejects(
+      () =>
+        handleUpload(
+          ctx,
+          "app-1",
+          `sourcemaps/app-1/${testBlobHash}.map`,
+          stringReader("tampered"),
+        ),
+      (err: unknown) => errorsIs(err, errBlobHashMismatch),
+    );
+    // The .map.idx index is not the map's bytes: unchecked.
+    await handleUpload(
+      ctx,
+      "app-1",
+      `sourcemaps/app-1/${testBlobHash}.map.idx`,
+      stringReader("index-bytes"),
+    );
+    assert.equal(store.text(`sourcemaps/app-1/${testBlobHash}.map.idx`), "index-bytes");
     await handleUpload(
       ctx,
       "app-1",
@@ -348,11 +507,49 @@ test("handleUpload hash-verifies blob keys and stores other keys unchecked", asy
       stringReader("{}"),
     );
     assert.equal(
-      await bucket.objectStore?.exists(
-        ctx,
-        "app-1/main/1.0.0/1/.uploads/metadata.json",
-      ),
-      true,
+      store.text("app-1/main/1.0.0/1/.uploads/metadata.json"),
+      "{}",
+    );
+  } finally {
+    teardown();
+  }
+});
+
+test("missing stores fail closed instead of skipping verification", async () => {
+  setup();
+  try {
+    const update = makeUpdate();
+    await assert.rejects(
+      () => new BlobStore().exists(ctx, "app-1", testBlobHash),
+      /BlobStore has no object store/,
+    );
+    await assert.rejects(
+      () => new UpdateStore().getFile(ctx, update, "metadata.json"),
+      /UpdateStore has no object store/,
+    );
+    // BlobStore.put hash-checks (M2).
+    const store = new FakeStore();
+    const blobs = new BlobStore({ objectStore: store, localUploads: false });
+    await blobs.put(ctx, "app-1", testBlobHash, stringReader("hello"));
+    assert.equal(store.text(`app-1/cas/${testBlobHash}`), "hello");
+    await assert.rejects(
+      () => blobs.put(ctx, "app-1", testBlobHash, stringReader("tampered")),
+      (err: unknown) => errorsIs(err, errBlobHashMismatch),
+    );
+    // A bucket missing a sub-store refuses the whole presign.
+    const bucket = installFakeBucket(new FakeStore());
+    bucket.blobStore = null;
+    await assert.rejects(
+      () =>
+        requestUploadUrlsForFileUpdates(ctx, "app-1", "main", "1.0.0", "17000000000001", [
+          new UploadFile({ name: "assets/icon.png", hash: testBlobHash }),
+        ]),
+      /blob store is not configured/,
+    );
+    bucket.objectStore = null;
+    await assert.rejects(
+      () => handleUpload(ctx, "app-1", "app-1/main/1.0.0/1/x", stringReader("x")),
+      /object store is not configured/,
     );
   } finally {
     teardown();
@@ -377,7 +574,7 @@ test("update store listings, createFrom, accept and discard uploads", async () =
     const versions = await updates.runtimeVersions(ctx, "app-1", "main");
     assert.equal(versions?.length, 2);
     assert.equal(versions?.[0].runtimeVersion, "1.0.0");
-    assert.equal(versions?.[0].numberOfUpdates, 1);
+    assert.equal(versions?.[0].numberOfUpdates, 1n);
     assert.equal(versions?.[0].createdAt, "2023-11-14T22:13:20Z");
     const listed = await updates.list(ctx, "app-1", "main", "1.0.0");
     assert.deepEqual(
@@ -664,4 +861,166 @@ test("ErrGroup limits concurrency and returns the first error", async () => {
   });
   await assert.rejects(() => failing.wait(), /boom/);
   assert.equal(failing.ctx.aborted, true);
+});
+
+test("upload token claim types are enforced like Go struct decode", async () => {
+  setup();
+  try {
+    const base = {
+      sub: "app:app-1",
+      exp: 1700000600,
+      key: `app-1/cas/${testBlobHash}`,
+      action: "uploadLocalFile",
+      appId: "app-1",
+      branch: "main",
+    };
+    const good = await generateJWTToken("test-secret", { ...base, aud: ["x"], iss: "i", jti: "1" });
+    assert.deepEqual(await validateUploadToken(good), [
+      `app-1/cas/${testBlobHash}`,
+      "app-1",
+      "main",
+    ]);
+    const audString = await generateJWTToken("test-secret", { ...base, aud: "x" });
+    await validateUploadToken(audString);
+    for (const [name, claims] of [
+      ["aud number", { ...base, aud: 123 }],
+      ["aud mixed array", { ...base, aud: ["x", 1] }],
+      ["iss number", { ...base, iss: 123 }],
+      ["jti object", { ...base, jti: {} }],
+      ["key number", { ...base, key: 123 }],
+      ["appId number", { ...base, appId: 123 }],
+      ["branch bool", { ...base, branch: true }],
+      ["action array", { ...base, action: [] }],
+      ["sub number", { ...base, sub: 123 }],
+      ["iat string", { ...base, iat: "now" }],
+      ["nbf string", { ...base, nbf: "now" }],
+    ] as const) {
+      const token = await generateJWTToken("test-secret", claims);
+      await assert.rejects(
+        () => validateUploadToken(token),
+        (err: unknown) => err instanceof Error,
+        name,
+      );
+    }
+    // A null claim is Go's no-op decode: absent, then judged as empty.
+    const nullSub = await generateJWTToken("test-secret", { ...base, sub: null });
+    await assert.rejects(() => validateUploadToken(nullSub), /invalid token sub/);
+  } finally {
+    teardown();
+  }
+});
+
+test("stateless empty subject mints nothing and validates nothing", async () => {
+  // No DB_URL: stateless mode, and no Expo token configured, so the
+  // subject cannot be resolved.
+  setup({ DB_URL: "" });
+  try {
+    await assert.rejects(
+      () =>
+        mintUploadToken({
+          key: `app-1/cas/${testBlobHash}`,
+          appId: "app-1",
+          branch: "main",
+        }),
+      /subject for app could not be resolved/,
+    );
+    const base = {
+      exp: 1700000600,
+      key: `app-1/cas/${testBlobHash}`,
+      action: "uploadLocalFile",
+      appId: "app-1",
+      branch: "main",
+    };
+    // No sub at all (omitempty shape) and an explicit empty sub
+    // both fail: "" never equals the unresolved "".
+    for (const claims of [base, { ...base, sub: "" }, { ...base, sub: "someone" }]) {
+      const token = await generateJWTToken("test-secret", claims);
+      await assert.rejects(() => validateUploadToken(token), /invalid token sub/);
+    }
+  } finally {
+    teardown();
+  }
+  // DB mode with no app id also refuses to mint.
+  setup();
+  try {
+    await assert.rejects(
+      () => mintUploadToken({ key: "k", appId: "", branch: "main" }),
+      /without an app id/,
+    );
+  } finally {
+    teardown();
+  }
+});
+
+test("ErrGroup floated go() still drains in wait, misuse throws synchronously", async () => {
+  const group = new ErrGroup(ctx);
+  group.setLimit(1);
+  const ran: number[] = [];
+  // Deliberately floated: wait() must not return before these run.
+  void group.go(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    ran.push(1);
+  });
+  void group.go(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    ran.push(2);
+  });
+  await group.wait();
+  assert.deepEqual(ran, [1, 2]);
+  assert.throws(() => group.go(async () => {}), /go called after wait/);
+
+  const limited = new ErrGroup(ctx);
+  limited.setLimit(2);
+  const pending = limited.go(async () => {});
+  assert.throws(() => limited.setLimit(3), /setLimit called after go/);
+  await pending;
+  await limited.wait();
+
+  // A floated failing task still surfaces through wait().
+  const failing = new ErrGroup(ctx);
+  void failing.go(async () => {
+    throw new Error("floated boom");
+  });
+  await assert.rejects(() => failing.wait(), /floated boom/);
+});
+
+test("v2 migration validates appId and never moves a symlinked branch", async () => {
+  setup();
+  try {
+    const store = new FakeStore();
+    for (const bad of ["../evil", "a/b", "", "..", "a\\b"]) {
+      await assert.rejects(() => moveRootKeysUnder(ctx, store, bad), /invalid appId/);
+      await assert.rejects(
+        () => moveLocalRootEntriesUnder("/root", bad),
+        /invalid appId/,
+      );
+    }
+    // DirEntry semantics: a symlink to a directory reports
+    // isDir=false and stays put even if it looks like a branch.
+    const renamed: string[] = [];
+    const fs: MigrationFs = {
+      readDir: async (path) => {
+        if (path === "/root/app-1") throw new Error("no such directory");
+        if (path === "/root") {
+          return [
+            { name: "linked", isDir: false },
+            { name: "main", isDir: true },
+          ];
+        }
+        if (path.endsWith("/1.0.0")) return [{ name: "17000000000001", isDir: true }];
+        return [{ name: "1.0.0", isDir: true }];
+      },
+      mkdirAll: async () => {},
+      rename: async (from) => {
+        renamed.push(from);
+      },
+      stat: async () => {},
+      isNotExist: () => false,
+    };
+    initBucketDeps({ migrationFs: fs });
+    await moveLocalRootEntriesUnder("/root", "app-1");
+    assert.deepEqual(renamed, ["/root/main"]);
+  } finally {
+    teardown();
+  }
 });

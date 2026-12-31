@@ -41,7 +41,11 @@ test("validateSegment", () => {
     oversized: "a".repeat(maxSegmentLen + 1),
   };
   for (const [name, value] of Object.entries(invalid)) {
-    assert.throws(() => validateSegment("branch", value), undefined, name);
+    assert.throws(
+      () => validateSegment("branch", value),
+      /invalid branch/,
+      name,
+    );
   }
   // Go measures bytes: 65 two-byte runes exceed the 128-byte cap.
   assert.throws(() => validateSegment("branch", "é".repeat(65)), /exceeds max length/);
@@ -63,7 +67,11 @@ test("validateRelativePath", () => {
     "assets/../../etc",
     "assets\\..\\..\\etc",
   ]) {
-    assert.throws(() => validateRelativePath("assetPath", value), undefined, value);
+    assert.throws(
+      () => validateRelativePath("assetPath", value),
+      /invalid assetPath/,
+      value,
+    );
   }
   assert.throws(
     () => validateRelativePath("assetPath", ""),
@@ -176,7 +184,7 @@ test("resolveKeyPrefix", () => {
 
     for (const unsafe of ["../etc", "/etc", "myapp/../other", "a\\b"]) {
       env.set("BUCKET_KEY_PREFIX", unsafe);
-      assert.throws(() => resolveKeyPrefix(), undefined, unsafe);
+      assert.throws(() => resolveKeyPrefix(), /bucket key prefix/, unsafe);
     }
   } finally {
     resetConfigForTest();

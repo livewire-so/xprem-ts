@@ -6,12 +6,16 @@ import { createHash, getBase64UrlEncoding } from "../crypto/crypto.ts";
 import {
   errBlobHashMismatch,
   errUploadMissing,
+  invalidBaseUrlError,
 } from "../bucket/upload.ts";
 import {
-  closeReader,
+  closeBucketFile,
   ErrGroup,
   readAllBytes,
+  requireBlobStore,
   requireBucket,
+  requireReader,
+  requireUpdateStore,
 } from "../bucket/bucket.ts";
 import { errorf } from "../gostd/fmt.ts";
 import {
@@ -32,6 +36,7 @@ import {
   Asset,
   ExtraManifestData,
   ManifestAsset,
+  MetadataObject,
   NoUpdateAvailableDirective,
   platformAndroid,
   platformIos,
@@ -39,21 +44,21 @@ import {
   RollbackDirectiveParameters,
   UpdateManifest,
   UpdateMetadata,
+  UpdateStoredMetadata,
   type ConfigFile,
   type Platform,
   type ShapedAsset,
   type Update,
   type UpdateAssetMapping,
-  type UpdateStoredMetadata,
 } from "../types/types.ts";
 import {
   decodeManifestAsset,
-  decodeMetadataObject,
   decodeUpdateMetadata,
-  decodeUpdateStoredMetadata,
   marshalManifestAsset,
   marshalMetadataObject,
   marshalUpdateMetadata,
+  metadataObjectJsonFields,
+  updateStoredMetadataJsonFields,
 } from "../types/types.marshal.ts";
 import { version } from "../version/version.ts";
 import { assetContentType } from "./asset_content_type.ts";
@@ -67,17 +72,22 @@ export async function getUpdateCheckStatus(
   ctx: AbortSignal,
   update: Update,
 ): Promise<bigint> {
-  const resolvedBucket = requireBucket();
+  // Resolve the store before the error-swallowing try: Go returns
+  // the zero time for a storage error or a missing .check, but a
+  // bucket with no update store is a wiring failure and must throw,
+  // not read as "never checked" (fail-open).
+  const updateStore = requireUpdateStore(requireBucket());
   let file;
   try {
-    file = await resolvedBucket.updateStore?.getFile(ctx, update, ".check");
+    file = await updateStore.getFile(ctx, update, ".check");
   } catch {
     return zeroTime;
   }
-  if (file === null || file === undefined) {
+  if (file === null) {
     return zeroTime;
   }
-  await closeReader(file.reader);
+  requireReader(file);
+  await closeBucketFile(file);
   return file.createdAt;
 }
 
@@ -204,18 +214,19 @@ export async function verifyFolderUploaded(
       files.push(asset.path);
     }
   }
-  const resolvedBucket = requireBucket();
+  const updateStore = requireUpdateStore(requireBucket());
   for (const file of files) {
     let f;
     try {
-      f = await resolvedBucket.updateStore?.getFile(ctx, update, file);
+      f = await updateStore.getFile(ctx, update, file);
     } catch (err) {
       throw errorf("checking file %s: %w", file, err);
     }
-    if (f === null || f === undefined) {
+    if (f === null) {
       throw errorf("missing file: %s in update", file);
     }
-    await closeReader(f.reader);
+    requireReader(f);
+    await closeBucketFile(f);
   }
 }
 
@@ -226,7 +237,10 @@ export async function verifyBlobsUploaded(
   update: Update,
   mapping: UpdateAssetMapping,
 ): Promise<void> {
-  const blobStore = requireBucket().blobStore;
+  // A missing blob store throws here, before the group: optional
+  // chaining inside would report every blob as absent/promoted
+  // and verify an update nobody checked (fail-open).
+  const blobStore = requireBlobStore(requireBucket());
   const group = new ErrGroup(ctx);
   group.setLimit(blobVerifyConcurrency);
   const seen = new Set<string>();
@@ -238,7 +252,7 @@ export async function verifyBlobsUploaded(
     await group.go(async (groupCtx) => {
       let exists: boolean;
       try {
-        exists = (await blobStore?.exists(groupCtx, update.appId, asset.hash)) ?? false;
+        exists = await blobStore.exists(groupCtx, update.appId, asset.hash);
       } catch (err) {
         throw errorf(
           "%w: checking blob %s: %w",
@@ -251,7 +265,7 @@ export async function verifyBlobsUploaded(
         return;
       }
       try {
-        await blobStore?.promote(groupCtx, update, asset.hash);
+        await blobStore.promote(groupCtx, update, asset.hash);
       } catch (err) {
         if (errorsIs(err, errUploadMissing)) {
           throw errorf("missing blob %s in update", asset.hash);
@@ -333,24 +347,28 @@ export async function getExpoConfig(
   ctx: AbortSignal,
   update: Update,
 ): Promise<Uint8Array> {
-  const resolvedBucket = requireBucket();
+  // Store resolution stays outside the unreadable-classifying try:
+  // a missing store is wiring failure, not a transient read error,
+  // and must not be answered with the empty-config fallback.
+  const updateStore = requireUpdateStore(requireBucket());
   let resp;
   try {
-    resp = await resolvedBucket.updateStore?.getFile(ctx, update, "expoConfig.json");
+    resp = await updateStore.getFile(ctx, update, "expoConfig.json");
   } catch (err) {
     throw errorf("%w: %w", errExpoConfigUnreadable, err);
   }
-  if (resp === null || resp === undefined) {
+  if (resp === null) {
     // Return empty JSON if the file is not found
     return utf8Bytes("{}");
   }
+  const reader = requireReader(resp);
   let bytes: Uint8Array;
   try {
-    bytes = await readAllBytes(resp.reader);
+    bytes = await readAllBytes(reader);
   } catch (err) {
     throw classifyExpoConfigError(err);
   } finally {
-    await closeReader(resp.reader);
+    await closeBucketFile(resp);
   }
   const decoder = new JsonStreamDecoder(bytes);
   let expoConfig: Uint8Array;
@@ -400,6 +418,25 @@ function formatCreatedAtMillis(unixNanos: bigint): string {
   return nano.slice(0, dot) + "." + (fraction + "000").slice(0, 3) + "Z";
 }
 
+// resolveCacheOrNull is cache.GetCache() with its failure contained:
+// Go's GetCache cannot fail on the manifest path (construction
+// panics only on sentinel misconfiguration, and Get/Set errors are
+// discarded by GetJSON/SetJSON), while the TS getCache rejects on
+// first construction failure or a pre-init call. The cache is an
+// optimization over storage, never the source of truth, so a cache
+// failure degrades to a storage read instead of killing the
+// manifest. Divergence: a sentinel misconfiguration Go panics on
+// at boot degrades here until the cache seam surfaces it at init.
+async function resolveCacheOrNull(): Promise<
+  Awaited<ReturnType<typeof getCache>>
+> {
+  try {
+    return await getCache();
+  } catch {
+    return null;
+  }
+}
+
 export async function getMetadata(
   ctx: AbortSignal,
   update: Update,
@@ -410,7 +447,7 @@ export async function getMetadata(
     update.runtimeVersion,
     update.updateId,
   );
-  const metadataCache = await getCache();
+  const metadataCache = await resolveCacheOrNull();
   if (metadataCache !== null) {
     const cached = await cacheGetJson(
       metadataCache,
@@ -421,9 +458,9 @@ export async function getMetadata(
       return cached;
     }
   }
-  const resolvedBucket = requireBucket();
-  const file = await resolvedBucket.updateStore?.getFile(ctx, update, "metadata.json");
-  if (file === null || file === undefined) {
+  const updateStore = requireUpdateStore(requireBucket());
+  const file = await updateStore.getFile(ctx, update, "metadata.json");
+  if (file === null) {
     throw errorf(
       "%w for update %s/%s/%s/%s",
       errUpdateMetadataMissing,
@@ -434,10 +471,25 @@ export async function getMetadata(
     );
   }
   const createdAt = file.createdAt;
+  const reader = requireReader(file);
   let metadataJson;
   try {
-    const bytes = await readAllBytes(file.reader);
-    metadataJson = decodeMetadataObject(bytes);
+    const bytes = await readAllBytes(reader);
+    // Go json.NewDecoder(file.Reader).Decode(&metadataJson) reads
+    // ONE value and ignores whatever follows it: trailing garbage
+    // or a second document is not an error, and an empty (or
+    // whitespace-only) file is io.EOF ("EOF"), not Unmarshal's
+    // "unexpected end of JSON input". The generated byte decoder
+    // is Unmarshal-shaped, so the stream decoder drives the same
+    // generated field table instead.
+    metadataJson = new JsonStreamDecoder(bytes).decode((d) =>
+      d.readStruct(
+        new MetadataObject(),
+        "MetadataObject",
+        "types.MetadataObject",
+        metadataObjectJsonFields,
+      ),
+    );
   } catch (err) {
     console.log(
       "error decoding metadata json:",
@@ -445,7 +497,7 @@ export async function getMetadata(
     );
     throw err;
   } finally {
-    await closeReader(file.reader);
+    await closeBucketFile(file);
   }
 
   const stringifiedMetadata = marshalMetadataObject(metadataJson);
@@ -475,6 +527,15 @@ export async function getMetadata(
 // generated byte decoder/marshal pair: a miss or an entry that no
 // longer decodes is a miss, a marshal failure stores nothing, and
 // the Set error is discarded, as Go does.
+//
+// Divergence (recorded): cacheSetJson is awaited, matching Go's
+// blocking SetJSON ordering (the entry is stored before the caller
+// returns), but the TS cache seam carries no timeout of its own --
+// Go's Redis client bounds the wait with dial/read timeouts, while
+// a never-resolving TS set would hang the manifest path. Bounding
+// the wait belongs to the cache seam at integration; until then
+// the await is deliberate, since fire-and-forget would silently
+// lose the write-then-read consistency Go callers observe.
 async function cacheGetJson<T>(
   cache: NonNullable<Awaited<ReturnType<typeof getCache>>>,
   key: string,
@@ -537,7 +598,7 @@ export function buildFinalManifestAssetUrlUrl(
   try {
     parsedUrl = parseUrl(baseUrlValue);
   } catch (err) {
-    throw errorf("invalid base URL: %w", err);
+    throw invalidBaseUrlError(baseUrlValue, err);
   }
   const query: Array<[string, string]> = [
     ["asset", assetFilePath],
@@ -550,7 +611,7 @@ export function buildFinalManifestAssetUrlUrl(
     ["updateId", updateId],
   ];
   parsedUrl.rawQuery = encodeUrlValues(query);
-  parsedUrl.forceQuery = false;
+  // Go assigns only RawQuery; ForceQuery and Fragment survive.
   return urlString(parsedUrl);
 }
 
@@ -568,7 +629,7 @@ export function buildBlobAssetUrl(
   try {
     parsedUrl = parseUrl(baseUrlValue);
   } catch (err) {
-    throw errorf("invalid base URL: %w", err);
+    throw invalidBaseUrlError(baseUrlValue, err);
   }
   const query: Array<[string, string]> = [
     ["h", hash],
@@ -576,7 +637,7 @@ export function buildBlobAssetUrl(
     ["platform", platform],
   ];
   parsedUrl.rawQuery = encodeUrlValues(query);
-  parsedUrl.forceQuery = false;
+  // Go assigns only RawQuery; ForceQuery and Fragment survive.
   return urlString(parsedUrl);
 }
 
@@ -592,25 +653,26 @@ export async function shapeManifestAsset(
   platform: Platform,
 ): Promise<ManifestAsset> {
   const cacheKeyValue = computeManifestAssetCacheKey(update.appId, update, asset.path);
-  const assetCache = await getCache();
+  const assetCache = await resolveCacheOrNull();
   if (assetCache !== null) {
     const cached = await cacheGetJson(assetCache, cacheKeyValue, decodeManifestAsset);
     if (cached !== null) {
       return cached;
     }
   }
-  const resolvedBucket = requireBucket();
+  const updateStore = requireUpdateStore(requireBucket());
   const assetFilePath = asset.path;
-  const assetFile = await resolvedBucket.updateStore?.getFile(ctx, update, asset.path);
-  if (assetFile === null || assetFile === undefined) {
+  const assetFile = await updateStore.getFile(ctx, update, asset.path);
+  if (assetFile === null) {
     throw errorf("asset file not found: %s", asset.path);
   }
 
+  const reader = requireReader(assetFile);
   let byteAsset: Uint8Array;
   try {
-    byteAsset = await readAllBytes(assetFile.reader);
+    byteAsset = await readAllBytes(reader);
   } finally {
-    await closeReader(assetFile.reader);
+    await closeBucketFile(assetFile);
   }
   const assetHash = createHash(byteAsset, "sha256", "base64");
   const urlEncodedHash = getBase64UrlEncoding(assetHash);
@@ -818,20 +880,26 @@ export async function retrieveUpdateStoredMetadata(
   ctx: AbortSignal,
   update: Update,
 ): Promise<UpdateStoredMetadata | null> {
-  const resolvedBucket = requireBucket();
-  const file = await resolvedBucket.updateStore?.getFile(
-    ctx,
-    update,
-    "update-metadata.json",
-  );
-  if (file === null || file === undefined) {
+  const updateStore = requireUpdateStore(requireBucket());
+  const file = await updateStore.getFile(ctx, update, "update-metadata.json");
+  if (file === null) {
     return null;
   }
+  const reader = requireReader(file);
   try {
-    const bytes = await readAllBytes(file.reader);
-    return decodeUpdateStoredMetadata(bytes);
+    const bytes = await readAllBytes(reader);
+    // Go json.Decoder semantics, as in getMetadata: one value,
+    // trailing content ignored, empty file is "EOF".
+    return new JsonStreamDecoder(bytes).decode((d) =>
+      d.readStruct(
+        new UpdateStoredMetadata(),
+        "UpdateStoredMetadata",
+        "types.UpdateStoredMetadata",
+        updateStoredMetadataJsonFields,
+      ),
+    );
   } finally {
-    await closeReader(file.reader);
+    await closeBucketFile(file);
   }
 }
 

@@ -10,14 +10,17 @@ import { parseUrl, pathUnescape, urlString, type Url } from "../gostd/net_url.ts
 import { pathJoin } from "../gostd/path.ts";
 import { validateKey, type Store, UploadRequest } from "../objectstore/store.ts";
 import { fetchSelfUsername } from "../providers/expo/expo.ts";
-import { PortError } from "../types/errors.ts";
+import { errorsIs, PortError } from "../types/errors.ts";
 import {
   bucketClock,
   bucketRandomBytes,
-  closeReader,
+  closeBucketFile,
   copyObject,
   detachedContext,
+  readAllBytes,
   requireBucket,
+  requireObjectStore,
+  requireReader,
 } from "./bucket.ts";
 import {
   casDir,
@@ -43,27 +46,54 @@ export async function presignUpload(
     return objectStore.presignPut(ctx, key);
   }
   const token = await mintUploadToken({ key, appId, branch });
+  const baseUrlValue = getEnv("BASE_URL");
   let uploadUrl;
   try {
-    uploadUrl = parseUrl(getEnv("BASE_URL"));
+    uploadUrl = parseUrl(baseUrlValue);
   } catch (err) {
-    throw errorf("invalid base URL: %w", err);
+    throw invalidBaseUrlError(baseUrlValue, err);
   }
   try {
+    // JoinPath returns the escaped path and Go assigns it to
+    // URL.Path, so String() escapes it a second time: a base path
+    // or appId needing escaping ("a b", "a%20b", "a?b") reaches the
+    // uploader double-escaped (%2520, %253F), exactly as Go emits.
     uploadUrl.path = joinUrlPath(uploadUrl.path, appId, "uploadLocalFile");
   } catch (err) {
     throw errorf("error joining path: %w", err);
   }
-  uploadUrl.rawPath = "";
+  // Go clears only RawQuery and Fragment. ForceQuery survives, so a
+  // BASE_URL ending in "?" yields an upload URL ending in "?"; the
+  // stale RawPath/RawFragment also survive and String() applies
+  // Go's validity rules to them. Clearing more would diverge.
   uploadUrl.rawQuery = "";
-  uploadUrl.forceQuery = false;
   uploadUrl.fragment = "";
-  uploadUrl.rawFragment = "";
   return new UploadRequest({
     url: urlString(uploadUrl),
     method: "PUT",
     headers: new Map([[localUploadTokenHeader, token]]),
   });
+}
+
+// redactUrlUserinfo replaces the userinfo of an absolute URL with
+// "***" for error text: url.Parse errors quote the whole raw URL,
+// and a BASE_URL carrying credentials must not leak its password
+// into logs or API errors through a wrapped parse failure.
+export function redactUrlUserinfo(raw: string): string {
+  return raw.replace(
+    /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/?#]*@/u,
+    "$1***@",
+  );
+}
+
+// invalidBaseUrlError is fmt.Errorf("invalid base URL: %w", err)
+// with the userinfo redacted and the original error deliberately
+// NOT attached as a cause: its message quotes the raw BASE_URL, so
+// any logger walking causes would re-expose the password.
+export function invalidBaseUrlError(raw: string, err: unknown): PortError {
+  const detail = err instanceof Error ? err.message : String(err);
+  const redacted = detail.split(raw).join(redactUrlUserinfo(raw));
+  return new PortError(`invalid base URL: ${redactUrlUserinfo(redacted)}`);
 }
 
 // joinUrlPath is url.JoinPath(base, elem...) exactly, including its
@@ -119,7 +149,12 @@ export function joinUrlPath(base: string, ...elem: string[]): string {
     fragment: "",
     rawFragment: "",
   });
-  if (defaultEncoding !== joined) {
+  // Go's EscapedPath honors RawPath only when it is a valid
+  // encoding of Path; an elem carrying a literal space, "?", or
+  // "#" makes joined an invalid encoding, and String() falls back
+  // to escaping Path. (gostd urlString lacks the validEncoded
+  // check, so it is applied here where RawPath is set.)
+  if (defaultEncoding !== joined && validEncodedPath(joined)) {
     result.rawPath = joined;
   }
   return urlString(result);
@@ -158,13 +193,32 @@ export interface uploadClaims {
 
 export async function mintUploadToken(claims: uploadClaims): Promise<string> {
   const action = "uploadLocalFile";
+  if (claims.appId === "") {
+    // Fail closed (divergence): no app, no determinable subject.
+    throw errorf("cannot mint upload token without an app id");
+  }
   const subject = await getSubjectForApp(claims.appId);
+  if (subject === "") {
+    // Fail closed (M3, divergence from Go): in stateless mode an
+    // empty subject means the Expo account owner could not be
+    // resolved (no server token, Expo unreachable). Go mints the
+    // token anyway -- RegisteredClaims.Subject is omitempty, so the
+    // sub claim is simply absent -- and ValidateUploadToken then
+    // compares "" with the equally unresolved "" and accepts. A
+    // token whose subject cannot be determined must not be issued.
+    throw errorf("cannot mint upload token: subject for app could not be resolved");
+  }
   // jwt.NewNumericDate truncates to whole seconds.
   const expiresAtSeconds =
     (bucketClock().nowWallNs() + 10n * 60n * 1_000_000_000n) / 1_000_000_000n;
+  // RegisteredClaims marshal first in Go field order; sub carries
+  // omitempty, so an empty subject is omitted, never "sub":"". The
+  // fail-closed check above means a minted token always has one,
+  // but the marshal stays Go-exact if that policy ever relaxes.
+  const subjectClaim = subject === "" ? "" : `"sub":${jsonQuote(subject)},`;
   const claimsJson =
     "{" +
-    `"sub":${jsonQuote(subject)},` +
+    subjectClaim +
     `"exp":${expiresAtSeconds.toString()},` +
     `"key":${jsonQuote(claims.key)},` +
     `"action":${jsonQuote(action)},` +
@@ -183,6 +237,52 @@ export async function getSubjectForApp(appId: string): Promise<string> {
   return `app:${appId}`;
 }
 
+// assertUploadClaimTypes rejects present-but-wrong-typed claims the
+// way Go's struct decode would, with the same message shape
+// (jwt.ErrTokenMalformed wrapping the json type error is flattened
+// to the inner text; the route only needs the refusal).
+function assertUploadClaimTypes(claims: Record<string, unknown>): void {
+  const stringClaims = ["sub", "iss", "jti", "key", "action", "appId", "branch"];
+  for (const name of stringClaims) {
+    const value = claims[name];
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      throw errorf(
+        "could not JSON decode claim: json: cannot unmarshal %s into Go struct field uploadClaims.%s of type string",
+        jsonKind(value),
+        name,
+      );
+    }
+  }
+  const aud = claims["aud"];
+  if (aud !== undefined && aud !== null) {
+    const audOk =
+      typeof aud === "string" ||
+      (Array.isArray(aud) && aud.every((entry) => typeof entry === "string"));
+    if (!audOk) {
+      throw errorf(
+        "could not JSON decode claim: json: cannot unmarshal %s into Go struct field uploadClaims.aud of type jwt.ClaimStrings",
+        jsonKind(aud),
+      );
+    }
+  }
+  for (const name of ["exp", "nbf", "iat"]) {
+    const value = claims[name];
+    if (value !== undefined && value !== null && typeof value !== "number") {
+      throw errorf(
+        "could not JSON decode claim: json: cannot unmarshal %s into Go struct field uploadClaims.%s of type jwt.NumericDate",
+        jsonKind(value),
+        name,
+      );
+    }
+  }
+}
+
+function jsonKind(value: unknown): string {
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "boolean") return "bool";
+  return typeof value;
+}
+
 // ValidateUploadToken verifies a local upload token and returns the key it
 // grants, with the app and branch it was minted for so the route can check
 // them against the request.
@@ -193,12 +293,29 @@ export async function validateUploadToken(
     clock: bucketClock(),
   });
   const claims = decoded.claims;
+  // Go decodes into the uploadClaims struct: a claim present with
+  // the wrong JSON type is a decode error, not a zero value. The
+  // generic MapClaims decode in crypto/jwt.ts cannot know the
+  // struct, so the types are enforced here -- including the
+  // RegisteredClaims fields (aud/iss/jti and the NumericDates)
+  // this route does not otherwise consult. A JSON null is Go's
+  // no-op decode and stays absent.
+  assertUploadClaimTypes(claims);
   const key = typeof claims["key"] === "string" ? claims["key"] : "";
   const appId = typeof claims["appId"] === "string" ? claims["appId"] : "";
   const branch = typeof claims["branch"] === "string" ? claims["branch"] : "";
   const subject = typeof claims["sub"] === "string" ? claims["sub"] : "";
   const action = typeof claims["action"] === "string" ? claims["action"] : "";
-  if (appId === "" || subject !== (await getSubjectForApp(appId))) {
+  const expectedSubject = appId === "" ? "" : await getSubjectForApp(appId);
+  if (
+    appId === "" ||
+    subject === "" ||
+    expectedSubject === "" ||
+    subject !== expectedSubject
+  ) {
+    // Fail closed (M3): an absent/empty sub never matches, and a
+    // subject that cannot be resolved now (stateless mode, Expo
+    // unreachable) validates nothing -- "" === "" is not identity.
     throw errorf("invalid token sub");
   }
   if (action !== "uploadLocalFile") {
@@ -278,6 +395,12 @@ export const errBlobHashMismatch = new PortError(
 
 // HandleUpload stores a local upload under the key its token granted to the
 // app. A blob must hash to its own name, or nothing lands at the key.
+// A source map key (sourcemaps/{appId}/{hash}.map) is held to the
+// same rule (M2, divergence from Go, which checked only cas/ keys
+// here and relied on SourcemapStore.Put/promote to catch a bad map
+// later): the local-upload route writes the final key directly, so
+// unchecked bytes would land at the content address. The .map.idx
+// index is not the map's bytes and is never hash-checked.
 export async function handleUpload(
   ctx: AbortSignal,
   appId: string,
@@ -290,8 +413,13 @@ export async function handleUpload(
       body,
       key.slice((appId + "/" + casDir + "/").length),
     );
+  } else {
+    const [sourcemapHash, isSourcemapKey] = sourcemapKeyHash(key, appId);
+    if (isSourcemapKey) {
+      storedBody = hashCheckedReader(body, sourcemapHash);
+    }
   }
-  await (requireBucket().objectStore as Store).put(ctx, key, storedBody);
+  await requireObjectStore(requireBucket()).put(ctx, key, storedBody);
 }
 
 export const errUploadMissing = new PortError("upload not found", {
@@ -300,7 +428,9 @@ export const errUploadMissing = new PortError("upload not found", {
 
 // promoteUpload stores a staged upload at final once its bytes match hash. The
 // staged key can still be written through its upload URL, so the bytes are
-// hashed on a private copy, and that copy is the one stored.
+// hashed on a private copy, and that copy is the one stored. The
+// already-stored shortcut is hash-verified, not existence-only
+// (M1 divergence, recorded at the site).
 export async function promoteUpload(
   ctx: AbortSignal,
   objectStore: Store,
@@ -323,16 +453,22 @@ export async function promoteUpload(
       if (existsFailed || exists) {
         throw err;
       }
-      // A concurrent call for the same update may have just stored it.
+      // A concurrent call for the same update may have just stored
+      // it. Divergence from Go (hardening, M1): Go returns success
+      // when final merely exists, so wrong bytes planted at the
+      // content address beforehand would pass verification by
+      // name. Here the stored bytes must hash to hash; a missing
+      // final is ErrUploadMissing, a mismatch or a storage failure
+      // surfaces as itself so the caller can classify it.
       try {
-        const stored = await objectStore.exists(ctx, final);
-        if (stored) {
-          return;
+        await checkObjectHash(ctx, objectStore, final, hash);
+        return;
+      } catch (checkErr) {
+        if (errorsIs(checkErr, errUploadMissing)) {
+          throw errUploadMissing;
         }
-      } catch {
-        // Go falls through to ErrUploadMissing.
+        throw checkErr;
       }
-      throw errUploadMissing;
     }
     await checkObjectHash(ctx, objectStore, pending, hash);
     try {
@@ -367,21 +503,14 @@ export async function checkObjectHash(
   if (file === null) {
     throw errUploadMissing;
   }
+  const reader = requireReader(file);
   try {
-    const checked = hashCheckedReader(file.reader, hash);
-    const reader = checked.getReader();
-    try {
-      for (;;) {
-        const { done } = await reader.read();
-        if (done) {
-          break;
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    // hashCheckedReader releases its lock on the underlying reader
+    // at EOF/error, so the close below can cancel it instead of
+    // rejecting on a locked stream and leaking the descriptor.
+    await readAllBytes(hashCheckedReader(reader, hash));
   } finally {
-    await closeReader(file.reader);
+    await closeBucketFile(file);
   }
 }
 
@@ -396,6 +525,18 @@ export function hashCheckedReader(
   const digest = new Sha256();
   const reader = body.getReader();
   let finished = false;
+  // The internal lock is released on every terminal path (EOF,
+  // mismatch, read error, cancel). Holding it past EOF would make
+  // the owner's closeReader(body) reject on a locked stream and
+  // leak the underlying descriptor.
+  const release = (): void => {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Already released; releaseLock on an unlocked reader is the
+      // only failure here and it is benign.
+    }
+  };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (finished) {
@@ -406,11 +547,13 @@ export function hashCheckedReader(
         chunk = await reader.read();
       } catch (err) {
         finished = true;
+        release();
         controller.error(err);
         return;
       }
       if (chunk.done) {
         finished = true;
+        release();
         if (base64RawUrlEncode(digest.digest()) !== expected) {
           controller.error(errBlobHashMismatch);
         } else {
@@ -423,7 +566,11 @@ export function hashCheckedReader(
     },
     async cancel(reason) {
       finished = true;
-      await reader.cancel(reason);
+      try {
+        await reader.cancel(reason);
+      } finally {
+        release();
+      }
     },
   });
 }

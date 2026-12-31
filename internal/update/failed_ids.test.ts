@@ -67,7 +67,29 @@ test("parseUuid matches google/uuid.Parse forms", () => {
     "urn:uuidx9f1c1d2e-0000-4000-8000-000000000001",
     "9f1c1d2e-0000-4000-8000-00000000000g",
     "",
+    // Byte-length forms with a multi-byte character: "é" + UUID is
+    // 38 BYTES, satisfying the braced-form length in Go, where the
+    // first byte strip leaves a broken sequence. Character slicing
+    // would wrongly accept it as the canonical UUID.
+    `é${validUuid}`,
+    `${validUuid}é`,
+    `urn:uuid:é${validUuid.slice(1)}`,
   ]) {
     assert.equal(parseUuid(input), null, input);
   }
+});
+
+test("parseFailedUpdateIds bounds by bytes, not characters", () => {
+  // 170 three-byte runes (510 bytes) + "," puts the UUID past the
+  // 512-byte bound even though the header is only ~207 characters.
+  const filler = "가".repeat(170);
+  assert.equal(parseFailedUpdateIds(`${filler},"${validUuid}"`), null);
+  // A UUID fully inside the byte bound survives multi-byte filler
+  // after it.
+  assert.deepEqual(
+    parseFailedUpdateIds(`"${validUuid}",${"가".repeat(200)}`),
+    [validUuid],
+  );
+  // A lone surrogate drops the header instead of throwing.
+  assert.equal(parseFailedUpdateIds(`"\ud800${validUuid}"`), null);
 });
