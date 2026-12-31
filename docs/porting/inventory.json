@@ -16,21 +16,21 @@
     },
     "mit": {
       "files": 712,
-      "loc": 108764
+      "loc": 108299
     }
   },
   "by_difficulty": {
     "D0": {
       "files": 505,
-      "loc": 106867
+      "loc": 106756
     },
     "D1": {
       "files": 403,
-      "loc": 52762
+      "loc": 52400
     },
     "D2": {
       "files": 113,
-      "loc": 22249
+      "loc": 22257
     },
     "D3": {
       "files": 71,
@@ -40,7 +40,7 @@
   "by_top_dir": {
     ".cursor": {
       "files": 3,
-      "loc": 209
+      "loc": 164
     },
     ".cursor-plugin": {
       "files": 1,
@@ -48,11 +48,11 @@
     },
     ".dockerignore": {
       "files": 1,
-      "loc": 9
+      "loc": 14
     },
     ".github": {
       "files": 23,
-      "loc": 5885
+      "loc": 5772
     },
     ".gitignore": {
       "files": 1,
@@ -76,7 +76,7 @@
     },
     "Dockerfile-dev": {
       "files": 1,
-      "loc": 37
+      "loc": 29
     },
     "LICENSE.md": {
       "files": 1,
@@ -84,11 +84,11 @@
     },
     "Makefile": {
       "files": 1,
-      "loc": 130
+      "loc": 91
     },
     "README.md": {
       "files": 1,
-      "loc": 138
+      "loc": 140
     },
     "SECURITY.md": {
       "files": 1,
@@ -96,7 +96,7 @@
     },
     "apps": {
       "files": 355,
-      "loc": 55032
+      "loc": 54756
     },
     "cmd": {
       "files": 1,
@@ -108,7 +108,7 @@
     },
     "docker-compose.yml": {
       "files": 1,
-      "loc": 73
+      "loc": 58
     },
     "ee": {
       "files": 178,
@@ -128,7 +128,7 @@
     },
     "helm": {
       "files": 13,
-      "loc": 1672
+      "loc": 1674
     },
     "internal": {
       "files": 398,
@@ -144,7 +144,7 @@
     },
     "prometheus.yml": {
       "files": 1,
-      "loc": 8
+      "loc": 10
     },
     "scripts": {
       "files": 1,
@@ -152,7 +152,7 @@
     },
     "skills": {
       "files": 4,
-      "loc": 318
+      "loc": 330
     },
     "sqlc.yaml": {
       "files": 1,
@@ -160,7 +160,7 @@
     },
     "test": {
       "files": 90,
-      "loc": 58556
+      "loc": 58564
     },
     "updates": {
       "files": 2,
@@ -169,20 +169,20 @@
   },
   "by_status": {
     "excluded": {
-      "files": 69,
-      "loc": 13048
+      "files": 87,
+      "loc": 18184
     },
     "generated": {
       "files": 4,
       "loc": 7728
     },
     "pending": {
-      "files": 395,
-      "loc": 78876
+      "files": 73,
+      "loc": 23564
     },
     "ported": {
-      "files": 358,
-      "loc": 96182
+      "files": 662,
+      "loc": 145893
     },
     "stub": {
       "files": 266,
@@ -192,13 +192,13 @@
   "packages": {
     ".": {
       "files": 17,
-      "loc": 1375,
+      "loc": 1322,
       "license": "mit",
       "deps": []
     },
     ".cursor": {
       "files": 3,
-      "loc": 209,
+      "loc": 164,
       "license": "mit",
       "deps": []
     },
@@ -234,7 +234,7 @@
     },
     ".github/workflows": {
       "files": 4,
-      "loc": 561,
+      "loc": 448,
       "license": "mit",
       "deps": []
     },
@@ -276,7 +276,7 @@
     },
     "apps/dashboard/src/components": {
       "files": 12,
-      "loc": 2143,
+      "loc": 1868,
       "license": "mit",
       "deps": []
     },
@@ -522,7 +522,7 @@
     },
     "apps/eoas": {
       "files": 10,
-      "loc": 9502,
+      "loc": 9501,
       "license": "mixed",
       "deps": []
     },
@@ -813,7 +813,7 @@
     },
     "helm": {
       "files": 4,
-      "loc": 1307,
+      "loc": 1309,
       "license": "mit",
       "deps": []
     },
@@ -1400,7 +1400,7 @@
     },
     "skills/xprem-connect-mcp": {
       "files": 1,
-      "loc": 79,
+      "loc": 85,
       "license": "mit",
       "deps": []
     },
@@ -1412,7 +1412,7 @@
     },
     "skills/xprem-quickstart": {
       "files": 1,
-      "loc": 104,
+      "loc": 110,
       "license": "mit",
       "deps": []
     },
@@ -1443,7 +1443,7 @@
     },
     "test/load": {
       "files": 2,
-      "loc": 1518,
+      "loc": 1526,
       "license": "mit",
       "deps": []
     },
@@ -1741,29 +1741,9 @@
       "import": "import('@/ee/pages/Observe').then(module => ({ default: module.Observe }))"
     },
     {
-      "file": "apps/dashboard/src/components/CommandPalette.tsx",
-      "line": 23,
-      "import": "import { observeNavigation } from '@/ee/pages/Observe/navigation';"
-    },
-    {
       "file": "apps/dashboard/src/components/RequiresApp.tsx",
       "line": 7,
       "import": "import { usePermissions } from '@/ee/lib/PermissionsContext';"
-    },
-    {
-      "file": "apps/dashboard/src/components/app-sidebar.tsx",
-      "line": 38,
-      "import": "import { EnterpriseBadge } from '@/ee/components/EnterpriseBadge';"
-    },
-    {
-      "file": "apps/dashboard/src/components/app-sidebar.tsx",
-      "line": 39,
-      "import": "import { observeNavigation } from '@/ee/pages/Observe/navigation';"
-    },
-    {
-      "file": "apps/dashboard/src/components/app-sidebar.tsx",
-      "line": 40,
-      "import": "import { errorsListHref } from '@/ee/pages/Observe/errorNavigation';"
     },
     {
       "file": "apps/dashboard/src/components/expo-import-banner.tsx",
@@ -2113,28 +2093,10 @@
         "internal/repository/user_postgres_test.go"
       ]
     },
-    "CLICKHOUSE_DB": {
-      "default": null,
-      "files": [
-        "docker-compose.yml"
-      ]
-    },
-    "CLICKHOUSE_PASSWORD": {
-      "default": null,
-      "files": [
-        "docker-compose.yml"
-      ]
-    },
     "CLICKHOUSE_URL": {
       "default": null,
       "files": [
         "config/config.go"
-      ]
-    },
-    "CLICKHOUSE_USER": {
-      "default": null,
-      "files": [
-        "docker-compose.yml"
       ]
     },
     "CLOUDFRONT_DOMAIN": {
@@ -2431,6 +2393,7 @@
     "PROMETHEUS_ENABLED": {
       "default": null,
       "files": [
+        "docker-compose.yml",
         "internal/handlers/dashboard/settings_handler.go",
         "internal/mcptools/get_server_config.go",
         "internal/metrics/metrics.go",
@@ -2467,7 +2430,6 @@
     "REDIS_PASSWORD": {
       "default": null,
       "files": [
-        "docker-compose.yml",
         "internal/cache/cache.go"
       ]
     },
@@ -3065,7 +3027,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 167884
+        "loc": 167419
       },
       "config": {
         "files": 2,
@@ -3128,14 +3090,14 @@
   "apps": {
     "dashboard": {
       "files": 215,
-      "loc": 22319,
+      "loc": 22044,
       "ee_files": 88,
       "package_name": "dashboard",
       "package_version": "0.0.0"
     },
     "eoas": {
       "files": 68,
-      "loc": 19908,
+      "loc": 19907,
       "ee_files": 0,
       "package_name": "eoas",
       "package_version": "2.3.0"
