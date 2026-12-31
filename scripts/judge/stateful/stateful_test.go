@@ -141,8 +141,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("create owned stateful database: %v", ownedDBErr)
 	}
 	if ownedDBURL == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("JUDGE_PG_ADMIN_URL must be set in CI: the stateful judge sequences must run, not skip")
+		if os.Getenv("JUDGE_REQUIRE_STATEFUL") == "1" {
+			t.Fatal("JUDGE_PG_ADMIN_URL must be set when JUDGE_REQUIRE_STATEFUL=1: the stateful judge sequences must run, not skip")
 		}
 		t.Skip("JUDGE_PG_ADMIN_URL not set; start a Postgres and set it to run the stateful judge sequences")
 	}

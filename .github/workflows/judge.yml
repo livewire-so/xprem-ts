@@ -98,6 +98,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      JUDGE_REQUIRE_STATEFUL: "1"
       JUDGE_PG_ADMIN_URL: postgres://postgres:postgres@localhost:5432/judge_admin?sslmode=disable
       JUDGE_ORACLE_BIN: /tmp/judge-bin/api
       JUDGE_SEED_BIN: /tmp/judge-bin/seed
