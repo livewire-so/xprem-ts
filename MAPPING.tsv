@@ -403,9 +403,9 @@ cmd/api/main.go	cmd/api/main.ts	stub	mit	D3	graceful shutdown adopted (D-8): SIG
 	cmd/api/supabase-edge.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 	cmd/api/vercel.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 	cmd/api/workers.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
-config/apps.go	config/apps.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+config/apps.go	config/apps.ts	pending	mit	D3	marshal/decode absent until generator	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6 code landed, marshal/decode blocked on D-21 generator TODO(port)
 config/apps_test.go	config/apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-config/config.go	config/config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+config/config.go	config/config.ts	ported	mit	D2	fatal default throws FatalExitError unless exit injected; entry point must wire exit	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; env capture fail-closed, init order guards
 config/config_test.go	config/config.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 docker-compose.yml	docker-compose.yml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 	docs/porting/compatibility.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
@@ -663,13 +663,13 @@ internal/bucketmigrations/20250417_persist_uuid/20250417_persist_uuid.go	interna
 internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.go	internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid_test.go	internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/bucketmigrations/migrations.go	internal/bucketmigrations/migrations.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/cache/cache.go	internal/cache/cache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cache/cache.go	internal/cache/cache.ts	ported	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; async interface, Once semantics, pre-init getCache rejects without consuming Once
 internal/cache/cache_test.go	internal/cache/cache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/cache/json.go	internal/cache/json.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/cache/localCache.go	internal/cache/localCache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cache/json.go	internal/cache/json.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; generic JSON seam pending D-21 generated pairs TODO(port)
+internal/cache/localCache.go	internal/cache/localCache.ts	ported	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; D-18 asymmetries preserved, version injection required
 internal/cache/local_cache_incr_test.go	internal/cache/local_cache_incr.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/cache/local_cache_sweep_test.go	internal/cache/local_cache_sweep.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/cache/redisCache.go	internal/cache/redisCache.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/cache/redisCache.go	internal/cache/redisCache.ts	pending	mit	D3	Redis wire client absent; seam contract specifies go-redis defaults	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6 seam only, wire client not implemented TODO(port) D-18; refuses startup unconfigured, never local fallback
 internal/cdn/azure_direct.go	internal/cdn/azure_direct.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/cdn.go	internal/cdn/cdn.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/cdn/cdn_test.go	internal/cdn/cdn.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -866,7 +866,7 @@ internal/mcptools/tools_test.go	internal/mcptools/tools.test.ts	pending	mit	D1		
 internal/mcptools/whoami.go	internal/mcptools/whoami.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/whoami_test.go	internal/mcptools/whoami.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/mcptools/write_tools_test.go	internal/mcptools/write_tools.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/metrics/metrics.go	internal/metrics/metrics.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/metrics/metrics.go	internal/metrics/metrics.ts	ported	mit	D2	go_*/process_*/promhttp families absent; zstd/protobuf/OpenMetrics not negotiated	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; exposition byte-matched to client_golang
 internal/metrics/metrics_test.go	internal/metrics/metrics.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/middleware/app_middleware.go	internal/middleware/app_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/auth_middleware.go	internal/middleware/auth_middleware.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
