@@ -560,9 +560,9 @@ ${tsEeDeps.length} sites. Exact sites: \`inventory.json\`.
 | ee package | Community fallback in the port | Direction |
 | --- | --- | --- |
 | \`ee/rbac\` | Admin/member roles only; finer permission checks deny | fail-closed |
-| \`ee/apikeyrestrictions\` | No per-key restrictions beyond authentication | fail-open, intentional |
+| \`ee/apikeyrestrictions\` | Restricted keys are rejected or explicitly recorded; never silently unenforced (PORTING.md section 12) | fail-closed |
 | \`ee/geoip\` | No GeoIP enrichment; location-dependent rules see no location | rule-dependent |
-| \`ee/branchprotection\` | No branch protection rules | fail-open, intentional |
+| \`ee/branchprotection\` | Protected-branch configurations are rejected or explicitly recorded; never silently unenforced (PORTING.md section 12) | fail-closed |
 | \`ee/audit\` | No audit log writes | n/a |
 | \`ee/identity\` | No device check-in recording | n/a |
 | \`ee/observe\` | Ingest endpoints ack-and-drop after auth and rate limits; no ClickHouse writes | n/a |

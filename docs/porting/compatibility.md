@@ -90,12 +90,14 @@ telemetry, licensing checks, and ee MCP tools. MIT code reaches these at
 23 Go import sites (21 production, 2 test; all in `internal/router`) and
 34 dashboard import
 sites; each is replaced by the community fallback specified in
-`license-inventory.md`. Two fallbacks are intentionally fail-open
-(API key restrictions and branch protection are not enforced) and GeoIP
-rules evaluate without location; on a database shared with a Go
-deployment, restrictions configured there are not enforced by this port
-until those features are decided. Every other unsupported permission
-feature fails closed. These cases are differential-judge targets.
+`license-inventory.md`. The authoritative authorization policy is
+fail-closed (PORTING.md section 12): unsupported permission features —
+including API key restrictions and branch protection — are never silently
+unenforced. On a database shared with a Go deployment, restricted
+configurations this port cannot enforce are rejected or explicitly
+recorded as an operator decision, never dropped without a signal. GeoIP
+rules evaluate without location. These cases are differential-judge
+targets with independent denial tests.
 These divergences are intentional and must be stated in deployment
 documentation.
 

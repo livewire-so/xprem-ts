@@ -1,0 +1,1379 @@
+{
+ "cases": [
+  {
+   "expect": {
+    "body": {
+     "kind": "empty"
+    },
+    "forbiddenHeaders": [
+     "content-type",
+     "cache-control"
+    ],
+    "headers": {
+     "content-length": "0"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "hc",
+   "request": {
+    "method": "GET",
+    "path": "/hc"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "empty"
+    },
+    "forbiddenHeaders": [
+     "content-type",
+     "cache-control"
+    ],
+    "headers": {
+     "content-length": "0"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "ready",
+   "request": {
+    "method": "GET",
+    "path": "/ready"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-v1-ios",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-v1-android",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "android",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "0",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-v0-ios",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "0",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-v1-no-client-id",
+   "note": "No EAS-Client-ID: bucket is 1.0, never inside a rollout; the seeded channel has no rollout, so the manifest itself is still served, unsigned.",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "appId": "${APP_ID}",
+        "crossKeyCheck": true,
+        "keyid": "${MAIN_KEY_ID}",
+        "required": true
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-v1-expect-signature",
+   "note": "Signed manifest: part count/name/headers asserted absolutely, expo-signature must name the main keyid, verify under the registry key for (app, main), and fail under every other registered key for the app.",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-expect-signature": "sig, keyid=\"${MAIN_KEY_ID}\"",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "appId": "${APP_ID}",
+        "crossKeyCheck": true,
+        "keyid": "${SECONDARY_KEY_ID}",
+        "required": true
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-v1-expect-signature-secondary",
+   "note": "Key selection: requesting the secondary key must produce a signature by the secondary key, labelled with its keyid. An implementation that ignores the requested keyid and always signs with the main key fails verification and the cross-key negative.",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-expect-signature": "sig, keyid=\"${SECONDARY_KEY_ID}\"",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "unknown or retired signing key\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 406
+   },
+   "expectStatus": 406,
+   "id": "manifest-v1-unknown-signing-key",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-expect-signature": "sig, keyid=\"no-such-key\"",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"directive\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "exactKeys": [
+         "type"
+        ],
+        "fields": {
+         "type": {
+          "exact": "noUpdateAvailable"
+         }
+        }
+       },
+       "name": "directive",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing",
+     "expo-manifest-filters"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-runtime-mismatch",
+   "note": "No update for the runtime: protocol v1 answers a single noUpdateAvailable directive part, without expo-manifest-filters.",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "9.9.9"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "empty"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 204
+   },
+   "expectStatus": 204,
+   "id": "manifest-runtime-mismatch-v0",
+   "note": "The noUpdateAvailable directive does not exist in protocol v0: 204 with an empty body.",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "0",
+     "expo-runtime-version": "9.9.9"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "No branch mapping found\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 404
+   },
+   "expectStatus": 404,
+   "id": "manifest-unknown-channel",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "no-such-channel",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "No channel name provided\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "manifest-missing-channel",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "No app id provided\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "manifest-missing-app-id",
+   "note": "Seed contract: EXPO_APP_ID unset (or SKIP_LEGACY_APP_ID_FALLBACK=true) on both targets, so no legacy app-id fallback applies.",
+   "request": {
+    "headers": {
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "Invalid protocol version\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "manifest-invalid-protocol-version",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "not-a-number",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "Invalid platform\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "manifest-invalid-platform",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "blackberry",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "No runtime version provided\n"
+    },
+    "forbiddenHeaders": [
+     "cache-control",
+     "expo-protocol-version",
+     "expo-sfv-version",
+     "expo-manifest-filters",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "manifest-missing-runtime",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "createdAt": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "type": "string"
+         },
+         "launchAsset.hash": {
+          "type": "string"
+         },
+         "launchAsset.key": {
+          "type": "string"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-platform-runtime-query-fallback",
+   "note": "Platform/runtime may also arrive as query parameters.",
+   "request": {
+    "headers": {
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-protocol-version": "1"
+    },
+    "method": "GET",
+    "path": "/manifest?platform=ios&runtimeVersion=${RUNTIME}"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "json": {
+      "arrayLengthAtMostField": [
+       "branches",
+       "total"
+      ],
+      "exactKeys": [
+       "branches",
+       "total"
+      ],
+      "fields": {
+       "branches": {
+        "type": "array"
+       },
+       "total": {
+        "type": "integer"
+       }
+      },
+      "itemShape": {
+       "branches": {
+        "lastUpdateAt": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "kind": "json"
+    },
+    "forbiddenHeaders": [
+     "content-security-policy",
+     "x-content-type-options",
+     "expo-protocol-version",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "branch-lists",
+   "note": "Seed contract: branch surfing enabled on the seeded channel. Body is {branches:[{name,lastUpdateAt}],total}.",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/branch_lists"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "json": {
+      "arrayLengthAtMostField": [
+       "branches",
+       "total"
+      ],
+      "exactKeys": [
+       "branches",
+       "total"
+      ],
+      "fields": {
+       "branches": {
+        "type": "array"
+       },
+       "total": {
+        "type": "integer"
+       }
+      },
+      "itemShape": {
+       "branches": {
+        "lastUpdateAt": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "kind": "json"
+    },
+    "forbiddenHeaders": [
+     "content-security-policy",
+     "x-content-type-options",
+     "expo-protocol-version",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "branch-lists-all",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "android",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/branch_lists?all=1"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "No channel name provided\n"
+    },
+    "forbiddenHeaders": [
+     "content-security-policy",
+     "cache-control",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "branch-lists-missing-channel",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-platform": "ios",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/branch_lists"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "Invalid platform. Expected \"ios\" or \"android\".\n"
+    },
+    "forbiddenHeaders": [
+     "content-security-policy",
+     "cache-control",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 400
+   },
+   "expectStatus": 400,
+   "id": "branch-lists-invalid-platform",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "blackberry",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/branch_lists"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "404 page not found\n"
+    },
+    "forbiddenHeaders": [
+     "content-security-policy",
+     "cache-control"
+    ],
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 404
+   },
+   "expectStatus": 404,
+   "id": "unknown-route",
+   "request": {
+    "method": "GET",
+    "path": "/no-such-route"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "empty"
+    },
+    "forbiddenHeaders": [
+     "content-type",
+     "cache-control",
+     "content-security-policy"
+    ],
+    "headers": {
+     "content-length": "0"
+    },
+    "status": 405
+   },
+   "expectStatus": 405,
+   "id": "manifest-wrong-method",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "POST",
+    "path": "/manifest"
+   }
+  }
+ ],
+ "defaults": {
+  "APP_ID": "00000000-0000-4000-8000-000000000001",
+  "BRANCH": "main",
+  "CHANNEL": "production",
+  "CLIENT_ID": "9d2f0c4a-5b6e-47a1-8c3d-2e4f6a8b0c1d",
+  "MAIN_KEY_ID": "main",
+  "RUNTIME": "1.0.0",
+  "SECONDARY_KEY_ID": "secondary"
+ },
+ "note": "Differential request sequence with absolute per-side expectations. ${APP_ID}, ${CHANNEL}, ${RUNTIME}, ${CLIENT_ID}, ${BRANCH}, ${MAIN_KEY_ID}, ${SECONDARY_KEY_ID} are substituted from JUDGE_<name> env vars (defaults below). Expectations are derived from the Go handlers (internal/handlers/manifest_handler.go, branch_list_handler.go, internal/services/expo_protocol_service.go writeResponse/putRawResponse, internal/router routes): status, required/forbidden headers, multipart part count/names/header sequence, directive/update identity, and signature presence/keyid are asserted on EACH side independently, so both targets being wrong the same way still fails.",
+ "seedContract": [
+  "Both targets seeded identically: same app (${APP_ID}), channel (${CHANNEL}) mapped to branch ${BRANCH}, a normal (non-rollback) update for runtime ${RUNTIME} on both ios and android, no channel/update rollout in play for ${CLIENT_ID}.",
+  "The app holds two signing keys, keyids ${MAIN_KEY_ID} and ${SECONDARY_KEY_ID}; the runner key registry carries both public keys for ${APP_ID}.",
+  "Branch surfing is enabled on the seeded channel (otherwise /branch_lists answers 404).",
+  "EXPO_APP_ID is unset or SKIP_LEGACY_APP_ID_FALLBACK=true on both targets (no legacy app-id fallback).",
+  "No branch-surf block applies, so expo-server-defined-headers is absent."
+ ],
+ "version": 2
+}

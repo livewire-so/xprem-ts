@@ -1,0 +1,42 @@
+name: Porting judge
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  judge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26
+      - name: Golden vectors and mutation self-check (Node)
+        run: node scripts/judge/run.mjs
+      - name: Golden vectors and mutation self-check (Bun)
+        run: bun scripts/judge/run.mjs
+      - name: Black-box differential runner self-test
+        run: node scripts/judge/blackbox-selftest.mjs
+      - name: Golden fixtures against the Go original
+        run: go test ./scripts/judge/gocheck/...
+      - name: DB contract (migrations and SQL unchanged vs upstream pin)
+        run: node scripts/porting/check-db-contract.mjs
+      - name: Runtime spikes (signing, streaming)
+        run: |
+          node scripts/porting/spike-signing.mjs
+          bun scripts/porting/spike-signing.mjs
+          node scripts/porting/spike-streaming.mjs

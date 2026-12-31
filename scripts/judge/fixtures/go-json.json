@@ -1,0 +1,854 @@
+{
+ "cases": [
+  {
+   "expected": "{\"id\":\"u-1\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"runtimeVersion\":\"1.0.0\",\"assets\":[],\"launchAsset\":{\"hash\":\"abc\",\"key\":\"bundle\",\"contentType\":\"application/javascript\"}}",
+   "id": "struct-field-order",
+   "note": "Struct fields encode in declaration order, not alphabetical.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "id",
+      "u-1"
+     ],
+     [
+      "createdAt",
+      "2026-01-01T00:00:00Z"
+     ],
+     [
+      "runtimeVersion",
+      "1.0.0"
+     ],
+     [
+      "assets",
+      []
+     ],
+     [
+      "launchAsset",
+      {
+       "$type": "struct",
+       "fields": [
+        [
+         "hash",
+         "abc"
+        ],
+        [
+         "key",
+         "bundle"
+        ],
+        [
+         "contentType",
+         "application/javascript"
+        ]
+       ]
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"keep\":\"x\"}",
+   "id": "omitempty-zero-values-dropped",
+   "note": "omitempty drops false, 0, empty string, nil pointer, empty slice/map.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "a",
+      false,
+      "omitempty"
+     ],
+     [
+      "b",
+      0,
+      "omitempty"
+     ],
+     [
+      "c",
+      "",
+      "omitempty"
+     ],
+     [
+      "d",
+      null,
+      "omitempty"
+     ],
+     [
+      "e",
+      [],
+      "omitempty"
+     ],
+     [
+      "f",
+      {
+       "$type": "map",
+       "entries": []
+      },
+      "omitempty"
+     ],
+     [
+      "g",
+      {
+       "$type": "nilSlice"
+      },
+      "omitempty"
+     ],
+     [
+      "h",
+      {
+       "$type": "bytes",
+       "bytes": []
+      },
+      "omitempty"
+     ],
+     [
+      "keep",
+      "x"
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"ptrZero\":0,\"ptrEmptyString\":\"\",\"structZero\":{\"x\":0},\"one\":1,\"truthy\":true}",
+   "id": "omitempty-nonempty-kept",
+   "note": "A non-nil pointer to a zero value and a zero struct value are not empty.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "ptrZero",
+      {
+       "$type": "ptr",
+       "value": 0
+      },
+      "omitempty"
+     ],
+     [
+      "ptrEmptyString",
+      {
+       "$type": "ptr",
+       "value": ""
+      },
+      "omitempty"
+     ],
+     [
+      "structZero",
+      {
+       "$type": "struct",
+       "fields": [
+        [
+         "x",
+         0
+        ]
+       ]
+      },
+      "omitempty"
+     ],
+     [
+      "one",
+      1,
+      "omitempty"
+     ],
+     [
+      "truthy",
+      true,
+      "omitempty"
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"nilSlice\":null,\"emptySlice\":[],\"nilMap\":null,\"emptyMap\":{},\"nilBytes\":null,\"emptyBytes\":\"\"}",
+   "id": "nil-vs-empty-collections",
+   "note": "Nil slice/map/[]byte encode as null; empty non-nil as []/{}/\"\".",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "nilSlice",
+      {
+       "$type": "nilSlice"
+      }
+     ],
+     [
+      "emptySlice",
+      []
+     ],
+     [
+      "nilMap",
+      {
+       "$type": "nilMap"
+      }
+     ],
+     [
+      "emptyMap",
+      {
+       "$type": "map",
+       "entries": []
+      }
+     ],
+     [
+      "nilBytes",
+      {
+       "$type": "nilBytes"
+      }
+     ],
+     [
+      "emptyBytes",
+      {
+       "$type": "bytes",
+       "bytes": []
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"a\":\"aGVsbG8=\",\"b\":\"+/++\",\"c\":\"AA==\"}",
+   "id": "bytes-base64",
+   "note": "[]byte is base64 StdEncoding, padded.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "a",
+      {
+       "$type": "bytes",
+       "bytes": [
+        104,
+        101,
+        108,
+        108,
+        111
+       ]
+      }
+     ],
+     [
+      "b",
+      {
+       "$type": "bytes",
+       "bytes": [
+        251,
+        255,
+        190
+       ]
+      }
+     ],
+     [
+      "c",
+      {
+       "$type": "bytes",
+       "bytes": [
+        0
+       ]
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"branch\":\"a\\u003cb\\u003ec\\u0026d\",\"url\":\"https://example.com/?a=1\\u0026b=2\"}",
+   "id": "html-escaping",
+   "note": "Default Marshal escapes <, >, & as \\u003c etc. This is part of the signed manifest bytes.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "branch",
+      "a<b>c&d"
+     ],
+     [
+      "url",
+      "https://example.com/?a=1&b=2"
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "\"q\\\"bs\\\\nl\\ncr\\rtb\\t nul\\u0000 us\\u001f del slash/ apos'\"",
+   "id": "string-escapes",
+   "note": "Quote, backslash, \\n \\r \\t, other control chars as \\u00XX, DEL raw, slash and apostrophe raw.",
+   "value": "q\"bs\\nl\ncr\rtb\t nul\u0000 us\u001f del slash/ apos'"
+  },
+  {
+   "expected": "\"\\u0008\\u000c\"",
+   "id": "string-backspace-formfeed",
+   "note": "Go has no \\b or \\f short escapes: backspace and form feed encode as \\u0008 and \\u000c.",
+   "value": "\b\f"
+  },
+  {
+   "expected": "\"a\\u2028b\\u2029c\"",
+   "id": "line-separators-escaped",
+   "note": "U+2028/U+2029 escape even though they are valid in JSON strings.",
+   "value": "a b c"
+  },
+  {
+   "expected": "{\"branch\":\"기능-브랜치\",\"emoji\":\"🚀\"}",
+   "id": "unicode-raw",
+   "note": "Non-ASCII text is emitted as raw UTF-8, not \\u escapes.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "branch",
+      "기능-브랜치"
+     ],
+     [
+      "emoji",
+      "🚀"
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "\"\\ufffdx\\ufffd\"",
+   "id": "string-lone-surrogates",
+   "note": "Lone UTF-16 surrogates in a JS string (given as code units) have no UTF-8 form; each becomes \\ufffd.",
+   "value": {
+    "$type": "stringCodeUnits",
+    "units": [
+     55296,
+     120,
+     56320
+    ]
+   }
+  },
+  {
+   "expected": "\"\\ufffda\\ufffd(\"",
+   "id": "invalid-utf8-replaced",
+   "note": "Each invalid UTF-8 byte in a Go string becomes the six-byte escape \\ufffd, not a raw U+FFFD.",
+   "value": {
+    "$type": "stringBytes",
+    "bytes": [
+     255,
+     97,
+     195,
+     40
+    ]
+   }
+  },
+  {
+   "expected": "\"\\ufffd\\ufffdA\"",
+   "id": "invalid-utf8-truncated-multibyte",
+   "note": "A truncated 3-byte sequence is two invalid bytes: two \\ufffd escapes, then the ASCII byte. A lossy TextDecoder would collapse it to one replacement.",
+   "value": {
+    "$type": "stringBytes",
+    "bytes": [
+     226,
+     130,
+     65
+    ]
+   }
+  },
+  {
+   "expected": "\"\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd\"",
+   "id": "invalid-utf8-overlong-and-surrogate",
+   "note": "Overlong C0 AF and surrogate-half ED A0 80 are invalid byte by byte: five escapes.",
+   "value": {
+    "$type": "stringBytes",
+    "bytes": [
+     192,
+     175,
+     237,
+     160,
+     128
+    ]
+   }
+  },
+  {
+   "expected": "\"﻿a\"",
+   "id": "string-bytes-bom-preserved",
+   "note": "EF BB BF is a valid U+FEFF in a Go string and marshals raw; Go does not strip a BOM the way TextDecoder does.",
+   "value": {
+    "$type": "stringBytes",
+    "bytes": [
+     239,
+     187,
+     191,
+     97
+    ]
+   }
+  },
+  {
+   "expected": "\"�\"",
+   "id": "string-bytes-genuine-replacement-raw",
+   "note": "A genuine U+FFFD (EF BF BD) marshals as raw UTF-8, unlike the \\ufffd escape used for invalid bytes.",
+   "value": {
+    "$type": "stringBytes",
+    "bytes": [
+     239,
+     191,
+     189
+    ]
+   }
+  },
+  {
+   "expected": "{\"A\":2,\"a\":3,\"b\":1,\"z\":5,\"é\":4}",
+   "id": "map-string-keys-byte-order",
+   "note": "Map keys sort in byte order: uppercase before lowercase, non-ASCII last.",
+   "value": {
+    "$type": "map",
+    "entries": [
+     [
+      "b",
+      1
+     ],
+     [
+      "A",
+      2
+     ],
+     [
+      "a",
+      3
+     ],
+     [
+      "é",
+      4
+     ],
+     [
+      "z",
+      5
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"z\":3,\"\":2,\"𐀀\":1}",
+   "id": "map-astral-keys-byte-order",
+   "note": "Map keys sort by UTF-8 bytes (= code point order): z, U+E000, U+10000. JS UTF-16 code-unit order would put the astral key before U+E000.",
+   "value": {
+    "$type": "map",
+    "entries": [
+     [
+      "𐀀",
+      1
+     ],
+     [
+      "",
+      2
+     ],
+     [
+      "z",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"-1\":\"neg\",\"10\":\"ten\",\"2\":\"two\"}",
+   "id": "map-int-keys-string-order",
+   "note": "Integer map keys are stringified, then sorted as strings in byte order: -1, 10, 2 (not numeric order).",
+   "value": {
+    "$type": "map",
+    "entries": [
+     [
+      10,
+      "ten"
+     ],
+     [
+      2,
+      "two"
+     ],
+     [
+      -1,
+      "neg"
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"-1\":\"neg\",\"9007199254740992\":\"exact\",\"9007199254740993\":\"plus-one\"}",
+   "id": "map-int64-keys-exact",
+   "note": "int64 map keys beyond 2^53 render exact digits; routing them through a JS Number would collapse 9007199254740992 and ...993.",
+   "value": {
+    "$type": "map",
+    "entries": [
+     [
+      {
+       "$type": "int64Key",
+       "value": "9007199254740993"
+      },
+      "plus-one"
+     ],
+     [
+      {
+       "$type": "int64Key",
+       "value": "9007199254740992"
+      },
+      "exact"
+     ],
+     [
+      -1,
+      "neg"
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "{\"a\":2,\"\\ufffda\":1}",
+   "id": "map-invalid-utf8-key",
+   "note": "A map key holding invalid UTF-8 sorts by its raw bytes and renders with \\ufffd escapes.",
+   "value": {
+    "$type": "map",
+    "entries": [
+     [
+      {
+       "$type": "stringBytes",
+       "bytes": [
+        255,
+        97
+       ]
+      },
+      1
+     ],
+     [
+      "a",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "[-9223372036854775808,9223372036854775807,18446744073709551615,9007199254740991,0,-1,1500000000]",
+   "id": "integers-exact",
+   "note": "int64/uint64 render exact digits beyond 2^53; time.Duration is its nanosecond count.",
+   "value": [
+    {
+     "$type": "int64",
+     "value": "-9223372036854775808"
+    },
+    {
+     "$type": "int64",
+     "value": "9223372036854775807"
+    },
+    {
+     "$type": "uint64",
+     "value": "18446744073709551615"
+    },
+    9007199254740991,
+    0,
+    -1,
+    {
+     "$type": "durationNs",
+     "value": "1500000000"
+    }
+   ]
+  },
+  {
+   "expected": "[0.1,100,100000000000000000000,1e+21,0.000001,1e-7,1.5e-7,-0,123456789.12345679,5e-324,1.7976931348623157e+308,-2.5e-10]",
+   "id": "float64-format",
+   "note": "float64: 'f' format for 1e-6 <= |x| < 1e21, else 'e' with cleaned exponent; -0 keeps its sign.",
+   "value": [
+    {
+     "$type": "float",
+     "value": "0.1"
+    },
+    {
+     "$type": "float",
+     "value": "100"
+    },
+    {
+     "$type": "float",
+     "value": "1e20"
+    },
+    {
+     "$type": "float",
+     "value": "1e21"
+    },
+    {
+     "$type": "float",
+     "value": "0.000001"
+    },
+    {
+     "$type": "float",
+     "value": "1e-7"
+    },
+    {
+     "$type": "float",
+     "value": "1.5e-7"
+    },
+    {
+     "$type": "float",
+     "value": "-0"
+    },
+    {
+     "$type": "float",
+     "value": "123456789.123456789"
+    },
+    {
+     "$type": "float",
+     "value": "5e-324"
+    },
+    {
+     "$type": "float",
+     "value": "1.7976931348623157e308"
+    },
+    {
+     "$type": "float",
+     "value": "-2.5e-10"
+    }
+   ]
+  },
+  {
+   "expected": "[0.1,0.33333334,1.5]",
+   "id": "float32-format",
+   "note": "float32 marshals at 32-bit precision (shortest float32 round-trip).",
+   "value": [
+    {
+     "$type": "float32",
+     "value": "0.1"
+    },
+    {
+     "$type": "float32",
+     "value": "0.333333333333"
+    },
+    {
+     "$type": "float32",
+     "value": "1.5"
+    }
+   ]
+  },
+  {
+   "expectedError": true,
+   "id": "float-nan-error",
+   "note": "NaN is a Marshal error in Go.",
+   "value": {
+    "$type": "float",
+    "value": "NaN"
+   }
+  },
+  {
+   "expectedError": true,
+   "id": "float-inf-error",
+   "note": "+Inf is a Marshal error in Go.",
+   "value": {
+    "$type": "float",
+    "value": "Infinity"
+   }
+  },
+  {
+   "expected": "{\"metadata\":{\"a\":\"\\u003cx\\u003e\\u0026\",\"n\":1.0,\"m\":1e2,\"s\":\"a b\"}}",
+   "id": "raw-message-compacted",
+   "note": "json.RawMessage compacts whitespace, HTML-escapes strings, preserves number literals.",
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "metadata",
+      {
+       "$type": "raw",
+       "json": " { \"a\" : \"<x>&\", \"n\": 1.0, \"m\": 1e2, \"s\": \"a b\" } "
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "[null]",
+   "id": "raw-message-nil",
+   "note": "A nil json.RawMessage encodes as null.",
+   "value": [
+    {
+     "$type": "raw",
+     "json": null
+    }
+   ]
+  },
+  {
+   "expectedError": true,
+   "id": "raw-message-empty-error",
+   "note": "An empty non-nil json.RawMessage is a Marshal error, unlike nil.",
+   "value": {
+    "$type": "raw",
+    "json": ""
+   }
+  },
+  {
+   "expectedError": true,
+   "id": "raw-message-invalid-error",
+   "note": "Invalid JSON in a RawMessage is a Marshal error.",
+   "value": {
+    "$type": "raw",
+    "json": "{"
+   }
+  },
+  {
+   "expected": "[{\"expoClient\":{\"name\":\"app\"},\"branch\":\"main\"},{\"expoClient\":{\"name\":\"app\"},\"branch\":\"main\",\"branchSurfingRefused\":\"qa\"}]",
+   "id": "manifest-extra-omitempty",
+   "note": "ExtraManifestData shape: branchSurfingRefused omitted when empty, present when stamped.",
+   "value": [
+    {
+     "$type": "struct",
+     "fields": [
+      [
+       "expoClient",
+       {
+        "$type": "raw",
+        "json": "{\"name\":\"app\"}"
+       }
+      ],
+      [
+       "branch",
+       "main"
+      ],
+      [
+       "branchSurfingRefused",
+       "",
+       "omitempty"
+      ]
+     ]
+    },
+    {
+     "$type": "struct",
+     "fields": [
+      [
+       "expoClient",
+       {
+        "$type": "raw",
+        "json": "{\"name\":\"app\"}"
+       }
+      ],
+      [
+       "branch",
+       "main"
+      ],
+      [
+       "branchSurfingRefused",
+       "qa",
+       "omitempty"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "expected": "[{\"type\":\"rollBackToEmbedded\",\"parameters\":{\"commitTime\":\"2026-01-01T00:00:00.000Z\"}},{\"type\":\"noUpdateAvailable\"}]",
+   "id": "directive-shapes",
+   "note": "Rollback and noUpdateAvailable directive bodies.",
+   "value": [
+    {
+     "$type": "struct",
+     "fields": [
+      [
+       "type",
+       "rollBackToEmbedded"
+      ],
+      [
+       "parameters",
+       {
+        "$type": "struct",
+        "fields": [
+         [
+          "commitTime",
+          "2026-01-01T00:00:00.000Z"
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$type": "struct",
+     "fields": [
+      [
+       "type",
+       "noUpdateAvailable"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "expected": "{\"ok\":true}\n",
+   "id": "encoder-newline",
+   "note": "Encoder.Encode appends a trailing newline; Marshal does not.",
+   "options": {
+    "newline": true
+   },
+   "value": {
+    "$type": "struct",
+    "fields": [
+     [
+      "ok",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "expected": "\"<a>&\"",
+   "id": "escape-html-off",
+   "note": "SetEscapeHTML(false) leaves <, >, & raw. No MIT-tree call site does this today; pinned so the difference is explicit.",
+   "options": {
+    "escapeHTML": false
+   },
+   "value": "<a>&"
+  },
+  {
+   "expected": "[null,0,\"\",false,[],{}]",
+   "id": "nested-nulls-and-zeros",
+   "note": "Null, zero, empty string, false, empty slice and empty map stay distinct inside a slice.",
+   "value": [
+    null,
+    0,
+    "",
+    false,
+    [],
+    {
+     "$type": "map",
+     "entries": []
+    }
+   ]
+  },
+  {
+   "expected": "[{},{}]",
+   "id": "empty-struct",
+   "note": "An empty struct and an empty map both encode as {}.",
+   "value": [
+    {
+     "$type": "struct",
+     "fields": []
+    },
+    {
+     "$type": "map",
+     "entries": []
+    }
+   ]
+  },
+  {
+   "expected": "[{\"z\":1,\"a\":2},{\"a\":2,\"z\":1}]",
+   "id": "struct-vs-map-order-contrast",
+   "note": "Struct fields keep declaration order (z, a); map keys sort (a, z).",
+   "value": [
+    {
+     "$type": "struct",
+     "fields": [
+      [
+       "z",
+       1
+      ],
+      [
+       "a",
+       2
+      ]
+     ]
+    },
+    {
+     "$type": "map",
+     "entries": [
+      [
+       "z",
+       1
+      ],
+      [
+       "a",
+       2
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "note": "Hand-authored from Go encoding/json Marshal semantics (HTML escaping on, as in every json.Marshal call in the MIT tree). Expected values are the exact bytes Go produces; gocheck marshals equivalent Go types for every case in CI. Invalid UTF-8 bytes each become the escape \\ufffd; a genuine U+FFFD or BOM stays raw.",
+ "version": 2
+}
