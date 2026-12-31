@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { initConfigDefaults, resetConfigForTest } from "../../config/config.ts";
+import { errNotSupportedInStatelessMode } from "../repository/errors.ts";
 import { FakeClock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
 import {
@@ -12,9 +14,14 @@ import {
   buildUniqueKeyString,
   Client,
   errAlreadyRunning,
+  errJobNotFound,
   jobCancel,
   jobSnooze,
   jobsEnqueue,
+  jobsGet,
+  jobsLatestByArg,
+  jobsCancel,
+  jobsStop,
   migrateRiverSchema,
   newPeriodicJob,
   nextRetryNs,
@@ -23,10 +30,10 @@ import {
   Workers,
   type JobArgs,
 } from "./client.ts";
-import { cancelRequested, lastError, uiState } from "./status.ts";
+import { cancelRequested, lastError, outputBytesOf, uiState } from "./status.ts";
 import { JobRow, AttemptError } from "./client.ts";
-import { newTracker, outputOf } from "./tracker.ts";
-import { utf8Bytes } from "../gostd/strings.ts";
+import { marshalOutput, newTracker, Output, outputOf } from "./tracker.ts";
+import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
 
 const NOW_NS = 1_767_225_600_000_000_000n; // 2026-01-01T00:00:00Z
 const NOW_TEXT = "2026-01-01 00:00:00+00";
@@ -38,7 +45,7 @@ interface RecordedQuery {
 
 class FakeExecutor {
   queries: RecordedQuery[] = [];
-  handler: (text: string, params: unknown[]) => unknown[][] = () => [];
+  handler: (text: string, params: unknown[]) => unknown[][] | Promise<unknown[][]> = () => [];
 
   async query(text: string, params: unknown[]) {
     this.queries.push({ text, params });
@@ -47,7 +54,7 @@ class FakeExecutor {
     if (text.startsWith("SELECT version FROM river_migration")) {
       return { rows: [[1], [2], [3], [4], [5], [6], [7]], rowCount: 7 };
     }
-    const rows = this.handler(text, params);
+    const rows = await this.handler(text, params);
     return { rows, rowCount: rows.length };
   }
 
@@ -118,6 +125,10 @@ test("unique key string mirrors river dbunique", () => {
     buildUniqueKeyString({ excludeKind: true, byQueue: true }, "k", "{}", [], "q", NOW_NS),
     "&queue=q",
   );
+  assert.equal(buildUniqueKeyString({ byArgs: true }, "k", "{}", [], "q", NOW_NS),
+    "&kind=k&args={}");
+  assert.equal(buildUniqueKeyString({ byArgs: true }, "k", '{"𐀀":1,"Ａ":2}', [], "q", NOW_NS),
+    '&kind=k&args={"Ａ":2,"𐀀":1}');
   // Live-states mask: available/pending/retryable/running/scheduled.
   assert.equal(
     uniqueStatesBitmask(["available", "pending", "retryable", "running", "scheduled"]),
@@ -129,6 +140,8 @@ test("retry backoff is errorCount^4 seconds with jitter", () => {
   assert.equal(nextRetryNs(NOW_NS, 1, () => 0.5), NOW_NS + 1_000_000_000n);
   assert.equal(nextRetryNs(NOW_NS, 2, () => 0.5), NOW_NS + 16_000_000_000n);
   assert.equal(nextRetryNs(NOW_NS, 3, () => 0), NOW_NS + 72_900_000_000n);
+  assert.equal(nextRetryNs(NOW_NS, 1, () => 0.500000004), NOW_NS + 1_000_000_000n);
+  assert.equal(nextRetryNs(NOW_NS, 310, () => 0.5), NOW_NS + 2n ** 63n - 1n);
 });
 
 test("enqueue inserts and surfaces unique-skip as already running", async () => {
@@ -165,23 +178,101 @@ test("enqueue inserts and surfaces unique-skip as already running", async () => 
   await client.stop();
 });
 
-test("nil client forms match Go nil receiver", async () => {
-  await assert.rejects(jobsEnqueue(null, signal(), {
-    kind: () => "k",
-    encodeArgs: () => "{}",
-  }));
+test("nil and uninitialized clients match Go and never query", async () => {
+  const executor = new FakeExecutor();
+  for (const client of [null, new Client(executor)]) {
+    await assert.rejects(jobsEnqueue(client, signal(), {
+      kind: () => "k",
+      encodeArgs: () => "{}",
+    }), (err) => err === errNotSupportedInStatelessMode);
+    assert.equal(await jobsGet(client, signal(), "42"), null);
+    assert.equal(await jobsLatestByArg(client, signal(), "k", "id", "x"), null);
+    assert.equal(await jobsCancel(client, signal(), "42"), false);
+    await jobsStop(client);
+  }
+  assert.equal(executor.queries.length, 0);
+});
+
+test("lookup and cancel handle bad or missing IDs and wrap real failures", async (t) => {
+  const executor = new FakeExecutor();
+  const client = await startedClient(executor);
+  t.after(() => client.stop());
+  await client.pollOnce(signal());
+  const before = executor.queries.length;
+  for (const id of ["", " 42", "42\n", "1e1", "9223372036854775808", "-9223372036854775809"]) {
+    assert.equal(await client.get(signal(), id), null);
+    assert.equal(await client.cancel(signal(), id), false);
+  }
+  assert.equal(executor.queries.length, before);
+  assert.equal(await client.get(signal(), "+0042"), null);
+  assert.equal(executor.queries.at(-1)?.params[0], "42");
+  assert.equal(await client.cancel(signal(), "42"), false);
+  assert.equal(await client.latestByArg(signal(), "k", "id", "x"), null);
+
+  executor.handler = () => { throw new PortError("wrapped missing", { causes: [errJobNotFound] }); };
+  assert.equal(await client.get(signal(), "42"), null);
+  assert.equal(await client.cancel(signal(), "42"), false);
+
+  executor.handler = () => [jobRow({ 1: "discarded", 11: ['{"error":"old","ERROR":"new"}'] })];
+  const scanned = await client.get(signal(), "42");
+  assert.ok(scanned);
+  assert.equal(lastError(scanned), "new");
+  executor.handler = () => [jobRow({ 11: ['{"attempt":1e2}'] })];
+  await assert.rejects(client.get(signal(), "42"), /^PortError: failed to read the job: json:/);
+
+  executor.handler = () => { throw new PortError("database unavailable"); };
+  await assert.rejects(client.get(signal(), "42"), { message: "failed to read the job: database unavailable" });
+  await assert.rejects(client.cancel(signal(), "42"), { message: "failed to cancel the job: database unavailable" });
+  await assert.rejects(client.latestByArg(signal(), "k", "id", "x"), {
+    message: "failed to list the scope's jobs: database unavailable",
+  });
+});
+
+test("enqueue wraps pre-insert failures and validates queues and tags", async (t) => {
+  const executor = new FakeExecutor();
+  const client = await startedClient(executor);
+  t.after(() => client.stop());
+  const args = { kind: () => "k", encodeArgs: () => "{}" };
+  await assert.rejects(client.enqueue(signal(), {
+    ...args,
+    encodeArgs: () => { throw new PortError("failed encoding"); },
+  }), { message: "failed to enqueue the job: error marshaling args to JSON: failed encoding" });
+  await assert.rejects(client.enqueue(signal(), {
+    ...args, insertOpts: () => ({ queue: "Invalid" }),
+  }), { message: 'failed to enqueue the job: queue name is invalid, expected letters and numbers separated by underscores or hyphens: "Invalid"' });
+  await assert.rejects(client.enqueue(signal(), {
+    ...args, insertOpts: () => ({ tags: ["ab"] }),
+  }), { message: String.raw`failed to enqueue the job: tags should match regex \A[\w][\w\-]+[\w]\z` });
+  await assert.rejects(client.enqueue(signal(), {
+    ...args, insertOpts: () => ({ uniqueOpts: { byArgs: true, byPeriod: 1n } }),
+  }), { message: "failed to enqueue the job: UniqueOpts.ByPeriod should not be less than 1 second" });
+  assert.equal(executor.find("INSERT INTO river_job").length, 0);
+
+  executor.handler = (text) => text.startsWith("INSERT INTO river_job") ? [[...jobRow(), false]] : [];
+  const past = NOW_NS - 60_000_000_000n;
+  const future = NOW_NS + 60_000_000_000n;
+  for (const scheduledAt of [past, future]) {
+    await client.enqueue(signal(), {
+      ...args, insertOpts: () => ({ scheduledAt, uniqueOpts: { byPeriod: 60_000_000_000n } }),
+    });
+  }
+  const [first, second] = executor.find("INSERT INTO river_job");
+  assert.equal(first.params[8], "scheduled");
+  assert.equal(second.params[8], "scheduled");
+  assert.equal(first.params[10], second.params[10]);
 });
 
 test("poll fetches, runs, completes; failure retries then discards", async () => {
   const executor = new FakeExecutor();
   const client = await startedClient(executor);
-  let mode: "ok" | "fail" = "ok";
+  let mode: "ok" | "fail" | "null" = "ok";
   addWorker(client.workers(), {
     kind: "test-kind",
     decodeArgs: () => ({}),
     timeout: () => 60_000_000_000n,
     work: async () => {
       if (mode === "fail") throw new PortError("boom");
+      if (mode === "null") return Promise.reject(null);
     },
   });
   let fetched = false;
@@ -210,7 +301,8 @@ test("poll fetches, runs, completes; failure retries then discards", async () =>
   assert.equal(retry[0].params[1], "available");
   assert.match(String(retry[0].params[3]), /boom/);
 
-  // Failure at max attempts -> discarded + finalized.
+  // Even a non-Error rejection at max attempts discards the job.
+  mode = "null";
   fetched = false;
   executor.queries = [];
   executor.handler = (text, params) => {
@@ -226,6 +318,7 @@ test("poll fetches, runs, completes; failure retries then discards", async () =>
   const discard = executor.find("attempt = CASE");
   assert.equal(discard[0].params[1], "discarded");
   assert.notEqual(discard[0].params[4], null);
+  assert.equal(JSON.parse(String(discard[0].params[3])).error, "null");
   await client.stop();
 });
 
@@ -255,13 +348,15 @@ test("snooze and cancel worker errors", async () => {
   let finalize = executor.find("attempt = CASE");
   assert.equal(finalize[0].params[1], "scheduled");
 
-  thrown = jobCancel(new PortError("stop"));
+  const inner = jobCancel(new PortError("stop"));
+  thrown = new PortError("outer: " + inner.message, { causes: [inner] });
   fetched = false;
   executor.queries = [];
   await client.pollOnce(signal());
   await new Promise((resolve) => setTimeout(resolve, 10));
   finalize = executor.find("attempt = CASE");
   assert.equal(finalize[0].params[1], "cancelled");
+  assert.equal(JSON.parse(String(finalize[0].params[3])).error, "outer: JobCancelError: stop");
   await client.stop();
 });
 
@@ -328,6 +423,9 @@ test("migration applies missing versions in order, skips existing", async () => 
     return { rows: [], rowCount: 0 };
   };
   await migrateRiverSchema(signal(), fresh);
+  const lockIndex = fresh.queries.findIndex(({ text }) => text.includes("pg_advisory_xact_lock"));
+  const probeIndex = fresh.queries.findIndex(({ text }) => text.includes("to_regclass"));
+  assert.ok(lockIndex >= 0 && lockIndex < probeIndex);
   const versions = fresh
     .find("INSERT INTO river_migration")
     .map((q) => q.params[0]).filter((v) => v !== undefined);
@@ -472,7 +570,11 @@ test("cancel notifies river_control; fetch filters kind and paused queue", async
   executor.queries = [];
   await client.pollOnce(signal());
   await client.pollOnce(signal());
-  const fetch = executor.find("locked_jobs")[0];
+  const fetches = executor.find("locked_jobs");
+  assert.deepEqual(fetches.slice(0, 3).map(({ params }) => [params[0], params[2]]), [
+    ["default", 10], ["bsdiff", 2], ["sourcemap-index", 1],
+  ]);
+  const fetch = fetches[0];
   assert.match(fetch.text, /kind = ANY\(\$6::text\[\]\)/);
   assert.match(fetch.text, /river_queue\.paused_at IS NOT NULL/);
   assert.deepEqual(fetch.params[5], ["test-kind"]);
@@ -514,49 +616,55 @@ test("rescue discards unregistered kind, spares negative timeout", async () => {
   await client.stop();
 });
 
-test("stop waits, then interrupts with attempt refund and no error", async () => {
+test("Stop logs its deadline without aborting an in-flight claim or disabling the client", async () => {
   const executor = new FakeExecutor();
+  const messages: unknown[][] = [];
   const client = new Client(executor, {
-    clock: new FakeClock({ wallNs: NOW_NS, monotonicNs: 0n }),
-    randomFloat: () => 0.5,
-    sleep: (_ms, signal) =>
-      new Promise<void>((resolve) => {
-        if (signal.aborted) resolve();
-        else signal.addEventListener("abort", () => resolve(), { once: true });
-      }),
-    logger: () => undefined,
-    stopTimeoutMs: 30,
+    logger: (...message) => { messages.push(message); },
+    stopTimeoutMs: 10,
   });
-  await client.start(signal());
+  const started = new AbortController();
+  let workSignal: AbortSignal | undefined;
   addWorker(client.workers(), {
     kind: "test-kind",
     decodeArgs: () => ({}),
-    timeout: () => 3_600_000_000_000n,
-    work: (ctx) =>
-      new Promise<void>((_resolve, reject) => {
-        ctx.addEventListener("abort", () => reject(new Error("ctx done")), {
-          once: true,
-        });
-      }),
+    work: (ctx) => new Promise<void>((_resolve, reject) => {
+      workSignal = ctx;
+      if (ctx.aborted) reject(ctx.reason);
+      else ctx.addEventListener("abort", () => reject(ctx.reason), { once: true });
+    }),
   });
-  let fetched = false;
-  executor.handler = (text, params) => {
+  let releaseFetch!: (rows: unknown[][]) => void;
+  const delayedFetch = new Promise<unknown[][]>((resolve) => { releaseFetch = resolve; });
+  let beganFetch!: () => void;
+  const fetching = new Promise<void>((resolve) => { beganFetch = resolve; });
+  executor.handler = (text) => {
     if (text.includes("locked_jobs")) {
-      if (params[0] !== "default" || fetched) return [];
-      fetched = true;
-      return [jobRow({ 1: "running", 2: 3, 4: NOW_TEXT })];
+      beganFetch();
+      return delayedFetch;
     }
+    if (text.includes("WHERE id =")) return [jobRow()];
     return [];
   };
+  await client.start(started.signal);
+  await fetching;
+  await client.stop();
+  assert.equal(messages[1][0], "[jobs] river client did not stop cleanly: %v");
+  assert.equal(String(messages[1][1]), "PortError: context deadline exceeded");
+  assert.equal((await client.get(signal(), "42"))?.id, 42n);
+  assert.equal(executor.find("to_regclass").length, 0);
+  releaseFetch([jobRow({ 1: "running", 2: 3, 4: NOW_TEXT })]);
   await client.pollOnce(signal());
-  await client.pollOnce(signal());
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(workSignal?.aborted, false);
+  assert.equal(executor.find("locked_jobs").length, 1);
+
+  started.abort();
   await client.stop();
   const finalize = executor.find("attempt = CASE").at(-1);
+  assert.equal(workSignal?.aborted, true);
   assert.equal(finalize?.params[1], "available");
-  assert.equal(finalize?.params[2], 2); // attempt refunded
-  assert.equal(finalize?.params[3], null); // no error recorded
-  // Fenced on the attempt that ran.
+  assert.equal(finalize?.params[2], 3);
+  assert.equal(JSON.parse(String(finalize?.params[3])).error, "context canceled");
   assert.equal(finalize?.params[8], 3);
 });
 
@@ -576,4 +684,196 @@ test("duplicate periodic id rejected; cancel/snooze wording", async () => {
     "JobCancelError: stop",
   );
   assert.equal(jobSnooze(300_000_000_000n).message, "JobSnoozeError: 5m0s");
+});
+
+test("status decodes Go pointer fields and preserves raw output tokens", () => {
+  for (const [metadata, requested] of [
+    ['{"CANCEL_ATTEMPTED_AT":""}', true],
+    ['{"cancel_attempted_at":"yes","CANCEL_ATTEMPTED_AT":null}', false],
+    ['{"cancel_attempted_at":false,"CANCEL_ATTEMPTED_AT":"yes"}', false],
+    ['{"cancel_attempted_at":"yes","ignored":1e400}', true],
+    ['{"cancel_attempted_at":null}', false],
+    ['{"cancel_attempted_at": 10}', false],
+    ['{"cancel_attempted_at":"yes",}', false],
+    ['null', false],
+    ['[]', false],
+  ] as const) {
+    assert.equal(cancelRequested(new JobRow({ state: "running", metadata: utf8Bytes(metadata) })), requested, metadata);
+  }
+  const errors = [new AttemptError({ error: "first" }), new AttemptError({ error: "last" })];
+  assert.equal(lastError(new JobRow({ state: "discarded", errors })), "last");
+  assert.equal(lastError(new JobRow({ state: "discarded" })), "");
+  assert.equal(lastError(new JobRow({ state: "retryable", errors })), "");
+
+  const raw = '{ "processed" : 9007199254740993, "succeeded":1e2 }';
+  const output = (metadata: string) => outputBytesOf(new JobRow({ metadata: utf8Bytes(metadata) }));
+  assert.deepEqual(output('{"output":false,"OUTPUT":' + raw + '}'), utf8Bytes(raw));
+  assert.deepEqual(output('{"output":null}'), utf8Bytes("null"));
+  assert.equal(output('{"output":123} trailing'), null);
+});
+
+test("OutputOf matches Go partial decode and warnings omitempty", () => {
+  const decode = (metadata: string) => outputOf(new JobRow({ metadata: utf8Bytes(metadata) }));
+  assert.deepEqual(decode('{"output": {"processed":5,"PROCESSED":1e2,"succeeded":1.0,"warnings":["a","b"],"WARNINGS":[null,3,"c"]}}'),
+    new Output({ processed: 5, succeeded: 0, warnings: ["a", "b", "c"] }));
+  assert.deepEqual(decode('{"output": {"processed":9223372036854775808,"succeeded":4,"warnings":[null,3,"c"]}}'),
+    new Output({ processed: 0, succeeded: 4, warnings: ["", "", "c"] }));
+  for (const metadata of ['{"output":{"processed":3', '{"output":null}', '{"output":[]}', 'null']) {
+    assert.deepEqual(decode(metadata), new Output(), metadata);
+  }
+  assert.deepEqual(decode('{"output":{"warnings":[]}}').warnings, []);
+  for (const warnings of [null, []]) {
+    assert.equal(marshalOutput(new Output({ warnings })), '{"processed":0,"succeeded":0}');
+  }
+  assert.equal(marshalOutput(new Output({ warnings: ["<", ""] })),
+    String.raw`{"processed":0,"succeeded":0,"warnings":["\u003c",""]}`);
+});
+
+test("tracker records ordered snapshots, logs persistence failure, and continues", async (t) => {
+  const messages: unknown[][] = [];
+  initConfigDefaults(() => "", {
+    logger: {
+      printf: (...args) => { messages.push(args); },
+      fatalf: () => { throw new Error("unexpected fatal"); },
+    },
+  });
+  t.after(resetConfigForTest);
+  const executor = new FakeExecutor();
+  const client = await startedClient(executor);
+  t.after(() => client.stop());
+  addWorker(client.workers(), {
+    kind: "test-kind",
+    decodeArgs: () => ({}),
+    work: async (ctx, job) => {
+      const tracker = newTracker(job.id);
+      await Promise.all([tracker.succeed(ctx), tracker.skip(ctx, "reason"), tracker.succeed(ctx)]);
+    },
+  });
+  let fetched = false;
+  let writes = 0;
+  executor.handler = (text, params) => {
+    if (text.includes("locked_jobs") && params[0] === "default" && !fetched) {
+      fetched = true;
+      return [jobRow({ 1: "running", 2: 1, 4: NOW_TEXT })];
+    }
+    if (text.includes("metadata = CASE WHEN $2::jsonb")) {
+      if (++writes === 1) throw new PortError("transient failure");
+      return [jobRow()];
+    }
+    return [];
+  };
+  await client.pollOnce(signal());
+  await client.pollOnce(signal());
+  await client.stop();
+  assert.deepEqual(executor.find("metadata = CASE WHEN $2::jsonb").map(({ params }) => params[1]), [
+    '{"output":{"processed":1,"succeeded":1}}',
+    '{"output":{"processed":2,"succeeded":1,"warnings":["reason"]}}',
+    '{"output":{"processed":3,"succeeded":2,"warnings":["reason"]}}',
+  ]);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].slice(0, 2), ["[jobs] job %d could not persist progress: %v", 42n]);
+  assert.equal(String(messages[0][2]), "PortError: transient failure");
+  assert.equal(executor.find("attempt = CASE").at(-1)?.params[7],
+    '{"output":{"processed":3,"succeeded":2,"warnings":["reason"]}}');
+});
+
+test("interval polls align across independent startup phases and retain a failed bucket", async () => {
+  const interval = 7_000_000_000n;
+  const bucket = NOW_NS - NOW_NS % interval;
+  const firstClock = new FakeClock({ wallNs: bucket + 1_000_000_000n });
+  const secondClock = new FakeClock({ wallNs: bucket + 6_000_000_000n });
+  const executor = new FakeExecutor();
+  const executor2 = new FakeExecutor();
+  const client = new Client(executor, { clock: firstClock, logger: () => undefined });
+  const other = new Client(executor2, { clock: secondClock, logger: () => undefined });
+  for (const poller of [client, other]) {
+    poller.addPeriodic(newPeriodicJob(periodicInterval(interval), () => ({
+      args: { kind: () => "bucket", encodeArgs: () => "{}" },
+    })));
+    await poller.pollOnce(signal());
+  }
+  firstClock.advance(6_000_000_000n);
+  secondClock.advance(1_000_000_000n);
+  executor.handler = (text) => {
+    if (text.startsWith("INSERT INTO river_job")) throw new PortError("retry");
+    return [];
+  };
+  executor2.handler = (text) => text.startsWith("INSERT INTO river_job") ? [[...jobRow(), true]] : [];
+  await client.pollOnce(signal());
+  await other.pollOnce(signal());
+  assert.equal(executor.find("INSERT INTO river_job").length, 1);
+  assert.equal(executor2.find("INSERT INTO river_job").length, 1);
+  firstClock.advance(29_000_000_000n);
+  await client.pollOnce(signal());
+  assert.equal(executor.find("INSERT INTO river_job").length, 1);
+  firstClock.advance(1_000_000_000n);
+  executor.handler = executor2.handler;
+  await client.pollOnce(signal());
+  const [first, retried] = executor.find("INSERT INTO river_job");
+  const duplicate = executor2.find("INSERT INTO river_job")[0];
+  assert.deepEqual(retried.params, first.params);
+  assert.deepEqual(duplicate.params, first.params);
+});
+
+test("rescuer honors the worker horizon and appends the pinned error before retry", async () => {
+  const executor = new FakeExecutor();
+  const clock = new FakeClock({ wallNs: NOW_NS });
+  const client = new Client(executor, { clock, randomFloat: () => 0.5, logger: () => undefined });
+  addWorker(client.workers(), {
+    kind: "test-kind", decodeArgs: () => ({}), timeout: () => 7_200_000_000_000n,
+    work: async () => undefined,
+  });
+  addWorker(client.workers(), {
+    kind: "decode-error", decodeArgs: () => { throw new PortError("bad args"); },
+    work: async () => undefined,
+  });
+  const stuckAt = "2025-12-31 22:00:00+00";
+  executor.handler = (text) => text.includes("attempted_at <") ? [
+    jobRow({ 0: "1", 1: "running", 2: 2, 4: stuckAt, 11: [{ error: "first failure" }] }),
+    jobRow({ 0: "2", 1: "running", 2: 2, 3: 2, 4: stuckAt, 12: "decode-error" }),
+    jobRow({ 0: "3", 1: "running", 2: 1, 4: "2025-12-31 22:30:00+00" }),
+    jobRow({ 0: "4", 1: "running", 2: 1, 4: stuckAt, 13: '{"cancel_attempted_at":"invalid"}' }),
+    jobRow({ 0: "5", 1: "running", 2: 1, 4: stuckAt, 13: '{"CANCEL_ATTEMPTED_AT":"2025-12-31T22:00:00Z"}' }),
+  ] : [];
+  await client.pollOnce(signal());
+  clock.advance(29_000_000_000n);
+  await client.pollOnce(signal());
+  assert.equal(executor.find("attempted_at <").length, 1);
+  const updates = executor.find("river:rescue_count");
+  assert.deepEqual(updates.map(({ params }) => [params[0], params[2]]), [
+    ["1", "retryable"], ["2", "discarded"], ["5", "cancelled"],
+  ]);
+  assert.equal(updates[0].params[3], "2026-01-01 00:00:16+00");
+  assert.equal(JSON.parse(String(updates[1].params[5])).error, "Stuck job rescued by JobRescuer");
+  assert.match(updates[0].text, /AND attempted_at = \$2::timestamptz/);
+});
+
+test("cron startup deduplicates within a gap and subsecond ticks stay distinct", async () => {
+  const firstTick = NOW_NS + 500_000_000n;
+  const secondTick = NOW_NS + 750_000_000n;
+  const clock = new FakeClock({ wallNs: NOW_NS });
+  const otherClock = new FakeClock({ wallNs: NOW_NS + 100_000_000n });
+  const executor = new FakeExecutor();
+  const otherExecutor = new FakeExecutor();
+  const client = new Client(executor, { clock });
+  const other = new Client(otherExecutor, { clock: otherClock });
+  const schedule = (now: bigint) => [firstTick, secondTick].find((tick) => tick > now) ?? null;
+  const periodic = newPeriodicJob(schedule, () => ({
+    args: { kind: () => "cron", encodeArgs: () => "{}" },
+  }), { runOnStart: true });
+  executor.handler = otherExecutor.handler =
+    (text) => text.startsWith("INSERT INTO river_job") ? [[...jobRow(), false]] : [];
+  client.addPeriodic(periodic);
+  other.addPeriodic(periodic);
+  await client.pollOnce(signal());
+  await other.pollOnce(signal());
+  clock.advance(500_000_000n);
+  await client.pollOnce(signal());
+  clock.advance(250_000_000n);
+  await client.pollOnce(signal());
+
+  const keys = executor.find("INSERT INTO river_job").map(({ params }) => params[10]);
+  assert.equal(keys[0], otherExecutor.find("INSERT INTO river_job")[0].params[10]);
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 3);
 });

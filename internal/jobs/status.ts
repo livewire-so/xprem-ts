@@ -1,7 +1,6 @@
 // Port of internal/jobs/status.go.
 
-import { jsonUnmarshal } from "../gostd/encoding_json.ts";
-import { utf8Bytes } from "../gostd/strings.ts";
+import { jsonDecode } from "../gostd/encoding_json.ts";
 import {
   jobStateCancelled,
   jobStateCompleted,
@@ -44,50 +43,33 @@ export function cancelRequested(job: JobRow): boolean {
   if (job.state !== jobStateRunning) {
     return false;
   }
-  let metadata: unknown;
+  const metadata = { cancelAttemptedAt: null as string | null };
   try {
-    metadata = jsonUnmarshal(job.metadata);
+    jsonDecode(job.metadata, (d) => d.readStruct(metadata, "", "struct", [{
+      name: "cancel_attempted_at",
+      decode: (field, target) => {
+        target.cancelAttemptedAt = field.readPointer(
+          target.cancelAttemptedAt, () => "", (value, current) => value.readString(current),
+        );
+      },
+    }]));
+    return metadata.cancelAttemptedAt !== null;
   } catch {
     return false;
   }
-  if (
-    metadata === null ||
-    typeof metadata !== "object" ||
-    Array.isArray(metadata)
-  ) {
-    return false;
-  }
-  // Go decodes into a struct with a *string field: a present JSON null
-  // leaves the pointer nil, and a non-string value is a decode error,
-  // which Go answers false. Only a string counts as requested.
-  const value = (metadata as Record<string, unknown>)["cancel_attempted_at"];
-  return typeof value === "string";
 }
 
-// outputBytesOf is rivertype.JobRow.Output: the raw JSON payload recorded
-// under the metadata "output" key, or null when none was recorded or the
-// metadata does not decode. Kept here beside its status readers; the
-// tracker writes the same key through the client.
+// outputBytesOf is rivertype.JobRow.Output: the last matching raw JSON
+// value, including a literal null, with the stored token bytes intact.
 export function outputBytesOf(job: JobRow): Uint8Array | null {
-  let metadata: unknown;
+  const metadata = { output: null as Uint8Array | null };
   try {
-    metadata = jsonUnmarshal(job.metadata);
+    jsonDecode(job.metadata, (d) => d.readStruct(metadata, "metadataWithOutput", "struct", [{
+      name: "output",
+      decode: (field, target) => { target.output = field.readRaw(target.output); },
+    }]));
+    return metadata.output;
   } catch {
     return null;
   }
-  if (
-    metadata === null ||
-    typeof metadata !== "object" ||
-    Array.isArray(metadata)
-  ) {
-    return null;
-  }
-  const output = (metadata as Record<string, unknown>)["output"];
-  if (output === undefined || output === null) {
-    return null;
-  }
-  // Go returns the RawMessage bytes as stored. The executor hands jsonb
-  // back parsed or as normalized text, so re-encoding the parsed value
-  // is the normalized form either way (the pgdb decodeBytes rule).
-  return utf8Bytes(JSON.stringify(output));
 }

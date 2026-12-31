@@ -1,7 +1,7 @@
 // Port of internal/jobs/tracker.go.
 
 import { configLogger } from "../../config/config.ts";
-import { jsonField, jsonQuote, jsonUnmarshal } from "../gostd/encoding_json.ts";
+import { jsonDecode, jsonQuote } from "../gostd/encoding_json.ts";
 import { clientFromContext, recordOutput, type JobRow } from "./client.ts";
 import { outputBytesOf } from "./status.ts";
 
@@ -29,25 +29,36 @@ export function marshalOutput(output: Output): string {
 export function outputOf(job: JobRow): Output {
   const out = new Output();
   const raw = outputBytesOf(job);
-  if (raw !== null) {
-    let parsed: unknown;
-    try {
-      parsed = jsonUnmarshal(raw);
-    } catch {
-      return out;
-    }
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>;
-      const processed = jsonField(record, "processed");
-      if (typeof processed === "number") out.processed = processed;
-      const succeeded = jsonField(record, "succeeded");
-      if (typeof succeeded === "number") out.succeeded = succeeded;
-      const warnings = jsonField(record, "warnings");
-      if (Array.isArray(warnings)) {
-        out.warnings = warnings.map((w) => (typeof w === "string" ? w : ""));
-      }
-    }
+  if (raw === null) return out;
+
+  const decoded = { processed: 0n, succeeded: 0n, warnings: out.warnings };
+  try {
+    jsonDecode(raw, (d) => d.readStruct(decoded, "Output", "jobs.Output", [
+      {
+        name: "processed",
+        decode: (field, target) => { target.processed = field.readInt64(target.processed, "int"); },
+      },
+      {
+        name: "succeeded",
+        decode: (field, target) => { target.succeeded = field.readInt64(target.succeeded, "int"); },
+      },
+      {
+        name: "warnings",
+        decode: (field, target) => {
+          target.warnings = field.readSlice(
+            target.warnings, "[]string", () => "", (item, current) => item.readString(current),
+          );
+        },
+      },
+    ]));
+  } catch {
+    // Go ignores the decode error and returns the partially populated struct.
   }
+  // Keep the existing numeric Output API. Valid int64 counters outside
+  // the safe integer range round on conversion to a JavaScript number.
+  out.processed = Number(decoded.processed);
+  out.succeeded = Number(decoded.succeeded);
+  out.warnings = decoded.warnings;
   return out;
 }
 
@@ -55,7 +66,7 @@ export function outputOf(job: JobRow): Output {
 export class Tracker {
   jobId: bigint;
   private out: Output = new Output();
-  // Persists are serialized through this chain: concurrent
+  // Intentional divergence: persists are serialized through this chain. Concurrent
   // succeed/skip calls capture snapshots synchronously, but their
   // jobUpdate round-trips could otherwise land out of order and an
   // older output would overwrite a newer one.

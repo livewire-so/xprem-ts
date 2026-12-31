@@ -14,11 +14,14 @@
 //
 // The River schema DDL embedded below is the rivermigrate bundle of
 // river v0.45.0 (the go.mod pin), applied under the river-migration
-// advisory lock exactly where Go applies it. Schema creation stays a
-// release/startup step, never an edge request-time step.
+// advisory lock by the D-10 release step. Clients assume that step ran.
 
 import { configLogger } from "../../config/config.ts";
-import type { Engine } from "../database/database.ts";
+import {
+  contextError,
+  errContextDeadlineExceeded,
+  type Engine,
+} from "../database/database.ts";
 import {
   acquireAdvisoryLock,
   riverMigrationLockId,
@@ -32,7 +35,7 @@ import {
 } from "../database/postgres/pgdb/runtime.ts";
 import { sha256 } from "../gostd/crypto_sha256.ts";
 import {
-  jsonField,
+  jsonDecode,
   jsonQuote,
   jsonUnmarshal,
 } from "../gostd/encoding_json.ts";
@@ -41,12 +44,12 @@ import {
   formatDuration,
   formatRFC3339Nano,
   zeroTime,
-  parseRFC3339Nano,
 } from "../gostd/time.ts";
-import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
+import { strconvParseInt } from "../gostd/strconv.ts";
+import { byteLength, stringCompare, stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
 import { errNotSupportedInStatelessMode } from "../repository/errors.ts";
 import { systemClock, type Clock } from "../types/clock.ts";
-import { errorsAs, PortError } from "../types/errors.ts";
+import { errorsAs, errorsIs, PortError } from "../types/errors.ts";
 
 export const errAlreadyRunning = new PortError(
   "a job of this kind is already running for this scope",
@@ -322,6 +325,9 @@ const jobTimeoutDefaultNs = 60_000_000_000n;
 const rescueAfterDefaultNs = 3_600_000_000_000n;
 const maxAttemptedBy = 100; // River's maxAttemptedBy
 const maxOutputSizeBytes = 32 * 1024 * 1024;
+const errJobCancelledRemotely = new JobCancelError(
+  new PortError("job cancelled remotely"),
+);
 
 // Poll bounds (D-10): at most 1s plus jitter, floor 100ms.
 const pollIntervalDefaultMs = 500;
@@ -355,22 +361,16 @@ interface PeriodicState {
   job: PeriodicJob;
   nextRunNs: bigint | null;
   started: boolean;
+  cronStartupBucketNs: bigint | null;
   // After a failed insert the period is retained (not skipped) and
   // retried once this monotonic deadline passes.
   retryAfterMs: number;
 }
 
 interface RunningJob {
-  id: bigint;
   queue: string;
   controller: AbortController;
   done: Promise<void>;
-  // Set by checkRunningCancels before aborting: the finalize then
-  // records River's remote-cancel error instead of the raw abort.
-  remoteCancel: boolean;
-  // Set by stop() once the graceful deadline passes: the finalize
-  // then records an interrupted attempt (attempt-1, no error).
-  interrupted: boolean;
 }
 
 // The work-context registry: river.ClientFromContextSafely and
@@ -378,6 +378,8 @@ interface RunningJob {
 // of the worker's context. The TS context is the AbortSignal handed
 // to Work, so the association rides a WeakMap keyed by that signal —
 // explicit threading, no ambient state (PORTING.md section 7).
+// AbortSignal composition does not inherit Go context values; output
+// writers use the signal handed to Work.
 interface WorkContext {
   client: Client;
   jobId: bigint;
@@ -428,56 +430,28 @@ function decodeAttemptErrors(value: unknown): AttemptError[] | null {
     throw new PortError("cannot scan errors into []AttemptError");
   }
   return value.map((entry) => {
-    // A NULL jsonb element scans as the zero AttemptError; an
-    // already-parsed object (jsonb through some executors) is used
-    // as-is; text/bytes are unmarshaled.
-    if (entry === null || entry === undefined) return new AttemptError();
-    let parsed: unknown;
-    if (
-      typeof entry === "object" &&
-      !Array.isArray(entry) &&
-      !(entry instanceof Uint8Array)
-    ) {
-      parsed = entry;
-    } else {
-      const bytes = decodeBytes(entry);
-      parsed = bytes === null ? null : (jsonUnmarshal(bytes) as unknown);
-    }
-    if (parsed === null) return new AttemptError();
-    if (typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new PortError("cannot scan errors into []AttemptError");
-    }
-    const record = parsed as Record<string, unknown>;
-    const at = jsonField(record, "at");
-    let atNs = zeroTime;
-    if (typeof at === "string") {
-      // A malformed timestamp is a scan error in Go, not a zero time.
-      atNs = parseRFC3339Nano(at);
-    } else if (at !== undefined && at !== null) {
-      throw new PortError("cannot scan AttemptError.at into time.Time");
-    }
-    const attempt = jsonField(record, "attempt");
-    if (
-      attempt !== undefined &&
-      attempt !== null &&
-      (typeof attempt !== "number" || !Number.isInteger(attempt))
-    ) {
-      throw new PortError("cannot scan AttemptError.attempt into int");
-    }
-    const error = jsonField(record, "error");
-    const trace = jsonField(record, "trace");
-    if (
-      (error !== undefined && error !== null && typeof error !== "string") ||
-      (trace !== undefined && trace !== null && typeof trace !== "string")
-    ) {
-      throw new PortError("cannot scan AttemptError error/trace into string");
-    }
-    return new AttemptError({
-      at: atNs,
-      attempt: typeof attempt === "number" ? attempt : 0,
-      error: typeof error === "string" ? error : "",
-      trace: typeof trace === "string" ? trace : "",
-    });
+    const raw = decodeBytes(entry);
+    if (raw === null) return new AttemptError();
+    const decoded = { at: zeroTime, attempt: 0n, error: "", trace: "" };
+    jsonDecode(raw, (d) => d.readStruct(decoded, "AttemptError", "rivertype.AttemptError", [
+      {
+        name: "at",
+        decode: (field, target) => { target.at = field.readTime(target.at); },
+      },
+      {
+        name: "attempt",
+        decode: (field, target) => { target.attempt = field.readInt64(target.attempt, "int"); },
+      },
+      {
+        name: "error",
+        decode: (field, target) => { target.error = field.readString(target.error); },
+      },
+      {
+        name: "trace",
+        decode: (field, target) => { target.trace = field.readString(target.trace); },
+      },
+    ]));
+    return new AttemptError({ ...decoded, attempt: Number(decoded.attempt) });
   });
 }
 
@@ -570,6 +544,8 @@ function decodeJobRow(row: unknown[]): JobRow {
     attemptedBy: textArray(row[10]),
     errors: decodeAttemptErrors(row[11]),
     kind: String(row[12]),
+    // Exact token bytes require an executor that returns raw JSONB.
+    // The shared codec re-encodes values from executors that parse JSONB.
     metadata: decodeBytes(row[13]) ?? utf8Bytes("{}"),
     queue: String(row[14]),
     tags: textArray(row[15]),
@@ -675,8 +651,10 @@ function rawJsonObjectEntries(
 // uniqueArgsFragment is the &args= value: the unique-tagged subset
 // (dotted keys are nested paths, sjson-style) or the whole args with
 // top-level keys sorted, raw value bytes preserved either way. When
-// no unique field is present the fragment is empty — River hashes
-// "&args=" with nothing after it, not "{}".
+// a tagged subset selects no field, River hashes "&args=" with nothing
+// after it. An untagged empty object contributes "&args={}".
+// Paths follow the fixed struct tags of the ported job kinds. This
+// parser handles object traversal, without GJSON's selectors or array paths.
 function uniqueArgsFragment(
   encodedArgs: string,
   uniqueArgKeys: string[],
@@ -684,10 +662,7 @@ function uniqueArgsFragment(
   const entries = rawJsonObjectEntries(encodedArgs);
   if (entries === null) return "";
   if (uniqueArgKeys.length === 0) {
-    if (entries.length === 0) return "";
-    const sorted = [...entries].sort((a, b) =>
-      a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
-    );
+    const sorted = [...entries].sort((a, b) => stringCompare(a.key, b.key));
     return (
       "{" +
       sorted.map((e) => `${jsonQuote(e.key)}:${e.rawValue}`).join(",") +
@@ -698,7 +673,7 @@ function uniqueArgsFragment(
   type Node = Map<string, Node | string>;
   const root: Node = new Map();
   let found = false;
-  for (const path of [...uniqueArgKeys].sort()) {
+  for (const path of [...uniqueArgKeys].sort(stringCompare)) {
     const segments = path.split(".");
     let level = entries;
     let raw: string | null = null;
@@ -760,6 +735,7 @@ export function buildUniqueKeyString(
   uniqueArgKeys: string[],
   queue: string,
   scheduledAtNs: bigint,
+  periodic?: { bucketNs: bigint; cronStartup: boolean },
 ): string {
   let out = "";
   if (!uniqueOpts.excludeKind) {
@@ -768,7 +744,10 @@ export function buildUniqueKeyString(
   if (uniqueOpts.byArgs) {
     out += "&args=" + uniqueArgsFragment(encodedArgs, uniqueArgKeys);
   }
-  if (uniqueOpts.byPeriod !== undefined && uniqueOpts.byPeriod !== 0n) {
+  if (periodic !== undefined) {
+    out += (periodic.cronStartup ? "&startup=" : "&period=") +
+      formatRFC3339Nano(periodic.bucketNs);
+  } else if (uniqueOpts.byPeriod !== undefined && uniqueOpts.byPeriod !== 0n) {
     const period = uniqueOpts.byPeriod;
     // Go's time.Truncate counts from the zero time, not the Unix
     // epoch; periods that do not divide a day land differently.
@@ -880,13 +859,17 @@ export function nextRetryNs(
   errorCount: number,
   randomFloat: () => number,
 ): bigint {
-  const maxDurationSeconds = Number(2n ** 63n - 1n) / 1e9;
+  const maxDuration = 2n ** 63n - 1n;
+  const maxDurationSeconds = Number(maxDuration) / 1e9;
   let retrySeconds = Math.min(errorCount ** 4, maxDurationSeconds);
   if (retrySeconds !== maxDurationSeconds) {
     retrySeconds += retrySeconds * (randomFloat() * 0.2 - 0.1);
     retrySeconds = Math.min(retrySeconds, maxDurationSeconds);
   }
-  return nowNs + BigInt(Math.round(retrySeconds * 1e9));
+  // Saturate before conversion. River's float-to-duration conversion at
+  // the cap can overflow on Go; a TS retry must still be in the future.
+  const retryNs = BigInt(Math.trunc(retrySeconds * 1e9));
+  return nowNs + (retryNs > maxDuration ? maxDuration : retryNs);
 }
 
 function attemptErrorJson(error: AttemptError): string {
@@ -905,15 +888,8 @@ function byteaParam(bytes: Uint8Array | null): string | null {
 }
 
 function defaultClientId(clock: Clock): string {
-  let suffix = "";
-  try {
-    const bytes = crypto.getRandomValues(new Uint8Array(4));
-    suffix = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-  } catch {
-    suffix = Math.floor(Math.random() * 0xffffffff)
-      .toString(16)
-      .padStart(8, "0");
-  }
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  const suffix = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
   const stamp = formatRFC3339Nano(clock.nowWallNs())
     .replace(/[-:]/g, "_")
     .replace(".", "_")
@@ -940,7 +916,9 @@ export class Client {
   ]);
   private readonly running = new Map<bigint, RunningJob>();
   private readonly stopTimeoutMs: number;
-  private started = false;
+  private initialized = false;
+  private workParent: AbortSignal | null = null;
+  private stopDrain: Promise<void> | null = null;
   private stopController: AbortController | null = null;
   private loopDone: Promise<void> | null = null;
   private lastRescueMs: number | null = null;
@@ -978,15 +956,13 @@ export class Client {
             resolve();
             return;
           }
-          const timer = setTimeout(resolve, ms);
-          signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
-          );
+          const finish = () => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, ms);
+          signal.addEventListener("abort", finish, { once: true });
         }));
   }
 
@@ -1015,94 +991,78 @@ export class Client {
       job,
       nextRunNs: null,
       started: false,
+      cronStartupBucketNs: null,
       retryAfterMs: 0,
     });
   }
 
   async start(ctx: AbortSignal): Promise<void> {
-    let release: () => Promise<void>;
-    try {
-      release = await acquireAdvisoryLock(
-        ctx,
-        this.executor,
-        riverMigrationLockId,
-        "river migration",
+    if (ctx.aborted) {
+      throw errorf("failed to start the river client: %w", contextError(ctx));
+    }
+    if (this.loopDone !== null) {
+      throw errorf(
+        "failed to start the river client: %w",
+        new PortError("client already started"),
       );
-    } catch (err) {
-      throw err;
     }
-    try {
-      await migrateRiverSchema(ctx, this.executor);
-    } catch (err) {
-      await release().catch(() => undefined);
-      throw errorf("failed to migrate the river schema: %w", err);
-    }
-    await release();
-    if (this.started) {
-      throw errorf("failed to start the river client: %w", new PortError("client already started"));
-    }
-    this.started = true;
+    // D-10: migrations are a separate release step. The first poll checks
+    // connectivity, so a DB failure here is logged by the poller. A client
+    // with an empty registry can still enqueue for workers on another host.
+    this.initialized = true;
+    this.workParent = ctx;
     this.stopController = new AbortController();
     const loopSignal = AbortSignal.any([ctx, this.stopController.signal]);
-    this.loopDone = this.pollLoop(loopSignal);
-    // The loop is supervised: its failures log, never float.
-    this.loopDone.catch((err: unknown) => {
+    this.loopDone = this.pollLoop(loopSignal).catch((err: unknown) => {
       this.log("[jobs] poll loop stopped: %v", err);
     });
     this.log("🛠️  [JOBS] River job client started");
   }
 
-  // stop halts polling and waits for in-flight jobs up to Go's 30s
-  // graceful-stop deadline, without cancelling their contexts: a job
-  // that finishes inside the window completes normally. Past the
-  // deadline the work contexts are cancelled and the attempts are
-  // interrupted (attempt-1, no error recorded), River's soft-stop
-  // semantics, so another poller retries them as if never attempted.
+  // Go passes a 30s wait deadline to Stop with SoftStopTimeout unset.
+  // Expiring the wait logs the deadline and leaves the drain in progress.
+  // The Start signal is separate and can still interrupt work.
   async stop(): Promise<void> {
-    if (!this.started) return;
-    this.started = false;
+    if (this.loopDone === null) return;
     this.stopController?.abort();
-    const waitForJobs = async (ms: number): Promise<boolean> => {
-      const inFlight = [...this.running.values()].map((job) => job.done);
-      if (inFlight.length === 0) return true;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timedOut = new Promise<"timeout">((resolve) => {
-        timer = setTimeout(() => resolve("timeout"), ms);
-      });
-      const outcome = await Promise.race([
-        Promise.allSettled(inFlight).then(() => "done" as const),
-        timedOut,
-      ]);
-      if (timer !== undefined) clearTimeout(timer);
-      return outcome === "done";
-    };
-    if (!(await waitForJobs(this.stopTimeoutMs))) {
-      for (const job of this.running.values()) {
-        job.interrupted = true;
-        job.controller.abort(
-          new PortError("context deadline exceeded", {
-            code: "DeadlineExceeded",
-          }),
-        );
-      }
-      // Give the interrupted finalizes a bounded window to land.
-      if (!(await waitForJobs(Math.min(this.stopTimeoutMs, 5_000)))) {
+    this.stopDrain ??= this.drain();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), this.stopTimeoutMs);
+    });
+    try {
+      if (await Promise.race([this.stopDrain.then(() => false), timedOut])) {
         this.log(
           "[jobs] river client did not stop cleanly: %v",
-          new PortError("context deadline exceeded"),
+          errContextDeadlineExceeded,
         );
       }
+    } finally {
+      clearTimeout(timer);
     }
-    await this.loopDone?.catch(() => undefined);
+  }
+
+  private async drain(): Promise<void> {
+    await Promise.allSettled([this.loopDone, this.polling]);
+    // A fetch already in flight can claim work after Stop begins.
+    await Promise.allSettled([...this.running.values()].map((job) => job.done));
+    this.loopDone = null;
+    this.workParent = null;
+    this.stopDrain = null;
   }
 
   // enqueue inserts args as a job; errAlreadyRunning when a unique
   // constraint skipped the insert.
   async enqueue(ctx: AbortSignal, args: JobArgs): Promise<string> {
-    if (!this.started) {
+    if (!this.initialized) {
       throw errNotSupportedInStatelessMode;
     }
-    const inserted = await this.insert(ctx, args, undefined);
+    let inserted;
+    try {
+      inserted = await this.insert(ctx, args, undefined);
+    } catch (err) {
+      throw errorf("failed to enqueue the job: %w", err);
+    }
     if (inserted.uniqueSkippedAsDuplicate) {
       throw errAlreadyRunning;
     }
@@ -1115,7 +1075,16 @@ export class Client {
     ctx: AbortSignal,
     args: JobArgs,
     insertOpts: InsertOpts | undefined,
+    periodic?: { bucketNs: bigint; cronStartup: boolean },
   ): Promise<{ job: JobRow; uniqueSkippedAsDuplicate: boolean }> {
+    let encodedArgs: string;
+    try {
+      encodedArgs = args.encodeArgs();
+    } catch (err) {
+      throw errorf("error marshaling args to JSON: %w", err);
+    }
+    // D-10 permits insert-only deployments and worker registries split
+    // across deployments, so an insert need not have a local worker.
     const jobInsertOpts = args.insertOpts?.() ?? {};
     const opts = insertOpts ?? {};
     const nowNs = this.clock.nowWallNs();
@@ -1123,37 +1092,47 @@ export class Client {
       opts.maxAttempts || jobInsertOpts.maxAttempts || maxAttemptsDefault;
     const priority =
       opts.priority || jobInsertOpts.priority || priorityDefault;
-    if (priority < 1 || priority > 4) {
+    const queue = opts.queue || jobInsertOpts.queue || queueDefault;
+    if (byteLength(queue) > 64) {
+      throw new PortError("queue name cannot be longer than 64 characters");
+    }
+    if (!/^[a-z0-9]+(?:[_|-][a-z0-9]+)*$/.test(queue)) {
       throw errorf(
-        "failed to enqueue the job: %w",
-        new PortError("priority must be between 1 and 4"),
+        "queue name is invalid, expected letters and numbers separated by underscores or hyphens: %q",
+        queue,
       );
     }
-    const queue = opts.queue || jobInsertOpts.queue || queueDefault;
     const tags = opts.tags ?? jobInsertOpts.tags ?? [];
+    for (const tag of tags) {
+      if (byteLength(tag) > 255) {
+        throw new PortError("tags should be a maximum of 255 characters long");
+      }
+      if (!/^\w[\w-]+\w$/.test(tag)) {
+        throw new PortError(String.raw`tags should match regex \A[\w][\w\-]+[\w]\z`);
+      }
+    }
+    if (priority < 1 || priority > 4) {
+      throw new PortError("priority must be between 1 and 4");
+    }
     let uniqueOpts = opts.uniqueOpts;
     if (uniqueOptsIsEmpty(uniqueOpts)) uniqueOpts = jobInsertOpts.uniqueOpts;
     const scheduledAtNs =
       opts.scheduledAt ?? jobInsertOpts.scheduledAt ?? null;
     let state: JobState =
-      scheduledAtNs !== null && scheduledAtNs > nowNs
+      scheduledAtNs !== null && periodic === undefined
         ? jobStateScheduled
         : jobStateAvailable;
     if (opts.pending) state = jobStatePending;
-    const encodedArgs = args.encodeArgs();
     let uniqueKey: Uint8Array | null = null;
     let uniqueStatesMask = 0;
     if (!uniqueOptsIsEmpty(uniqueOpts)) {
       const resolved = uniqueOpts as UniqueOpts;
       validateUniqueOpts(resolved);
-      uniqueKey = uniqueKeyFor(
-        resolved,
-        args.kind(),
-        encodedArgs,
-        args.uniqueArgKeys?.() ?? [],
-        queue,
-        scheduledAtNs ?? nowNs,
-      );
+      const uniqueArgKeys = args.uniqueArgKeys?.() ?? [];
+      // River computes the ordinary key before it applies ScheduledAt.
+      uniqueKey = sha256(utf8Bytes(buildUniqueKeyString(
+        resolved, args.kind(), encodedArgs, uniqueArgKeys, queue, nowNs, periodic,
+      )));
       uniqueStatesMask = uniqueStatesBitmask(
         resolved.byState && resolved.byState.length > 0
           ? resolved.byState
@@ -1164,10 +1143,8 @@ export class Client {
       opts.metadata && opts.metadata.length > 0
         ? stringFromUtf8(opts.metadata)
         : "{}";
-    let result;
-    try {
-      result = await this.executor.query(
-        `INSERT INTO river_job (
+    const result = await this.executor.query(
+      `INSERT INTO river_job (
            args, created_at, kind, max_attempts, metadata, priority,
            queue, scheduled_at, state, tags, unique_key, unique_states
          ) VALUES (
@@ -1186,28 +1163,25 @@ export class Client {
            -- the xmax duplicate signal) without mutating it.
            DO UPDATE SET kind = river_job.kind
          RETURNING ${jobColumns}, (xmax <> 0) AS unique_skipped_as_duplicate`,
-        [
-          encodedArgs,
-          // created_at/scheduled_at default to the database clock,
-          // as River's insert does; the local clock only picks the
-          // state and the unique period bucket.
-          null,
-          args.kind(),
-          maxAttempts,
-          metadata,
-          priority,
-          queue,
-          scheduledAtNs === null ? null : encodeTimestamptz(scheduledAtNs),
-          state,
-          tags,
-          byteaParam(uniqueKey),
-          uniqueStatesMask,
-        ],
-        ctx,
-      );
-    } catch (err) {
-      throw errorf("failed to enqueue the job: %w", err);
-    }
+      [
+        encodedArgs,
+        // created_at/scheduled_at default to the database clock,
+        // as River's insert does; the local clock picks the ordinary
+        // unique period bucket.
+        null,
+        args.kind(),
+        maxAttempts,
+        metadata,
+        priority,
+        queue,
+        scheduledAtNs === null ? null : encodeTimestamptz(scheduledAtNs),
+        state,
+        tags,
+        byteaParam(uniqueKey),
+        uniqueStatesMask,
+      ],
+      ctx,
+    );
     const row = result.rows[0];
     return {
       job: decodeJobRow(row),
@@ -1216,25 +1190,26 @@ export class Client {
   }
 
   async get(ctx: AbortSignal, jobId: string): Promise<JobRow | null> {
-    if (!this.started) return null;
+    if (!this.initialized) return null;
     let id: bigint;
     try {
-      id = parseJobId(jobId);
+      id = strconvParseInt(jobId, 10, 64);
     } catch {
       return null;
     }
-    let result;
     try {
-      result = await this.executor.query(
+      const result = await this.executor.query(
         `SELECT ${jobColumns} FROM river_job WHERE id = $1::bigint LIMIT 1`,
         [id.toString()],
         ctx,
       );
+
+      if (result.rows.length === 0) return null;
+      return decodeJobRow(result.rows[0]);
     } catch (err) {
+      if (errorsIs(err, errJobNotFound)) return null;
       throw errorf("failed to read the job: %w", err);
     }
-    if (result.rows.length === 0) return null;
-    return decodeJobRow(result.rows[0]);
   }
 
   // latestByArg returns the newest job of the kind whose args carry the value
@@ -1245,30 +1220,30 @@ export class Client {
     argKey: string,
     argValue: string,
   ): Promise<JobRow | null> {
-    if (!this.started) return null;
-    let result;
+    if (!this.initialized) return null;
     try {
-      result = await this.executor.query(
+      const result = await this.executor.query(
         `SELECT ${jobColumns} FROM river_job
          WHERE kind = $1 AND args->>$2 = $3
          ORDER BY id DESC LIMIT 1`,
         [kind, argKey, argValue],
         ctx,
       );
+
+      if (result.rows.length === 0) return null;
+      return decodeJobRow(result.rows[0]);
     } catch (err) {
       throw errorf("failed to list the scope's jobs: %w", err);
     }
-    if (result.rows.length === 0) return null;
-    return decodeJobRow(result.rows[0]);
   }
 
   // cancel stops a job: immediately when it still waits, at its next context
   // check when it runs. False means the job is unknown.
   async cancel(ctx: AbortSignal, jobId: string): Promise<boolean> {
-    if (!this.started) return false;
+    if (!this.initialized) return false;
     let id: bigint;
     try {
-      id = parseJobId(jobId);
+      id = strconvParseInt(jobId, 10, 64);
     } catch {
       return false;
     }
@@ -1318,6 +1293,7 @@ export class Client {
         if (existing.rows.length === 0) return false;
       }
     } catch (err) {
+      if (errorsIs(err, errJobNotFound)) return false;
       throw errorf("failed to cancel the job: %w", err);
     }
     return true;
@@ -1390,6 +1366,7 @@ export class Client {
     // would start more jobs than maxWorkers allows. A concurrent
     // call coalesces onto the in-flight cycle instead of dropping.
     if (this.polling !== null) return this.polling;
+    if (ctx.aborted || this.stopController?.signal.aborted || this.workParent?.aborted) return;
     const cycle = this.pollCycle(ctx);
     this.polling = cycle;
     try {
@@ -1406,6 +1383,7 @@ export class Client {
     await this.maybeClean(ctx);
     await this.checkRunningCancels(ctx);
     for (const [queue, maxWorkers] of this.queueMaxWorkers) {
+      if (ctx.aborted || this.stopController?.signal.aborted || this.workParent?.aborted) break;
       const runningInQueue = [...this.running.values()].filter(
         (job) => job.queue === queue,
       ).length;
@@ -1532,73 +1510,48 @@ export class Client {
     const nowNs = this.clock.nowWallNs();
     const nowMs = Number(this.clock.nowMonotonicNs() / 1_000_000n);
     for (const state of this.periodic) {
+      const intervalNs = state.job.schedule.intervalNs ?? state.job.opts.intervalNs;
+      const interval = intervalNs !== undefined && intervalNs > 0n ? intervalNs : null;
+      const bucketStart = (instant: bigint) =>
+        interval === null ? instant : instant - ((instant % interval) + interval) % interval;
+      const nextRun = () =>
+        interval === null ? state.job.schedule(nowNs) : bucketStart(nowNs) + interval;
       if (!state.started) {
         state.started = true;
-        state.nextRunNs = state.job.opts.runOnStart
-          ? nowNs
-          : state.job.schedule(nowNs);
-        if (!state.job.opts.runOnStart) continue;
+        if (state.job.opts.runOnStart && interval === null) {
+          // A cron startup has no scheduled instant of its own. Deduplicate
+          // it by the next scheduled instant in a separate key namespace,
+          // so the regular tick at that instant can still fire.
+          state.cronStartupBucketNs = nextRun() ?? zeroTime;
+        }
+        state.nextRunNs = state.job.opts.runOnStart ? nowNs : nextRun();
       }
       if (state.nextRunNs === null || nowNs < state.nextRunNs) continue;
       if (nowMs < state.retryAfterMs) continue;
-      const scheduledNs = state.nextRunNs;
-      const constructed = state.job.constructorFn();
-      if (constructed === null) {
-        // The constructor declined this period; consume it.
-        state.nextRunNs = state.job.schedule(nowNs);
-        continue;
-      }
-      // Single-fire: the insert carries a unique key over kind +
-      // unique args + period bucket with all-state uniqueness, so
-      // the unique index rejects every other scheduler's insert for
-      // the period and the loser reads it as already-fired (D-10).
-      // Divergence (D-10, intentional): the row therefore carries
-      // unique_key/unique_states and scheduled_at pinned to the
-      // bucket instant, where a Go leader's periodic insert is a
-      // plain row scheduled at insert time. Mixed operation must
-      // let only one side own periodic firing (stage4-freeze.md
-      // section 9), and the cleaner deleting a finalized periodic
-      // row after its retention could let a >24h-late scheduler
-      // re-fire that bucket — bounded by the same precondition.
-      // The bucket interval is derived from the schedule; a legacy
-      // opts.intervalNs that disagrees is ignored, not obeyed.
-      const intervalNs =
-        state.job.schedule.intervalNs ?? state.job.opts.intervalNs;
-      const bucketNs =
-        intervalNs !== undefined && intervalNs > 0n
-          ? scheduledNs -
-            (((scheduledNs - zeroTime) % intervalNs) + intervalNs) %
-              intervalNs
-          : scheduledNs;
-      const baseOpts = constructed.args.insertOpts?.() ?? {};
-      const uniqueOpts: UniqueOpts = {
-        ...(baseOpts.uniqueOpts ?? {}),
-        byArgs: true,
-        // The period component of the key is the bucket instant:
-        // truncating the pinned bucket by the interval (or by 1s,
-        // the validation floor, for a cron-style scheduled instant)
-        // yields the bucket.
-        byPeriod:
-          intervalNs !== undefined && intervalNs > 0n
-            ? intervalNs
-            : 1_000_000_000n,
-        byState: [
-          jobStateAvailable,
-          jobStatePending,
-          jobStateRunning,
-          jobStateRetryable,
-          jobStateScheduled,
-          jobStateCompleted,
-          jobStateDiscarded,
-          jobStateCancelled,
-        ],
-      };
+      const bucketNs = bucketStart(state.nextRunNs);
+      // Divergence (D-10, intentional): interval ticks align to Unix
+      // epoch buckets and cron ticks use the exact scheduled instant. Rows
+      // carry all-state uniqueness and scheduled_at pinned to the tick
+      // (cron startup jobs use their immediate start time).
+      // Mixed operation requires one periodic owner. A scheduler delayed
+      // past retention can re-fire a bucket whose row the cleaner deleted.
+      // A failed insert retains its bucket for retry. After success or a
+      // declined constructor, resume the schedule from now without replay.
       try {
-        await this.insert(ctx, constructed.args, {
-          ...constructed.insertOpts,
-          scheduledAt: bucketNs,
-          uniqueOpts,
-        });
+        const constructed = state.job.constructorFn();
+        if (constructed !== null) {
+          await this.insert(ctx, constructed.args, {
+            ...constructed.insertOpts,
+            scheduledAt: bucketNs,
+            uniqueOpts: {
+              byArgs: true,
+              byState: allJobStates,
+            },
+          }, {
+            bucketNs: state.cronStartupBucketNs ?? bucketNs,
+            cronStartup: state.cronStartupBucketNs !== null,
+          });
+        }
       } catch (err) {
         // The period is retained, not skipped: nextRunNs stays, and
         // the insert retries after a bounded backoff. A unique-skip
@@ -1607,7 +1560,9 @@ export class Client {
         this.log("[jobs] periodic job insert failed: %v", err);
         continue;
       }
-      state.nextRunNs = state.job.schedule(nowNs);
+      state.nextRunNs = nextRun();
+      state.cronStartupBucketNs = null;
+      state.retryAfterMs = 0;
     }
   }
 
@@ -1657,19 +1612,20 @@ export class Client {
     nowNs: bigint,
   ): Promise<void> {
     if (row.attemptedAt === null) return;
-    const cancelAttempted = (() => {
-      try {
-        const metadata = jsonUnmarshal(row.metadata) as Record<
-          string,
-          unknown
-        >;
-        return typeof metadata["cancel_attempted_at"] === "string";
-      } catch {
-        return false;
-      }
-    })();
+    const metadata = { cancelAttemptedAt: zeroTime };
+    try {
+      jsonDecode(row.metadata, (d) => d.readStruct(metadata, "metadataWithCancelAttemptedAt", "struct", [{
+        name: "cancel_attempted_at",
+        decode: (field, target) => { target.cancelAttemptedAt = field.readTime(target.cancelAttemptedAt); },
+      }]));
+    } catch (err) {
+      // Skip a corrupt row so it cannot prevent the poller rescuing
+      // other jobs. River abandons its maintenance batch on this error.
+      this.log("[jobs] job %d: error unmarshaling job metadata: %v", row.id, err);
+      return;
+    }
+    const cancelAttempted = metadata.cancelAttemptedAt !== zeroTime;
     const definition = this.workersInternal.get(row.kind);
-    let errorMessage = "Stuck job rescued by JobRescuer";
     let discardNow = false;
     if (definition === undefined) {
       discardNow = true;
@@ -1682,8 +1638,7 @@ export class Client {
       } catch (err) {
         // Args that no longer decode will never run: retry while
         // attempts remain, discard at the cap, recording why.
-        errorMessage =
-          err instanceof Error ? err.message : String(err);
+        this.log("[jobs] job %d: error unmarshaling job args: %v", row.id, err);
         await this.applyRescue(
           ctx,
           row,
@@ -1691,13 +1646,12 @@ export class Client {
           row.attempt >= row.maxAttempts
             ? jobStateDiscarded
             : jobStateRetryable,
-          errorMessage,
         );
         return;
       }
       if (timeoutNs < 0n) return; // never rescued, by declaration
       const effective = timeoutNs === 0n ? jobTimeoutDefaultNs : timeoutNs;
-      if (nowNs - row.attemptedAt <= effective) return;
+      if (nowNs - row.attemptedAt < effective) return;
     }
     const discarded =
       !cancelAttempted && (discardNow || row.attempt >= row.maxAttempts);
@@ -1710,7 +1664,6 @@ export class Client {
         : discarded
           ? jobStateDiscarded
           : jobStateRetryable,
-      errorMessage,
     );
   }
 
@@ -1719,14 +1672,13 @@ export class Client {
     row: JobRow,
     nowNs: bigint,
     state: JobState,
-    errorMessage: string,
   ): Promise<void> {
     const finalized = state !== jobStateRetryable;
     const errorCount = (row.errors?.length ?? 0) + 1;
     const rescueError = new AttemptError({
       at: nowNs,
-      attempt: row.attempt,
-      error: errorMessage,
+      attempt: Math.max(0, row.attempt),
+      error: "Stuck job rescued by JobRescuer",
       trace: "",
     });
     // Fenced on attempt + attempted_at: a row another poller already
@@ -1776,10 +1728,9 @@ export class Client {
       const id = decodeInt64(row[0]);
       const running = this.running.get(id);
       if (running === undefined) continue;
-      running.remoteCancel = true;
-      running.controller.abort(
-        new PortError("context canceled", { code: "Canceled" }),
-      );
+      // D-10 polls for the stamp. Like River's conditional state SQL,
+      // presence is sufficient here, independent of cancelRequested's decoding.
+      running.controller.abort(errJobCancelledRemotely);
     }
   }
 
@@ -1842,25 +1793,25 @@ export class Client {
   private startJob(row: JobRow): void {
     const controller = new AbortController();
     const entry: RunningJob = {
-      id: row.id,
       queue: row.queue,
       controller,
-      // Assigned below; runJob reads the entry for its
-      // remoteCancel/interrupted flags at finalize time.
+      // Assigned below, before the entry is visible to the poller.
       done: Promise.resolve(),
-      remoteCancel: false,
-      interrupted: false,
     };
     entry.done = this.runJob(row, entry).catch((err: unknown) => {
+      // This queue writes final states directly. If the write fails, the
+      // fenced rescuer recovers the row instead of River's completer retries.
       this.log("[jobs] job %d finalize failed: %v", row.id, err);
     });
     this.running.set(row.id, entry);
-    void entry.done.finally(() => {
-      this.running.delete(row.id);
-    });
+    const forget = () => {
+      if (this.running.get(row.id) === entry) this.running.delete(row.id);
+    };
+    void entry.done.then(forget, forget);
   }
 
   private async runJob(row: JobRow, entry: RunningJob): Promise<void> {
+    const attemptStartNs = this.clock.nowWallNs();
     const definition = this.workersInternal.get(row.kind);
     const metadataUpdates = new Map<string, string>();
     let workError: unknown = null;
@@ -1902,15 +1853,12 @@ export class Client {
             effective > 0n
               ? AbortSignal.timeout(Number(effective / 1_000_000n))
               : null;
-          // The work context is deliberately not tied to the poll
-          // loop's signal: stop() must let in-flight jobs finish
-          // (E1), and only the graceful-deadline interrupt or a
-          // remote cancel aborts it.
-          const workSignal = AbortSignal.any(
-            timeoutSignal === null
-              ? [entry.controller.signal]
-              : [entry.controller.signal, timeoutSignal],
-          );
+          // Stop cancels only fetches. Start's caller and the job
+          // deadline can still cancel a worker, as can a remote request.
+          const signals = [entry.controller.signal];
+          if (this.workParent !== null) signals.push(this.workParent);
+          if (timeoutSignal !== null) signals.push(timeoutSignal);
+          const workSignal = AbortSignal.any(signals);
           workContexts.set(workSignal, {
             client: this,
             jobId: row.id,
@@ -1922,25 +1870,29 @@ export class Client {
             await definition.work(workSignal, job);
           } catch (err) {
             hasError = true;
-            workError = err;
+            workError =
+              workSignal.reason === errJobCancelledRemotely
+                ? errJobCancelledRemotely
+                : workSignal.aborted && err === workSignal.reason
+                  ? contextError(workSignal)
+                  : err;
           } finally {
             workContexts.delete(workSignal);
           }
         }
       }
     }
-    await this.finalize(row, entry, hasError ? workError : null, metadataUpdates);
+    await this.finalize(row, attemptStartNs, hasError, workError, metadataUpdates);
   }
 
   private async finalize(
     row: JobRow,
-    entry: RunningJob,
+    attemptStartNs: bigint,
+    hasError: boolean,
     workError: unknown,
     metadataUpdates: Map<string, string>,
   ): Promise<void> {
     const nowNs = this.clock.nowWallNs();
-    // AttemptError.at is the attempt's start, not its end.
-    const attemptStartNs = row.attemptedAt ?? nowNs;
     let state: JobState;
     let scheduledAtNs = row.scheduledAt;
     let finalizedAtNs: bigint | null = null;
@@ -1962,29 +1914,19 @@ export class Client {
       err instanceof Error && !(err instanceof PortError)
         ? (err.stack ?? "")
         : "";
-    if (workError === null) {
+    if (!hasError) {
       state = jobStateCompleted;
       finalizedAtNs = nowNs;
-    } else if (entry.interrupted) {
-      // Soft-stop interrupt: back to available with the attempt
-      // refunded and no error recorded.
-      state = jobStateAvailable;
-      attempt = Math.max(0, row.attempt - 1);
-      scheduledAtNs = nowNs;
-    } else if (entry.remoteCancel) {
-      state = jobStateCancelled;
-      finalizedAtNs = nowNs;
-      errorJson = recordError(
-        new JobCancelError(new PortError("job cancelled remotely")).message,
-        "",
-      );
     } else {
       const cancelError = errorsAs(workError, JobCancelError);
       const snoozeError = errorsAs(workError, JobSnoozeError);
       if (cancelError !== null) {
         state = jobStateCancelled;
         finalizedAtNs = nowNs;
-        errorJson = recordError(cancelError.message, "");
+        errorJson = recordError(
+          workError instanceof Error ? workError.message : String(workError),
+          "",
+        );
       } else if (snoozeError !== null) {
         attempt = Math.max(0, row.attempt - 1);
         scheduledAtNs = nowNs + snoozeError.duration;
@@ -2096,17 +2038,6 @@ function readSnoozes(metadata: Uint8Array): number {
     return 0;
   }
   return 0;
-}
-
-function parseJobId(jobId: string): bigint {
-  if (!/^[+-]?\d+$/.test(jobId)) {
-    throw new PortError(sprintf("strconv.ParseInt: parsing %q: invalid syntax", jobId));
-  }
-  const value = BigInt(jobId);
-  if (value > 2n ** 63n - 1n || value < -(2n ** 63n)) {
-    throw new PortError(sprintf("strconv.ParseInt: parsing %q: value out of range", jobId));
-  }
-  return value;
 }
 
 // newClient mirrors jobs.NewClient: the engine must carry a pool.
@@ -2346,14 +2277,29 @@ const riverMigrations: string[] = [
 ];
 
 // migrateRiverSchema applies the unapplied rivermigrate versions in
-// order, recording each in river_migration as Go's migrator does.
-// The caller holds the river-migration advisory lock. Each version
+// order under the river-migration advisory lock during the release. Each version
 // runs in its own transaction (004's ALTER TYPE ... ADD VALUE cannot
 // share one with later use of the new value).
 export async function migrateRiverSchema(
   ctx: AbortSignal,
   executor: Executor,
 ): Promise<void> {
+  const release = await acquireAdvisoryLock(
+    ctx,
+    executor,
+    riverMigrationLockId,
+    "river migration",
+  );
+  try {
+    await applyRiverMigrations(ctx, executor);
+  } catch (err) {
+    await release().catch(() => undefined);
+    throw errorf("failed to migrate the river schema: %w", err);
+  }
+  await release();
+}
+
+async function applyRiverMigrations(ctx: AbortSignal, executor: Executor): Promise<void> {
   const existing = new Set<number>();
   const tableCheck = await executor.query(
     "SELECT to_regclass('river_migration') IS NOT NULL",
