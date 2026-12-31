@@ -59,9 +59,9 @@ here is a CI-verified claim.
    Unauthorized publish matrix 5 routes x 5 credential kinds = 25
    attempts, each individually bracketed, zero DB/object diff each.
    Negative controls are real mutations and go red.
-3. Postgres contract: 53/53 in the round-1 local run (PG 16.4 +
-   PgBouncer 1.22; round-2 harness additions must re-run green
-   locally and in the first CI run before closure is claimed) —
+3. Postgres contract: 54/54 in the round-2 local run (PG 16.4 +
+   PgBouncer 1.22; first CI run still pending before closure is
+   claimed), harness self-test 24/24 —
    migration apply/replay, catalog snapshot (incl. index validity,
    triggers, functions, sequences), seeded upgrade with intermediate
    assertions, production `SetEngine` backfill actually executed,

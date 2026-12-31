@@ -246,15 +246,43 @@ const hex = (bytes) =>
 // the event loop every yieldEveryBytes, which bounds abort latency
 // to roughly yieldEveryBytes of hashing (~256 KiB at ~15 MiB/s dual
 // hash is ~17 ms) plus one timer turn, independent of chunk size.
+// The byte budget alone is not enough (finding 20): a source of
+// empty or tiny chunks never advances it, and an always-ready
+// empty-chunk stream starved a 1 ms abort for its whole 100,000
+// chunks (~112 ms, resolved instead of rejecting). Yields therefore
+// also fire on a read-count budget, so abort delivery is bounded
+// by reads as well as bytes. There is no "disable yielding" value:
+// yieldEveryBytes must be a positive integer, as must sliceBytes
+// (NaN silently produced a zero-byte digest; 0 never advanced the
+// slice loop). Invalid options throw before the stream is locked,
+// so a rejected call leaves the source untouched.
 const yieldToEventLoop =
   typeof setImmediate === "function"
     ? () => new Promise((r) => setImmediate(r))
     : () => new Promise((r) => setTimeout(r, 0));
+const YIELD_EVERY_READS = 1024;
+
+function positiveIntOption(name, value) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new TypeError(
+      `hashStream: ${name} must be a positive integer, got ${String(value)}`,
+    );
+  }
+  return value;
+}
 
 export async function hashStream(
   stream,
   { signal, sliceBytes = 128 * 1024, yieldEveryBytes = 256 * 1024, onBytes } = {},
 ) {
+  positiveIntOption("sliceBytes", sliceBytes);
+  positiveIntOption("yieldEveryBytes", yieldEveryBytes);
+  if (onBytes !== undefined && typeof onBytes !== "function") {
+    throw new TypeError(`hashStream: onBytes must be a function, got ${typeof onBytes}`);
+  }
+  // A slice larger than the yield budget would hash past the budget
+  // in one synchronous run; cap the effective slice at the budget.
+  const effectiveSliceBytes = Math.min(sliceBytes, yieldEveryBytes);
   const sha = new Sha256();
   const md5 = new Md5();
   const reader = stream.getReader();
@@ -264,7 +292,16 @@ export async function hashStream(
     else signal.addEventListener("abort", onAbort, { once: true });
   }
   let bytes = 0;
-  let sinceYield = 0;
+  let bytesSinceYield = 0;
+  let readsSinceYield = 0;
+  const maybeYield = async () => {
+    if (bytesSinceYield >= yieldEveryBytes || readsSinceYield >= YIELD_EVERY_READS) {
+      bytesSinceYield = 0;
+      readsSinceYield = 0;
+      await yieldToEventLoop();
+      if (signal?.aborted) throw signal.reason;
+    }
+  };
   try {
     if (signal?.aborted) throw signal.reason;
     for (;;) {
@@ -273,13 +310,22 @@ export async function hashStream(
       // here means truncation, not EOF. Check before the done break.
       if (signal?.aborted) throw signal.reason;
       if (done) break;
-      for (let off = 0; off < value.length; off += sliceBytes) {
+      if (!(value instanceof Uint8Array)) {
+        throw new TypeError(
+          `hashStream: stream chunks must be Uint8Array, got ${typeof value}`,
+        );
+      }
+      readsSinceYield++;
+      for (let off = 0; off < value.length; off += effectiveSliceBytes) {
         if (signal?.aborted) throw signal.reason;
-        const slice = value.subarray(off, Math.min(value.length, off + sliceBytes));
+        const slice = value.subarray(
+          off,
+          Math.min(value.length, off + effectiveSliceBytes),
+        );
         sha.update(slice);
         md5.update(slice);
         bytes += slice.length;
-        sinceYield += slice.length;
+        bytesSinceYield += slice.length;
         onBytes?.(bytes);
         // Pure-JS hashing is CPU-bound: with an always-ready source
         // the read loop is microtask-only and starves timers/abort
@@ -287,12 +333,11 @@ export async function hashStream(
         // 256 MiB). Yield periodically so cancellation is
         // observable. This does not reduce CPU time; it bounds
         // abort latency (see header).
-        if (yieldEveryBytes > 0 && sinceYield >= yieldEveryBytes) {
-          sinceYield = 0;
-          await yieldToEventLoop();
-          if (signal?.aborted) throw signal.reason;
-        }
+        await maybeYield();
       }
+      // Empty/tiny chunks skip or barely advance the byte budget;
+      // the read-count budget is what lets the abort timer fire.
+      await maybeYield();
     }
   } finally {
     signal?.removeEventListener("abort", onAbort);
@@ -517,6 +562,65 @@ for (const chunk of [16 * 1024, 256 * 1024, 1024 * 1024]) {
   check("abort during single 12 MiB chunk rejects promptly (<300 ms)",
     rejected?.message === "huge-chunk-abort" && latencyMs < 300,
     `latency ${latencyMs.toFixed(0)} ms`);
+}
+
+// 5d. Parameter validation + empty-chunk starvation (finding 20).
+// sliceBytes NaN previously resolved with a zero-byte digest over
+// real input, sliceBytes 0 never advanced, and 100,000 empty chunks
+// completed (~112 ms) before a 1 ms abort could fire because empty
+// chunks never advanced the byte-yield budget.
+{
+  const invalid = [NaN, 0, -1, 1.5, Infinity, "128", null];
+  let ok = true;
+  for (const bad of invalid) {
+    for (const opts of [{ sliceBytes: bad }, { yieldEveryBytes: bad }]) {
+      const stream = new ReadableStream({
+        start(c) { c.enqueue(new Uint8Array([1, 2, 3, 4])); c.close(); },
+      });
+      let rejected = null;
+      try { await hashStream(stream, opts); } catch (e) { rejected = e; }
+      // Rejection must happen before the stream is locked/consumed.
+      if (!(rejected instanceof TypeError) || stream.locked) ok = false;
+    }
+  }
+  check("invalid sliceBytes/yieldEveryBytes (NaN/0/negative/fraction/Infinity/type) reject, stream untouched", ok);
+}
+{
+  // Infinite empty chunks: only the read-count yield lets the abort
+  // timer fire. Must reject, promptly, after bounded reads.
+  let reads = 0;
+  const ac = new AbortController();
+  const stream = new ReadableStream({
+    pull(c) { reads++; c.enqueue(new Uint8Array(0)); },
+  });
+  const t0 = performance.now();
+  const promise = hashStream(stream, { signal: ac.signal });
+  setTimeout(() => ac.abort(new Error("empty-chunk-abort")), 5);
+  let rejected = null;
+  try { await promise; } catch (e) { rejected = e; }
+  const elapsedMs = performance.now() - t0;
+  check("abort fires during infinite empty-chunk stream (read-count yield)",
+    rejected?.message === "empty-chunk-abort" && elapsedMs < 2000,
+    `elapsed ${elapsedMs.toFixed(0)} ms, reads ${reads}`);
+}
+{
+  // Finite empty chunks around real data: digest still exact.
+  const data = randomBytes(1000);
+  let n = 0;
+  const stream = new ReadableStream({
+    pull(c) {
+      n++;
+      if (n <= 5000) c.enqueue(new Uint8Array(0));
+      else if (n === 5001) c.enqueue(data);
+      else if (n <= 10001) c.enqueue(new Uint8Array(0));
+      else c.close();
+    },
+  });
+  const r = await hashStream(stream);
+  check("10,000 empty chunks around data: digest + byte count exact",
+    r.bytes === data.length &&
+    hex(r.sha256) === createHash("sha256").update(data).digest("hex") &&
+    hex(r.md5) === createHash("md5").update(data).digest("hex"));
 }
 
 // 6. Backpressure through hashStream itself (finding 20: the old

@@ -21,6 +21,13 @@
 // Usage: go run ./scripts/porting/postgres-contract/migrate -to 0
 // DATABASE_URL and ADMIN_EMAIL/ADMIN_PASSWORD come from the environment
 // (the seed-admin Go migration requires the latter on a fresh DB).
+// EXPECTED_DATABASE, EXPECTED_DATABASE_OID and
+// EXPECTED_APPLICATION_NAME are also required: before the lock or
+// any migration runs, the connected database identity is verified
+// against them, so a URL whose query parameters redirect the
+// connection (pgx applies dbname/database after the path) fails
+// here instead of writing migrations into the wrong database
+// (stage-2 re-review finding 18).
 package main
 
 import (
@@ -30,6 +37,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 
 	"xprem/internal/database"
 	"xprem/internal/database/postgres"
@@ -50,6 +58,12 @@ func main() {
 	if dbURL == "" {
 		log.Fatal("DATABASE_URL is required")
 	}
+	expectedDB := os.Getenv("EXPECTED_DATABASE")
+	expectedOID, oidErr := strconv.ParseInt(os.Getenv("EXPECTED_DATABASE_OID"), 10, 64)
+	expectedApp := os.Getenv("EXPECTED_APPLICATION_NAME")
+	if expectedDB == "" || oidErr != nil || expectedApp == "" {
+		log.Fatal("EXPECTED_DATABASE, EXPECTED_DATABASE_OID and EXPECTED_APPLICATION_NAME are required (identity check before mutation)")
+	}
 	db, err := sql.Open("pgx", dbURL)
 	if err != nil {
 		log.Fatalf("open: %v", err)
@@ -62,6 +76,27 @@ func main() {
 		log.Fatalf("pool: %v", err)
 	}
 	defer pool.Close()
+
+	// Identity before mutation: prove this URL actually connects to
+	// the database the harness created (name + OID) under the
+	// expected application_name, before SetEngine, the advisory
+	// lock, or goose can write anything. The lock and goose
+	// connections are opened from the same URL string, so they
+	// resolve identically.
+	var gotDB, gotApp string
+	var gotOID int64
+	err = pool.QueryRow(context.Background(),
+		`SELECT current_database(),
+		        (SELECT oid::bigint FROM pg_database WHERE datname = current_database()),
+		        current_setting('application_name')`).Scan(&gotDB, &gotOID, &gotApp)
+	if err != nil {
+		log.Fatalf("identity query: %v", err)
+	}
+	if gotDB != expectedDB || gotOID != expectedOID || gotApp != expectedApp {
+		log.Fatalf("identity mismatch: connected to database=%s oid=%d application_name=%s, want database=%s oid=%d application_name=%s; refusing to migrate",
+			gotDB, gotOID, gotApp, expectedDB, expectedOID, expectedApp)
+	}
+	fmt.Printf("IDENTITY database=%s oid=%d application_name=%s\n", gotDB, gotOID, gotApp)
 	migrations.SetEngine(&database.Engine{Queries: pgdb.New(pool), DB: pool})
 	defer migrations.SetEngine(nil)
 

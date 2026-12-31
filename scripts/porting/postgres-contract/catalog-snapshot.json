@@ -2169,7 +2169,7 @@
   {
    "table_name": "api_key_branch_rules",
    "name": "api_key_branch_rules_pkey",
-   "definition": "CREATE UNIQUE INDEX api_key_branch_rules_pkey ON api_key_branch_rules USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX api_key_branch_rules_pkey ON public.api_key_branch_rules USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2179,7 +2179,7 @@
   {
    "table_name": "api_key_branch_rules",
    "name": "uq_api_key_branch_rule",
-   "definition": "CREATE UNIQUE INDEX uq_api_key_branch_rule ON api_key_branch_rules USING btree (api_key_id, pattern)",
+   "definition": "CREATE UNIQUE INDEX uq_api_key_branch_rule ON public.api_key_branch_rules USING btree (api_key_id, pattern)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2189,7 +2189,7 @@
   {
    "table_name": "api_keys",
    "name": "api_keys_hashed_key_key",
-   "definition": "CREATE UNIQUE INDEX api_keys_hashed_key_key ON api_keys USING btree (hashed_key)",
+   "definition": "CREATE UNIQUE INDEX api_keys_hashed_key_key ON public.api_keys USING btree (hashed_key)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2199,7 +2199,7 @@
   {
    "table_name": "api_keys",
    "name": "api_keys_pkey",
-   "definition": "CREATE UNIQUE INDEX api_keys_pkey ON api_keys USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX api_keys_pkey ON public.api_keys USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2209,7 +2209,7 @@
   {
    "table_name": "api_keys",
    "name": "idx_api_keys_lookup",
-   "definition": "CREATE INDEX idx_api_keys_lookup ON api_keys USING btree (app_id, hashed_key) WHERE (revoked_at IS NULL)",
+   "definition": "CREATE INDEX idx_api_keys_lookup ON public.api_keys USING btree (app_id, hashed_key) WHERE (revoked_at IS NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2219,7 +2219,7 @@
   {
    "table_name": "apps",
    "name": "apps_pkey",
-   "definition": "CREATE UNIQUE INDEX apps_pkey ON apps USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX apps_pkey ON public.apps USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2229,7 +2229,7 @@
   {
    "table_name": "audit_export_state",
    "name": "audit_export_state_pkey",
-   "definition": "CREATE UNIQUE INDEX audit_export_state_pkey ON audit_export_state USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX audit_export_state_pkey ON public.audit_export_state USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2239,7 +2239,7 @@
   {
    "table_name": "audit_log_events",
    "name": "audit_log_events_pkey",
-   "definition": "CREATE UNIQUE INDEX audit_log_events_pkey ON audit_log_events USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX audit_log_events_pkey ON public.audit_log_events USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2249,7 +2249,7 @@
   {
    "table_name": "audit_log_events",
    "name": "idx_audit_log_events_action",
-   "definition": "CREATE INDEX idx_audit_log_events_action ON audit_log_events USING btree (action, id DESC)",
+   "definition": "CREATE INDEX idx_audit_log_events_action ON public.audit_log_events USING btree (action, id DESC)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2259,7 +2259,7 @@
   {
    "table_name": "audit_log_events",
    "name": "idx_audit_log_events_actor",
-   "definition": "CREATE INDEX idx_audit_log_events_actor ON audit_log_events USING btree (actor_id, id DESC)",
+   "definition": "CREATE INDEX idx_audit_log_events_actor ON public.audit_log_events USING btree (actor_id, id DESC)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2269,7 +2269,7 @@
   {
    "table_name": "audit_log_events",
    "name": "idx_audit_log_events_app",
-   "definition": "CREATE INDEX idx_audit_log_events_app ON audit_log_events USING btree (app_id, id DESC)",
+   "definition": "CREATE INDEX idx_audit_log_events_app ON public.audit_log_events USING btree (app_id, id DESC)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2279,7 +2279,7 @@
   {
    "table_name": "audit_log_events",
    "name": "idx_audit_log_events_occurred",
-   "definition": "CREATE INDEX idx_audit_log_events_occurred ON audit_log_events USING btree (occurred_at)",
+   "definition": "CREATE INDEX idx_audit_log_events_occurred ON public.audit_log_events USING btree (occurred_at)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2289,7 +2289,7 @@
   {
    "table_name": "blobs",
    "name": "blobs_pkey",
-   "definition": "CREATE UNIQUE INDEX blobs_pkey ON blobs USING btree (app_id, hash)",
+   "definition": "CREATE UNIQUE INDEX blobs_pkey ON public.blobs USING btree (app_id, hash)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2299,7 +2299,7 @@
   {
    "table_name": "branches",
    "name": "branches_pkey",
-   "definition": "CREATE UNIQUE INDEX branches_pkey ON branches USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX branches_pkey ON public.branches USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2309,7 +2309,7 @@
   {
    "table_name": "branches",
    "name": "idx_branches_name_app_id",
-   "definition": "CREATE INDEX idx_branches_name_app_id ON branches USING btree (name, app_id)",
+   "definition": "CREATE INDEX idx_branches_name_app_id ON public.branches USING btree (name, app_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2319,7 +2319,7 @@
   {
    "table_name": "branches",
    "name": "uq_branch_per_app",
-   "definition": "CREATE UNIQUE INDEX uq_branch_per_app ON branches USING btree (app_id, name)",
+   "definition": "CREATE UNIQUE INDEX uq_branch_per_app ON public.branches USING btree (app_id, name)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2329,7 +2329,7 @@
   {
    "table_name": "bundle_patches",
    "name": "idx_bundle_patches_source",
-   "definition": "CREATE INDEX idx_bundle_patches_source ON bundle_patches USING btree (branch_id, source_update_id)",
+   "definition": "CREATE INDEX idx_bundle_patches_source ON public.bundle_patches USING btree (branch_id, source_update_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2339,7 +2339,7 @@
   {
    "table_name": "bundle_patches",
    "name": "pk_bundle_patches",
-   "definition": "CREATE UNIQUE INDEX pk_bundle_patches ON bundle_patches USING btree (branch_id, target_update_id, source_update_id)",
+   "definition": "CREATE UNIQUE INDEX pk_bundle_patches ON public.bundle_patches USING btree (branch_id, target_update_id, source_update_id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2349,7 +2349,7 @@
   {
    "table_name": "channel_rollouts",
    "name": "channel_rollouts_channel_id_key",
-   "definition": "CREATE UNIQUE INDEX channel_rollouts_channel_id_key ON channel_rollouts USING btree (channel_id)",
+   "definition": "CREATE UNIQUE INDEX channel_rollouts_channel_id_key ON public.channel_rollouts USING btree (channel_id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2359,7 +2359,7 @@
   {
    "table_name": "channel_rollouts",
    "name": "channel_rollouts_pkey",
-   "definition": "CREATE UNIQUE INDEX channel_rollouts_pkey ON channel_rollouts USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX channel_rollouts_pkey ON public.channel_rollouts USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2369,7 +2369,7 @@
   {
    "table_name": "channel_rollouts",
    "name": "idx_channel_rollouts_branch",
-   "definition": "CREATE INDEX idx_channel_rollouts_branch ON channel_rollouts USING btree (rollout_branch_id)",
+   "definition": "CREATE INDEX idx_channel_rollouts_branch ON public.channel_rollouts USING btree (rollout_branch_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2379,7 +2379,7 @@
   {
    "table_name": "channels",
    "name": "channels_pkey",
-   "definition": "CREATE UNIQUE INDEX channels_pkey ON channels USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX channels_pkey ON public.channels USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2389,7 +2389,7 @@
   {
    "table_name": "channels",
    "name": "idx_channels_branch_id",
-   "definition": "CREATE INDEX idx_channels_branch_id ON channels USING btree (branch_id)",
+   "definition": "CREATE INDEX idx_channels_branch_id ON public.channels USING btree (branch_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2399,7 +2399,7 @@
   {
    "table_name": "channels",
    "name": "uq_channel_per_app",
-   "definition": "CREATE UNIQUE INDEX uq_channel_per_app ON channels USING btree (app_id, name)",
+   "definition": "CREATE UNIQUE INDEX uq_channel_per_app ON public.channels USING btree (app_id, name)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2409,7 +2409,7 @@
   {
    "table_name": "device_health_outbox",
    "name": "device_health_outbox_pkey",
-   "definition": "CREATE UNIQUE INDEX device_health_outbox_pkey ON device_health_outbox USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX device_health_outbox_pkey ON public.device_health_outbox USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2419,7 +2419,7 @@
   {
    "table_name": "device_identity",
    "name": "device_identity_pkey",
-   "definition": "CREATE UNIQUE INDEX device_identity_pkey ON device_identity USING btree (app_id, eas_client_id)",
+   "definition": "CREATE UNIQUE INDEX device_identity_pkey ON public.device_identity USING btree (app_id, eas_client_id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2429,7 +2429,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_branch",
-   "definition": "CREATE INDEX idx_device_identity_branch ON device_identity USING btree (app_id, branch_name)",
+   "definition": "CREATE INDEX idx_device_identity_branch ON public.device_identity USING btree (app_id, branch_name)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2439,7 +2439,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_country",
-   "definition": "CREATE INDEX idx_device_identity_country ON device_identity USING btree (app_id, country_code)",
+   "definition": "CREATE INDEX idx_device_identity_country ON public.device_identity USING btree (app_id, country_code)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2449,7 +2449,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_current_update",
-   "definition": "CREATE INDEX idx_device_identity_current_update ON device_identity USING btree (app_id, current_update_id)",
+   "definition": "CREATE INDEX idx_device_identity_current_update ON public.device_identity USING btree (app_id, current_update_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2459,7 +2459,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_device_model",
-   "definition": "CREATE INDEX idx_device_identity_device_model ON device_identity USING btree (app_id, device_model)",
+   "definition": "CREATE INDEX idx_device_identity_device_model ON public.device_identity USING btree (app_id, device_model)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2469,7 +2469,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_last_seen",
-   "definition": "CREATE INDEX idx_device_identity_last_seen ON device_identity USING btree (app_id, last_seen_at)",
+   "definition": "CREATE INDEX idx_device_identity_last_seen ON public.device_identity USING btree (app_id, last_seen_at)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2479,7 +2479,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_metadata",
-   "definition": "CREATE INDEX idx_device_identity_metadata ON device_identity USING gin (metadata jsonb_path_ops)",
+   "definition": "CREATE INDEX idx_device_identity_metadata ON public.device_identity USING gin (metadata jsonb_path_ops)",
    "method": "gin",
    "is_unique": false,
    "is_primary": false,
@@ -2489,7 +2489,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_os_version",
-   "definition": "CREATE INDEX idx_device_identity_os_version ON device_identity USING btree (app_id, os_version)",
+   "definition": "CREATE INDEX idx_device_identity_os_version ON public.device_identity USING btree (app_id, os_version)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2499,7 +2499,7 @@
   {
    "table_name": "device_identity",
    "name": "idx_device_identity_publish_group",
-   "definition": "CREATE INDEX idx_device_identity_publish_group ON device_identity USING btree (app_id, publish_group)",
+   "definition": "CREATE INDEX idx_device_identity_publish_group ON public.device_identity USING btree (app_id, publish_group)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2509,7 +2509,7 @@
   {
    "table_name": "device_update_failures",
    "name": "device_update_failures_pkey",
-   "definition": "CREATE UNIQUE INDEX device_update_failures_pkey ON device_update_failures USING btree (app_id, eas_client_id, update_id, failure_type)",
+   "definition": "CREATE UNIQUE INDEX device_update_failures_pkey ON public.device_update_failures USING btree (app_id, eas_client_id, update_id, failure_type)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2519,7 +2519,7 @@
   {
    "table_name": "device_update_failures",
    "name": "idx_device_update_failures_update",
-   "definition": "CREATE INDEX idx_device_update_failures_update ON device_update_failures USING btree (app_id, update_id)",
+   "definition": "CREATE INDEX idx_device_update_failures_update ON public.device_update_failures USING btree (app_id, update_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2529,7 +2529,7 @@
   {
    "table_name": "device_update_runtime_state",
    "name": "device_update_runtime_state_pkey",
-   "definition": "CREATE UNIQUE INDEX device_update_runtime_state_pkey ON device_update_runtime_state USING btree (app_id, eas_client_id, update_id)",
+   "definition": "CREATE UNIQUE INDEX device_update_runtime_state_pkey ON public.device_update_runtime_state USING btree (app_id, eas_client_id, update_id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2539,7 +2539,7 @@
   {
    "table_name": "enterprise_license",
    "name": "enterprise_license_pkey",
-   "definition": "CREATE UNIQUE INDEX enterprise_license_pkey ON enterprise_license USING btree (singleton)",
+   "definition": "CREATE UNIQUE INDEX enterprise_license_pkey ON public.enterprise_license USING btree (singleton)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2549,7 +2549,7 @@
   {
    "table_name": "goose_db_version",
    "name": "goose_db_version_pkey",
-   "definition": "CREATE UNIQUE INDEX goose_db_version_pkey ON goose_db_version USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX goose_db_version_pkey ON public.goose_db_version USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2559,7 +2559,7 @@
   {
    "table_name": "identity_schema",
    "name": "identity_schema_pkey",
-   "definition": "CREATE UNIQUE INDEX identity_schema_pkey ON identity_schema USING btree (app_id, key)",
+   "definition": "CREATE UNIQUE INDEX identity_schema_pkey ON public.identity_schema USING btree (app_id, key)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2569,7 +2569,7 @@
   {
    "table_name": "identity_value_stats",
    "name": "identity_value_stats_pkey",
-   "definition": "CREATE UNIQUE INDEX identity_value_stats_pkey ON identity_value_stats USING btree (app_id, key, value)",
+   "definition": "CREATE UNIQUE INDEX identity_value_stats_pkey ON public.identity_value_stats USING btree (app_id, key, value)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2579,7 +2579,7 @@
   {
    "table_name": "identity_value_stats",
    "name": "idx_identity_value_stats_top",
-   "definition": "CREATE INDEX idx_identity_value_stats_top ON identity_value_stats USING btree (app_id, key, device_count DESC, value)",
+   "definition": "CREATE INDEX idx_identity_value_stats_top ON public.identity_value_stats USING btree (app_id, key, device_count DESC, value)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2589,7 +2589,7 @@
   {
    "table_name": "identity_value_stats",
    "name": "idx_identity_value_stats_trgm",
-   "definition": "CREATE INDEX idx_identity_value_stats_trgm ON identity_value_stats USING gin (value gin_trgm_ops)",
+   "definition": "CREATE INDEX idx_identity_value_stats_trgm ON public.identity_value_stats USING gin (value gin_trgm_ops)",
    "method": "gin",
    "is_unique": false,
    "is_primary": false,
@@ -2599,7 +2599,7 @@
   {
    "table_name": "oauth_authorization_codes",
    "name": "oauth_authorization_codes_pkey",
-   "definition": "CREATE UNIQUE INDEX oauth_authorization_codes_pkey ON oauth_authorization_codes USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX oauth_authorization_codes_pkey ON public.oauth_authorization_codes USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2609,7 +2609,7 @@
   {
    "table_name": "oauth_clients",
    "name": "oauth_clients_pkey",
-   "definition": "CREATE UNIQUE INDEX oauth_clients_pkey ON oauth_clients USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX oauth_clients_pkey ON public.oauth_clients USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2619,7 +2619,7 @@
   {
    "table_name": "refresh_tokens",
    "name": "idx_refresh_tokens_family",
-   "definition": "CREATE INDEX idx_refresh_tokens_family ON refresh_tokens USING btree (family_id)",
+   "definition": "CREATE INDEX idx_refresh_tokens_family ON public.refresh_tokens USING btree (family_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2629,7 +2629,7 @@
   {
    "table_name": "refresh_tokens",
    "name": "idx_refresh_tokens_user",
-   "definition": "CREATE INDEX idx_refresh_tokens_user ON refresh_tokens USING btree (user_id)",
+   "definition": "CREATE INDEX idx_refresh_tokens_user ON public.refresh_tokens USING btree (user_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2639,7 +2639,7 @@
   {
    "table_name": "refresh_tokens",
    "name": "refresh_tokens_pkey",
-   "definition": "CREATE UNIQUE INDEX refresh_tokens_pkey ON refresh_tokens USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX refresh_tokens_pkey ON public.refresh_tokens USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2649,7 +2649,7 @@
   {
    "table_name": "roles",
    "name": "roles_name_key",
-   "definition": "CREATE UNIQUE INDEX roles_name_key ON roles USING btree (name)",
+   "definition": "CREATE UNIQUE INDEX roles_name_key ON public.roles USING btree (name)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2659,7 +2659,7 @@
   {
    "table_name": "roles",
    "name": "roles_pkey",
-   "definition": "CREATE UNIQUE INDEX roles_pkey ON roles USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX roles_pkey ON public.roles USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2669,7 +2669,7 @@
   {
    "table_name": "runtime_versions",
    "name": "runtime_versions_pkey",
-   "definition": "CREATE UNIQUE INDEX runtime_versions_pkey ON runtime_versions USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX runtime_versions_pkey ON public.runtime_versions USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2679,7 +2679,7 @@
   {
    "table_name": "runtime_versions",
    "name": "uq_version_per_app",
-   "definition": "CREATE UNIQUE INDEX uq_version_per_app ON runtime_versions USING btree (app_id, version)",
+   "definition": "CREATE UNIQUE INDEX uq_version_per_app ON public.runtime_versions USING btree (app_id, version)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2689,7 +2689,7 @@
   {
    "table_name": "server_instance",
    "name": "server_instance_pkey",
-   "definition": "CREATE UNIQUE INDEX server_instance_pkey ON server_instance USING btree (singleton)",
+   "definition": "CREATE UNIQUE INDEX server_instance_pkey ON public.server_instance USING btree (singleton)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2699,7 +2699,7 @@
   {
    "table_name": "sourcemap_indexes",
    "name": "pk_sourcemap_indexes",
-   "definition": "CREATE UNIQUE INDEX pk_sourcemap_indexes ON sourcemap_indexes USING btree (branch_id, update_id)",
+   "definition": "CREATE UNIQUE INDEX pk_sourcemap_indexes ON public.sourcemap_indexes USING btree (branch_id, update_id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2709,7 +2709,7 @@
   {
    "table_name": "sso_config",
    "name": "sso_config_pkey",
-   "definition": "CREATE UNIQUE INDEX sso_config_pkey ON sso_config USING btree (singleton)",
+   "definition": "CREATE UNIQUE INDEX sso_config_pkey ON public.sso_config USING btree (singleton)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2719,7 +2719,7 @@
   {
    "table_name": "sso_identities",
    "name": "idx_sso_identities_user",
-   "definition": "CREATE INDEX idx_sso_identities_user ON sso_identities USING btree (user_id)",
+   "definition": "CREATE INDEX idx_sso_identities_user ON public.sso_identities USING btree (user_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2729,7 +2729,7 @@
   {
    "table_name": "sso_identities",
    "name": "sso_identities_pkey",
-   "definition": "CREATE UNIQUE INDEX sso_identities_pkey ON sso_identities USING btree (issuer, subject)",
+   "definition": "CREATE UNIQUE INDEX sso_identities_pkey ON public.sso_identities USING btree (issuer, subject)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2739,7 +2739,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_branch_runtime_created",
-   "definition": "CREATE INDEX idx_updates_branch_runtime_created ON updates USING btree (branch_id, runtime_version_id, created_at DESC, id DESC) INCLUDE (commit_hash, rollout_percentage) WHERE (checked_at IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_branch_runtime_created ON public.updates USING btree (branch_id, runtime_version_id, created_at DESC, id DESC) INCLUDE (commit_hash, rollout_percentage) WHERE (checked_at IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2749,7 +2749,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_control",
-   "definition": "CREATE INDEX idx_updates_control ON updates USING btree (branch_id, control_update_id) WHERE (control_update_id IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_control ON public.updates USING btree (branch_id, control_update_id) WHERE (control_update_id IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2759,7 +2759,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_latest_lookup",
-   "definition": "CREATE INDEX idx_updates_latest_lookup ON updates USING btree (branch_id, platform, id DESC) WHERE (checked_at IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_latest_lookup ON public.updates USING btree (branch_id, platform, id DESC) WHERE (checked_at IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2769,7 +2769,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_pagination",
-   "definition": "CREATE INDEX idx_updates_pagination ON updates USING btree (branch_id, runtime_version_id, id DESC) INCLUDE (publish_group) WHERE (checked_at IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_pagination ON public.updates USING btree (branch_id, runtime_version_id, id DESC) INCLUDE (publish_group) WHERE (checked_at IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2779,7 +2779,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_publish_group",
-   "definition": "CREATE INDEX idx_updates_publish_group ON updates USING btree (publish_group) WHERE ((publish_group IS NOT NULL) AND (checked_at IS NOT NULL))",
+   "definition": "CREATE INDEX idx_updates_publish_group ON public.updates USING btree (publish_group) WHERE ((publish_group IS NOT NULL) AND (checked_at IS NOT NULL))",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2789,7 +2789,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_runtime_version_id",
-   "definition": "CREATE INDEX idx_updates_runtime_version_id ON updates USING btree (runtime_version_id)",
+   "definition": "CREATE INDEX idx_updates_runtime_version_id ON public.updates USING btree (runtime_version_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2799,7 +2799,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_rv_branch_checked",
-   "definition": "CREATE INDEX idx_updates_rv_branch_checked ON updates USING btree (runtime_version_id, branch_id) WHERE (checked_at IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_rv_branch_checked ON public.updates USING btree (runtime_version_id, branch_id) WHERE (checked_at IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2809,7 +2809,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_rv_platform_branch",
-   "definition": "CREATE INDEX idx_updates_rv_platform_branch ON updates USING btree (runtime_version_id, platform, branch_id, created_at DESC) WHERE (checked_at IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_rv_platform_branch ON public.updates USING btree (runtime_version_id, platform, branch_id, created_at DESC) WHERE (checked_at IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2819,7 +2819,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_serving_heads",
-   "definition": "CREATE INDEX idx_updates_serving_heads ON updates USING btree (branch_id, runtime_version_id, platform, id DESC) WHERE (checked_at IS NOT NULL)",
+   "definition": "CREATE INDEX idx_updates_serving_heads ON public.updates USING btree (branch_id, runtime_version_id, platform, id DESC) WHERE (checked_at IS NOT NULL)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2829,7 +2829,7 @@
   {
    "table_name": "updates",
    "name": "idx_updates_update_uuid",
-   "definition": "CREATE INDEX idx_updates_update_uuid ON updates USING btree (update_uuid)",
+   "definition": "CREATE INDEX idx_updates_update_uuid ON public.updates USING btree (update_uuid)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2839,7 +2839,7 @@
   {
    "table_name": "updates",
    "name": "pk_updates",
-   "definition": "CREATE UNIQUE INDEX pk_updates ON updates USING btree (branch_id, id)",
+   "definition": "CREATE UNIQUE INDEX pk_updates ON public.updates USING btree (branch_id, id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2849,7 +2849,7 @@
   {
    "table_name": "updates",
    "name": "uq_updates_active_rollout",
-   "definition": "CREATE UNIQUE INDEX uq_updates_active_rollout ON updates USING btree (branch_id, runtime_version_id, platform) WHERE ((rollout_percentage IS NOT NULL) AND (checked_at IS NOT NULL))",
+   "definition": "CREATE UNIQUE INDEX uq_updates_active_rollout ON public.updates USING btree (branch_id, runtime_version_id, platform) WHERE ((rollout_percentage IS NOT NULL) AND (checked_at IS NOT NULL))",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2859,7 +2859,7 @@
   {
    "table_name": "updates",
    "name": "uq_updates_uuid_conditional",
-   "definition": "CREATE UNIQUE INDEX uq_updates_uuid_conditional ON updates USING btree (update_uuid) WHERE (update_uuid IS NOT NULL)",
+   "definition": "CREATE UNIQUE INDEX uq_updates_uuid_conditional ON public.updates USING btree (update_uuid) WHERE (update_uuid IS NOT NULL)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2869,7 +2869,7 @@
   {
    "table_name": "user_app_grants",
    "name": "idx_user_app_grants_app",
-   "definition": "CREATE INDEX idx_user_app_grants_app ON user_app_grants USING btree (app_id)",
+   "definition": "CREATE INDEX idx_user_app_grants_app ON public.user_app_grants USING btree (app_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2879,7 +2879,7 @@
   {
    "table_name": "user_app_grants",
    "name": "idx_user_app_grants_role",
-   "definition": "CREATE INDEX idx_user_app_grants_role ON user_app_grants USING btree (role_id)",
+   "definition": "CREATE INDEX idx_user_app_grants_role ON public.user_app_grants USING btree (role_id)",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2889,7 +2889,7 @@
   {
    "table_name": "user_app_grants",
    "name": "user_app_grants_pkey",
-   "definition": "CREATE UNIQUE INDEX user_app_grants_pkey ON user_app_grants USING btree (user_id, app_id)",
+   "definition": "CREATE UNIQUE INDEX user_app_grants_pkey ON public.user_app_grants USING btree (user_id, app_id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2899,7 +2899,7 @@
   {
    "table_name": "users",
    "name": "idx_users_admins",
-   "definition": "CREATE INDEX idx_users_admins ON users USING btree (id) WHERE is_admin",
+   "definition": "CREATE INDEX idx_users_admins ON public.users USING btree (id) WHERE is_admin",
    "method": "btree",
    "is_unique": false,
    "is_primary": false,
@@ -2909,7 +2909,7 @@
   {
    "table_name": "users",
    "name": "users_email_key",
-   "definition": "CREATE UNIQUE INDEX users_email_key ON users USING btree (email)",
+   "definition": "CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)",
    "method": "btree",
    "is_unique": true,
    "is_primary": false,
@@ -2919,7 +2919,7 @@
   {
    "table_name": "users",
    "name": "users_pkey",
-   "definition": "CREATE UNIQUE INDEX users_pkey ON users USING btree (id)",
+   "definition": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)",
    "method": "btree",
    "is_unique": true,
    "is_primary": true,
@@ -2932,31 +2932,31 @@
    "table_name": "device_identity",
    "name": "trg_device_update_state_event",
    "enabled": "O",
-   "definition": "CREATE TRIGGER trg_device_update_state_event AFTER INSERT OR UPDATE OF current_update_id ON device_identity FOR EACH ROW EXECUTE FUNCTION enqueue_device_update_state_event()"
+   "definition": "CREATE TRIGGER trg_device_update_state_event AFTER INSERT OR UPDATE OF current_update_id ON public.device_identity FOR EACH ROW EXECUTE FUNCTION enqueue_device_update_state_event()"
   },
   {
    "table_name": "device_update_failures",
    "name": "trg_device_runtime_health_transition",
    "enabled": "O",
-   "definition": "CREATE TRIGGER trg_device_runtime_health_transition AFTER UPDATE OF resolved_at ON device_update_failures FOR EACH ROW EXECUTE FUNCTION enqueue_device_runtime_health_transition()"
+   "definition": "CREATE TRIGGER trg_device_runtime_health_transition AFTER UPDATE OF resolved_at ON public.device_update_failures FOR EACH ROW EXECUTE FUNCTION enqueue_device_runtime_health_transition()"
   },
   {
    "table_name": "device_update_failures",
    "name": "trg_device_update_failure_event",
    "enabled": "O",
-   "definition": "CREATE TRIGGER trg_device_update_failure_event AFTER INSERT ON device_update_failures FOR EACH ROW EXECUTE FUNCTION enqueue_device_update_failure_event()"
+   "definition": "CREATE TRIGGER trg_device_update_failure_event AFTER INSERT ON public.device_update_failures FOR EACH ROW EXECUTE FUNCTION enqueue_device_update_failure_event()"
   },
   {
    "table_name": "server_instance",
    "name": "trg_server_instance_immutable",
    "enabled": "O",
-   "definition": "CREATE TRIGGER trg_server_instance_immutable BEFORE DELETE OR UPDATE ON server_instance FOR EACH ROW EXECUTE FUNCTION server_instance_immutable()"
+   "definition": "CREATE TRIGGER trg_server_instance_immutable BEFORE DELETE OR UPDATE ON public.server_instance FOR EACH ROW EXECUTE FUNCTION server_instance_immutable()"
   },
   {
    "table_name": "server_instance",
    "name": "trg_server_instance_no_truncate",
    "enabled": "O",
-   "definition": "CREATE TRIGGER trg_server_instance_no_truncate BEFORE TRUNCATE ON server_instance FOR EACH STATEMENT EXECUTE FUNCTION server_instance_immutable()"
+   "definition": "CREATE TRIGGER trg_server_instance_no_truncate BEFORE TRUNCATE ON public.server_instance FOR EACH STATEMENT EXECUTE FUNCTION server_instance_immutable()"
   }
  ],
  "functions": [
@@ -2966,7 +2966,7 @@
    "result": "trigger",
    "language": "plpgsql",
    "volatility": "v",
-   "definition": "CREATE OR REPLACE FUNCTION enqueue_device_runtime_health_transition() RETURNS trigger LANGUAGE plpgsql AS $function$\nBEGIN\n    IF OLD.resolved_at IS NULL AND NEW.resolved_at IS NOT NULL THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id,\n            failure_type, fatal_error, occurred_at\n        ) VALUES (\n            'recovered', NEW.app_id, NEW.eas_client_id, NEW.update_id,\n            NEW.failure_type, NEW.fatal_error, NEW.resolved_at\n        );\n    ELSIF OLD.resolved_at IS NOT NULL AND NEW.resolved_at IS NULL THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id,\n            failure_type, fatal_error, occurred_at\n        ) VALUES (\n            'failure', NEW.app_id, NEW.eas_client_id, NEW.update_id,\n            NEW.failure_type, NEW.fatal_error, NEW.last_seen_at\n        );\n    END IF;\n    RETURN NEW;\nEND;\n$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.enqueue_device_runtime_health_transition()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    IF OLD.resolved_at IS NULL AND NEW.resolved_at IS NOT NULL THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id,\n            failure_type, fatal_error, occurred_at\n        ) VALUES (\n            'recovered', NEW.app_id, NEW.eas_client_id, NEW.update_id,\n            NEW.failure_type, NEW.fatal_error, NEW.resolved_at\n        );\n    ELSIF OLD.resolved_at IS NOT NULL AND NEW.resolved_at IS NULL THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id,\n            failure_type, fatal_error, occurred_at\n        ) VALUES (\n            'failure', NEW.app_id, NEW.eas_client_id, NEW.update_id,\n            NEW.failure_type, NEW.fatal_error, NEW.last_seen_at\n        );\n    END IF;\n    RETURN NEW;\nEND;\n$function$\n"
   },
   {
    "name": "enqueue_device_update_failure_event",
@@ -2974,7 +2974,7 @@
    "result": "trigger",
    "language": "plpgsql",
    "volatility": "v",
-   "definition": "CREATE OR REPLACE FUNCTION enqueue_device_update_failure_event() RETURNS trigger LANGUAGE plpgsql AS $function$\nBEGIN\n    INSERT INTO device_health_outbox (\n        event_type, app_id, eas_client_id, update_id,\n        failure_type, fatal_error, occurred_at\n    ) VALUES (\n        'failure', NEW.app_id, NEW.eas_client_id, NEW.update_id,\n        NEW.failure_type, NEW.fatal_error, NEW.first_seen_at\n    );\n    RETURN NEW;\nEND;\n$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.enqueue_device_update_failure_event()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    INSERT INTO device_health_outbox (\n        event_type, app_id, eas_client_id, update_id,\n        failure_type, fatal_error, occurred_at\n    ) VALUES (\n        'failure', NEW.app_id, NEW.eas_client_id, NEW.update_id,\n        NEW.failure_type, NEW.fatal_error, NEW.first_seen_at\n    );\n    RETURN NEW;\nEND;\n$function$\n"
   },
   {
    "name": "enqueue_device_update_state_event",
@@ -2982,7 +2982,7 @@
    "result": "trigger",
    "language": "plpgsql",
    "volatility": "v",
-   "definition": "CREATE OR REPLACE FUNCTION enqueue_device_update_state_event() RETURNS trigger LANGUAGE plpgsql AS $function$\nBEGIN\n    IF TG_OP = 'INSERT' AND NEW.current_update_id IS NOT NULL THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id, occurred_at\n        ) VALUES (\n            'first_seen', NEW.app_id, NEW.eas_client_id, NEW.current_update_id,\n            COALESCE(NEW.current_update_arrived_at, NEW.last_seen_at)\n        );\n    ELSIF TG_OP = 'UPDATE'\n       AND NEW.current_update_id IS NOT NULL\n       AND NEW.current_update_id IS DISTINCT FROM OLD.current_update_id THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id, previous_update_id, occurred_at\n        ) VALUES (\n            CASE WHEN OLD.current_update_id IS NULL THEN 'first_seen' ELSE 'switched' END,\n            NEW.app_id,\n            NEW.eas_client_id,\n            NEW.current_update_id,\n            OLD.current_update_id,\n            COALESCE(NEW.current_update_arrived_at, NEW.last_seen_at)\n        );\n    END IF;\n    RETURN NEW;\nEND;\n$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.enqueue_device_update_state_event()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    IF TG_OP = 'INSERT' AND NEW.current_update_id IS NOT NULL THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id, occurred_at\n        ) VALUES (\n            'first_seen', NEW.app_id, NEW.eas_client_id, NEW.current_update_id,\n            COALESCE(NEW.current_update_arrived_at, NEW.last_seen_at)\n        );\n    ELSIF TG_OP = 'UPDATE'\n       AND NEW.current_update_id IS NOT NULL\n       AND NEW.current_update_id IS DISTINCT FROM OLD.current_update_id THEN\n        INSERT INTO device_health_outbox (\n            event_type, app_id, eas_client_id, update_id, previous_update_id, occurred_at\n        ) VALUES (\n            CASE WHEN OLD.current_update_id IS NULL THEN 'first_seen' ELSE 'switched' END,\n            NEW.app_id,\n            NEW.eas_client_id,\n            NEW.current_update_id,\n            OLD.current_update_id,\n            COALESCE(NEW.current_update_arrived_at, NEW.last_seen_at)\n        );\n    END IF;\n    RETURN NEW;\nEND;\n$function$\n"
   },
   {
    "name": "gin_extract_query_trgm",
@@ -2990,7 +2990,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gin_extract_query_trgm(text, internal, smallint, internal, internal, internal, internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gin_extract_query_trgm$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gin_extract_query_trgm(text, internal, smallint, internal, internal, internal, internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gin_extract_query_trgm$function$\n"
   },
   {
    "name": "gin_extract_value_trgm",
@@ -2998,7 +2998,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gin_extract_value_trgm(text, internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gin_extract_value_trgm$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gin_extract_value_trgm(text, internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gin_extract_value_trgm$function$\n"
   },
   {
    "name": "gin_trgm_consistent",
@@ -3006,7 +3006,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gin_trgm_consistent(internal, smallint, text, integer, internal, internal, internal, internal) RETURNS boolean LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gin_trgm_consistent$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gin_trgm_consistent(internal, smallint, text, integer, internal, internal, internal, internal)\n RETURNS boolean\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gin_trgm_consistent$function$\n"
   },
   {
    "name": "gin_trgm_triconsistent",
@@ -3014,7 +3014,7 @@
    "result": "\"char\"",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gin_trgm_triconsistent(internal, smallint, text, integer, internal, internal, internal) RETURNS \"char\" LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gin_trgm_triconsistent$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gin_trgm_triconsistent(internal, smallint, text, integer, internal, internal, internal)\n RETURNS \"char\"\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gin_trgm_triconsistent$function$\n"
   },
   {
    "name": "gtrgm_compress",
@@ -3022,7 +3022,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_compress(internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_compress$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_compress(internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_compress$function$\n"
   },
   {
    "name": "gtrgm_consistent",
@@ -3030,7 +3030,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_consistent(internal, text, smallint, oid, internal) RETURNS boolean LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_consistent$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_consistent(internal, text, smallint, oid, internal)\n RETURNS boolean\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_consistent$function$\n"
   },
   {
    "name": "gtrgm_decompress",
@@ -3038,7 +3038,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_decompress(internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_decompress$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_decompress(internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_decompress$function$\n"
   },
   {
    "name": "gtrgm_distance",
@@ -3046,7 +3046,7 @@
    "result": "double precision",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_distance(internal, text, smallint, oid, internal) RETURNS double precision LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_distance$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_distance(internal, text, smallint, oid, internal)\n RETURNS double precision\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_distance$function$\n"
   },
   {
    "name": "gtrgm_in",
@@ -3054,7 +3054,7 @@
    "result": "gtrgm",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_in(cstring) RETURNS gtrgm LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_in$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_in(cstring)\n RETURNS gtrgm\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_in$function$\n"
   },
   {
    "name": "gtrgm_options",
@@ -3062,7 +3062,7 @@
    "result": "void",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_options(internal) RETURNS void LANGUAGE c IMMUTABLE PARALLEL SAFE AS '$libdir/pg_trgm', $function$gtrgm_options$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_options(internal)\n RETURNS void\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE\nAS '$libdir/pg_trgm', $function$gtrgm_options$function$\n"
   },
   {
    "name": "gtrgm_out",
@@ -3070,7 +3070,7 @@
    "result": "cstring",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_out(gtrgm) RETURNS cstring LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_out$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_out(gtrgm)\n RETURNS cstring\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_out$function$\n"
   },
   {
    "name": "gtrgm_penalty",
@@ -3078,7 +3078,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_penalty(internal, internal, internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_penalty$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_penalty(internal, internal, internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_penalty$function$\n"
   },
   {
    "name": "gtrgm_picksplit",
@@ -3086,7 +3086,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_picksplit(internal, internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_picksplit$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_picksplit(internal, internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_picksplit$function$\n"
   },
   {
    "name": "gtrgm_same",
@@ -3094,7 +3094,7 @@
    "result": "internal",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_same(gtrgm, gtrgm, internal) RETURNS internal LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_same$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_same(gtrgm, gtrgm, internal)\n RETURNS internal\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_same$function$\n"
   },
   {
    "name": "gtrgm_union",
@@ -3102,7 +3102,7 @@
    "result": "gtrgm",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION gtrgm_union(internal, internal) RETURNS gtrgm LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$gtrgm_union$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.gtrgm_union(internal, internal)\n RETURNS gtrgm\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$gtrgm_union$function$\n"
   },
   {
    "name": "server_instance_immutable",
@@ -3110,7 +3110,7 @@
    "result": "trigger",
    "language": "plpgsql",
    "volatility": "v",
-   "definition": "CREATE OR REPLACE FUNCTION server_instance_immutable() RETURNS trigger LANGUAGE plpgsql AS $function$\nBEGIN\n    RAISE EXCEPTION 'server_instance is immutable';\nEND;\n$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.server_instance_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n    RAISE EXCEPTION 'server_instance is immutable';\nEND;\n$function$\n"
   },
   {
    "name": "set_limit",
@@ -3118,7 +3118,7 @@
    "result": "real",
    "language": "c",
    "volatility": "v",
-   "definition": "CREATE OR REPLACE FUNCTION set_limit(real) RETURNS real LANGUAGE c STRICT AS '$libdir/pg_trgm', $function$set_limit$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.set_limit(real)\n RETURNS real\n LANGUAGE c\n STRICT\nAS '$libdir/pg_trgm', $function$set_limit$function$\n"
   },
   {
    "name": "show_limit",
@@ -3126,7 +3126,7 @@
    "result": "real",
    "language": "c",
    "volatility": "s",
-   "definition": "CREATE OR REPLACE FUNCTION show_limit() RETURNS real LANGUAGE c STABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$show_limit$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.show_limit()\n RETURNS real\n LANGUAGE c\n STABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$show_limit$function$\n"
   },
   {
    "name": "show_trgm",
@@ -3134,7 +3134,7 @@
    "result": "text[]",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION show_trgm(text) RETURNS text[] LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$show_trgm$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.show_trgm(text)\n RETURNS text[]\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$show_trgm$function$\n"
   },
   {
    "name": "similarity",
@@ -3142,7 +3142,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION similarity(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$similarity$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.similarity(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$similarity$function$\n"
   },
   {
    "name": "similarity_dist",
@@ -3150,7 +3150,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION similarity_dist(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$similarity_dist$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.similarity_dist(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$similarity_dist$function$\n"
   },
   {
    "name": "similarity_op",
@@ -3158,7 +3158,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "s",
-   "definition": "CREATE OR REPLACE FUNCTION similarity_op(text, text) RETURNS boolean LANGUAGE c STABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$similarity_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.similarity_op(text, text)\n RETURNS boolean\n LANGUAGE c\n STABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$similarity_op$function$\n"
   },
   {
    "name": "strict_word_similarity",
@@ -3166,7 +3166,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION strict_word_similarity(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$strict_word_similarity$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.strict_word_similarity(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$strict_word_similarity$function$\n"
   },
   {
    "name": "strict_word_similarity_commutator_op",
@@ -3174,7 +3174,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "s",
-   "definition": "CREATE OR REPLACE FUNCTION strict_word_similarity_commutator_op(text, text) RETURNS boolean LANGUAGE c STABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$strict_word_similarity_commutator_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.strict_word_similarity_commutator_op(text, text)\n RETURNS boolean\n LANGUAGE c\n STABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$strict_word_similarity_commutator_op$function$\n"
   },
   {
    "name": "strict_word_similarity_dist_commutator_op",
@@ -3182,7 +3182,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION strict_word_similarity_dist_commutator_op(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$strict_word_similarity_dist_commutator_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.strict_word_similarity_dist_commutator_op(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$strict_word_similarity_dist_commutator_op$function$\n"
   },
   {
    "name": "strict_word_similarity_dist_op",
@@ -3190,7 +3190,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION strict_word_similarity_dist_op(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$strict_word_similarity_dist_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.strict_word_similarity_dist_op(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$strict_word_similarity_dist_op$function$\n"
   },
   {
    "name": "strict_word_similarity_op",
@@ -3198,7 +3198,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "s",
-   "definition": "CREATE OR REPLACE FUNCTION strict_word_similarity_op(text, text) RETURNS boolean LANGUAGE c STABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$strict_word_similarity_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.strict_word_similarity_op(text, text)\n RETURNS boolean\n LANGUAGE c\n STABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$strict_word_similarity_op$function$\n"
   },
   {
    "name": "word_similarity",
@@ -3206,7 +3206,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION word_similarity(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$word_similarity$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.word_similarity(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$word_similarity$function$\n"
   },
   {
    "name": "word_similarity_commutator_op",
@@ -3214,7 +3214,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "s",
-   "definition": "CREATE OR REPLACE FUNCTION word_similarity_commutator_op(text, text) RETURNS boolean LANGUAGE c STABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$word_similarity_commutator_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.word_similarity_commutator_op(text, text)\n RETURNS boolean\n LANGUAGE c\n STABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$word_similarity_commutator_op$function$\n"
   },
   {
    "name": "word_similarity_dist_commutator_op",
@@ -3222,7 +3222,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION word_similarity_dist_commutator_op(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$word_similarity_dist_commutator_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.word_similarity_dist_commutator_op(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$word_similarity_dist_commutator_op$function$\n"
   },
   {
    "name": "word_similarity_dist_op",
@@ -3230,7 +3230,7 @@
    "result": "real",
    "language": "c",
    "volatility": "i",
-   "definition": "CREATE OR REPLACE FUNCTION word_similarity_dist_op(text, text) RETURNS real LANGUAGE c IMMUTABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$word_similarity_dist_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.word_similarity_dist_op(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$word_similarity_dist_op$function$\n"
   },
   {
    "name": "word_similarity_op",
@@ -3238,7 +3238,7 @@
    "result": "boolean",
    "language": "c",
    "volatility": "s",
-   "definition": "CREATE OR REPLACE FUNCTION word_similarity_op(text, text) RETURNS boolean LANGUAGE c STABLE PARALLEL SAFE STRICT AS '$libdir/pg_trgm', $function$word_similarity_op$function$"
+   "definition": "CREATE OR REPLACE FUNCTION public.word_similarity_op(text, text)\n RETURNS boolean\n LANGUAGE c\n STABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$word_similarity_op$function$\n"
   }
  ],
  "sequences": [

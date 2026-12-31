@@ -120,7 +120,12 @@ Rejected alternatives:
   every 256 KiB, bounding abort latency to roughly that much
   hashing (~17 ms at dual-hash throughput) plus one timer turn,
   independent of provider chunk size (spike asserts <300 ms;
-  measured 14 ms). The yield bounds abort latency; it does not
+  measured ~15 ms); (d) a byte-only yield budget starves on empty
+  or tiny chunks (100,000 empty chunks completed before a 1 ms
+  abort fired), so yields also fire every 1,024 reads, and
+  `sliceBytes`/`yieldEveryBytes` must be positive integers
+  (`NaN` previously resolved with a zero-byte digest, `0` never
+  advanced). The yield bounds abort latency; it does not
   reduce CPU time. On a real network source the read itself yields,
   but the design must not depend on that.
 - **Failure semantics unchanged:** digest mismatch, truncated read, or
