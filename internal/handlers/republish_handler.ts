@@ -10,7 +10,7 @@ import { jsonQuote } from "../gostd/encoding_json.ts";
 import { marshalUpdate } from "../types/types.marshal.ts";
 import { Update, parsePlatform } from "../types/types.ts";
 import { errorsAs, errorsIs } from "../types/errors.ts";
-import { activeRolloutConflictMessage } from "./errors.ts";
+import { activeRolloutConflictMessage, renderCliAuthError, typedErrorStatusMessage } from "./errors.ts";
 import {
   type Handler,
   httpError,
@@ -26,6 +26,7 @@ import {
   RepublishError,
   errActiveRolloutBlocksPublish,
   errPublishGroupNotFound,
+  errUnauthorized,
 } from "./services_seam.ts";
 import { parsePublishGroupTarget } from "./upload_handler.ts";
 
@@ -105,6 +106,9 @@ export class RepublishHandler {
           publishGroup,
         );
       } catch (err) {
+        if (errorsIs(err, errUnauthorized)) {
+          return renderCliAuthError(scope, err);
+        }
         if (errorsIs(err, errActiveRolloutBlocksPublish)) {
           logPrintf(
             scope,
@@ -126,12 +130,14 @@ export class RepublishHandler {
         if (rErr !== null) {
           logPrintf(scope, "[RequestID: %s] Group republish error: %v", requestId, err);
           // The group path surfaces the wrapped error text, where the
-          // single path below surfaces only the typed message.
-          return httpError(
-            err instanceof Error ? err.message : String(err),
+          // single path below surfaces only the typed message; the
+          // status is still validated before it reaches the wire.
+          const { status, message } = typedErrorStatusMessage(
             rErr.status,
-            preset,
+            err instanceof Error ? err.message : String(err),
+            "An unexpected error occurred during republish",
           );
+          return httpError(message, status, preset);
         }
         logPrintf(scope, "[RequestID: %s] Unexpected error during group republish: %v", requestId, err);
         return httpError("An unexpected error occurred during republish", 500, preset);
@@ -142,7 +148,7 @@ export class RepublishHandler {
         requestId,
         publishGroup,
         result.publishGroup,
-        result.updates.length,
+        result.updates?.length ?? 0,
       );
       // The new group of the created rows; its presence is also how
       // the CLI knows the server understood the group semantics.
@@ -175,6 +181,9 @@ export class RepublishHandler {
         null,
       );
     } catch (err) {
+      if (errorsIs(err, errUnauthorized)) {
+        return renderCliAuthError(scope, err);
+      }
       if (errorsIs(err, errActiveRolloutBlocksPublish)) {
         logPrintf(scope, "[RequestID: %s] Republish blocked by active rollout: %v", requestId, err);
         return httpError(activeRolloutConflictMessage, 409, preset);
@@ -182,12 +191,22 @@ export class RepublishHandler {
       const rErr = errorsAs(err, RepublishError);
       if (rErr !== null) {
         logPrintf(scope, "[RequestID: %s] Republish error: %v", requestId, rErr);
-        return httpError(rErr.messageText, rErr.status, preset);
+        const { status, message } = typedErrorStatusMessage(
+          rErr.status,
+          rErr.messageText,
+          "An unexpected error occurred during republish",
+        );
+        return httpError(message, status, preset);
       }
       logPrintf(scope, "[RequestID: %s] Unexpected error during republish: %v", requestId, err);
       return httpError("An unexpected error occurred during republish", 500, preset);
     }
-    return jsonResponse(200, marshalUpdate(newUpdate) + "\n", preset);
+    // A nil *Update from the service marshals as null in Go.
+    return jsonResponse(
+      200,
+      (newUpdate === null ? "null" : marshalUpdate(newUpdate)) + "\n",
+      preset,
+    );
   };
 }
 

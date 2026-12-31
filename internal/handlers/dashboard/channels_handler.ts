@@ -13,7 +13,7 @@ import { marshalChannelMapping } from "../../types/types.marshal.ts";
 import { BranchSurfing } from "../../types/types.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
-import { renderError } from "../errors.ts";
+import { renderError, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
   cacheGet,
@@ -37,6 +37,8 @@ export class ChannelHandler {
   }
 
   createChannelHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     let requestBody: { branchName: string | null; channelName: string };
     try {
@@ -99,6 +101,8 @@ export class ChannelHandler {
   };
 
   deleteChannelHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const channelName = scope.vars["CHANNEL"] ?? "";
     if (channelName === "") {
@@ -129,6 +133,8 @@ export class ChannelHandler {
   };
 
   setBranchSurfingHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const channelName = scope.vars["CHANNEL"] ?? "";
     if (channelName === "") {
@@ -192,6 +198,8 @@ export class ChannelHandler {
   };
 
   getChannelsHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const cacheKey = computeGetChannelsCacheKey(appId);
     const cacheValue = await cacheGet(scope, cacheKey);

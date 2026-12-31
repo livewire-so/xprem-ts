@@ -8,7 +8,7 @@ import { jsonEncodeInt64 } from "../../gostd/encoding_json.ts";
 import { marshalBundlePatch } from "../../types/types.marshal.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
-import { renderError, renderJson } from "../errors.ts";
+import { renderError, renderJson, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
   type RequestScope,
@@ -30,6 +30,8 @@ export class BundlePatchHandler {
   }
 
   getUpdatePatchesHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     let patches;
     try {
       patches = await this.bsdiff.listPatches(
@@ -45,10 +47,12 @@ export class BundlePatchHandler {
         "An internal error occurred while listing the bundle patches.",
       );
     }
-    return renderJson(scope, 200, marshalSlice(patches, marshalBundlePatch));
+    return renderJson(scope, 200, () => marshalSlice(patches, marshalBundlePatch));
   };
 
   recomputeUpdatePatchesHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     let scheduled: number;
     try {
       scheduled = await this.bsdiff.recomputePatches(
@@ -68,7 +72,7 @@ export class BundlePatchHandler {
     return renderJson(
       scope,
       200,
-      `{"scheduled":${jsonEncodeInt64(BigInt(scheduled), "int")}}`,
+      () => `{"scheduled":${jsonEncodeInt64(BigInt(scheduled), "int")}}`,
     );
   };
 }

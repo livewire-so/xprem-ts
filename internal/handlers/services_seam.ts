@@ -465,7 +465,7 @@ export class RequestUploadUrlResponse {
 
 export class GroupOperationResult {
   publishGroup = "";
-  updates: Update[] = [];
+  updates: Update[] | null = null;
 
   constructor(init?: Partial<GroupOperationResult>) {
     Object.assign(this, init);
@@ -791,9 +791,10 @@ export class Decision {
   }
 }
 
-// Limiter throttles credential endpoints. A null limiter allows
-// everything and records nothing (Go's nil-receiver guard); the check
-// runs before any password verification.
+// Limiter throttles credential endpoints; the check runs before any
+// password verification. Handlers refuse credential attempts when no
+// limiter is wired (fail closed), where Go's nil-receiver limiter
+// allows everything.
 export interface Limiter {
   checkLogin(email: string, ip: Addr): Promise<Decision>;
   recordLoginFailure(email: string, ip: Addr): Promise<void>;
@@ -823,8 +824,10 @@ export class Plan {
   name = "";
   expoName = "";
   conflict = "";
-  branches: PlanItem[] = [];
-  channels: PlanItem[] = [];
+  // Nil slices in Go: the zero Plan marshals branches/channels as
+  // null, not [].
+  branches: PlanItem[] | null = null;
+  channels: PlanItem[] | null = null;
 
   constructor(init?: Partial<Plan>) {
     Object.assign(this, init);

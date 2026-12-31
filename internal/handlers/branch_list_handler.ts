@@ -9,7 +9,7 @@ import { marshalSurfableBranchList } from "../types/types.marshal.ts";
 import { parsePlatform } from "../types/types.ts";
 import { errorsAs, errorsIs } from "../types/errors.ts";
 import { isValidationError } from "../validation/validation.ts";
-import { renderJson } from "./errors.ts";
+import { renderJson, typedErrorStatusMessage } from "./errors.ts";
 import {
   type Handler,
   type RequestScope,
@@ -126,7 +126,7 @@ export class BranchListHandler {
       responseHeaders: preset,
     };
     preset.set("cache-control", "private, max-age=0");
-    return renderJson(renderScope, 200, marshalSurfableBranchList(branches));
+    return renderJson(renderScope, 200, () => marshalSurfableBranchList(branches));
   };
 }
 
@@ -146,7 +146,12 @@ export const surfingDisabledHeader = "xprem-branch-surfing";
 export function branchListErrorResponse(err: unknown): [number, string] {
   const svcErr = errorsAs(err, ExpoProtocolError);
   if (svcErr !== null) {
-    return [svcErr.statusCode, svcErr.messageText];
+    const { status, message } = typedErrorStatusMessage(
+      svcErr.statusCode,
+      svcErr.messageText,
+      "Internal operational error",
+    );
+    return [status, message];
   }
   if (isValidationError(err)) {
     return [400, err instanceof Error ? err.message : String(err)];

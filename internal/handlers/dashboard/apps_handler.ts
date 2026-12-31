@@ -36,7 +36,7 @@ import {
   ValidationError,
   isValidationError,
 } from "../../validation/validation.ts";
-import { renderError, renderJson } from "../errors.ts";
+import { renderError, renderJson, requireDashboardPrincipal } from "../errors.ts";
 import {
   type DashboardPrincipal,
   type Handler,
@@ -91,7 +91,11 @@ export class AppHandler {
   appService: AppService;
   // visibleApps filters the responses of the app listing; the cache
   // keeps the unfiltered list (keyed per app set, not per user), so
-  // filtering always happens after the cache read.
+  // filtering always happens after the cache read. Null fails closed
+  // (the listing 500s): the wiring always provides the filter, and
+  // serving the unfiltered list on a wiring mistake would leak every
+  // app to a restricted account. Go treats a nil filter as
+  // unrestricted; deliberate hardening divergence.
   visibleApps: AppVisibilityFilter | null;
   deps: AppHandlerDeps;
 
@@ -113,7 +117,7 @@ export class AppHandler {
     apps: AppDescriptor[] | null,
   ): Promise<AppDescriptor[] | null> {
     if (this.visibleApps === null) {
-      return apps;
+      throw new Error("visibleApps seam is not wired");
     }
     const { restricted, visible } = await this.visibleApps(
       serviceContext(scope),
@@ -132,6 +136,8 @@ export class AppHandler {
   }
 
   createAppHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     let requestBody: { name: string; keysConfig: KeysConfig };
     try {
       requestBody = await decodeJsonBody(request, maxApiBodyBytes, (d) =>
@@ -194,6 +200,8 @@ export class AppHandler {
   };
 
   getAppHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -215,6 +223,8 @@ export class AppHandler {
   };
 
   deleteAppHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -239,6 +249,8 @@ export class AppHandler {
   };
 
   getAppsHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const cacheKey = computeGetAppsCacheKey();
     // The cache holds the unfiltered list: entries are shared across
     // accounts, so per-user visibility is applied after the read,
@@ -293,6 +305,8 @@ export class AppHandler {
   };
 
   updateAppNameHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -340,6 +354,8 @@ export class AppHandler {
   };
 
   updateAppGitUrlHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -392,6 +408,8 @@ export class AppHandler {
   };
 
   downloadAppCertificateHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -429,6 +447,8 @@ export class AppHandler {
   };
 
   listSigningKeysHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -437,14 +457,15 @@ export class AppHandler {
       logPrintf(scope, "Signing key operation failed: %v", "signingKeyIds seam is not wired");
       return renderError(scope, 500, "Could not access the app signing keys.");
     }
-    return renderJson(
-      scope,
-      200,
-marshalSlice(this.deps.signingKeyIds(app), jsonQuote),
+    const signingKeyIds = this.deps.signingKeyIds;
+    return renderJson(scope, 200, () =>
+      marshalSlice(signingKeyIds(app), jsonQuote),
     );
   };
 
   addSigningKeyHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");
@@ -484,10 +505,12 @@ marshalSlice(this.deps.signingKeyIds(app), jsonQuote),
       return renderSigningKeyError(scope, err);
     }
     await cacheDelete(scope, computeGetAppCacheKey(app.id));
-    return renderJson(scope, 201, jsonEncodeStringMap([["keyId", keyId]]));
+    return renderJson(scope, 201, () => jsonEncodeStringMap([["keyId", keyId]]));
   };
 
   retireSigningKeyHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const app = scope.app;
     if (app === null) {
       return renderError(scope, 500, "app not resolved for this route");

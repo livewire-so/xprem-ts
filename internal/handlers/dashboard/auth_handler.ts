@@ -28,6 +28,13 @@ import {
 
 // maxCredentialsBody bounds the form these two routes read before the
 // rate limiter gets a say.
+//
+// A null limiter refuses credential attempts with a 500 instead of
+// allowing them: the wiring always provides one, so null is a
+// misconfiguration, and silently dropping the throttle on the
+// password endpoints is the fail-open outcome to avoid. Go's
+// nil-receiver limiter allows everything; this is a deliberate
+// hardening divergence.
 export const maxCredentialsBody = 32 * 1024;
 
 export class AuthHandler {
@@ -60,6 +67,9 @@ export class AuthHandler {
     // refused anyway must not be allowed to spend that CPU: otherwise
     // the limit removes the point of an attack while leaving its
     // cost.
+    if (this.limiter === null) {
+      return renderError(scope, 500, "Rate limiting is not configured.");
+    }
     const ip = clientIp(request, scope.peerAddress, scope.getenv);
     const decision = await this.checkLogin(email, ip);
     if (!decision.allowed) {
@@ -130,11 +140,11 @@ export class AuthHandler {
     }
     // Nothing identifies the caller until the token is validated, so
     // the address is the only subject to count against here.
+    if (this.limiter === null) {
+      return renderError(scope, 500, "Rate limiting is not configured.");
+    }
     const ip = clientIp(request, scope.peerAddress, scope.getenv);
-    const decision =
-      this.limiter === null
-        ? new Decision({ allowed: true })
-        : await this.limiter.checkRefresh(ip);
+    const decision = await this.limiter.checkRefresh(ip);
     if (!decision.allowed) {
       return renderThrottled(scope, decision.retryAfterNs);
     }
@@ -163,7 +173,7 @@ export class AuthHandler {
     ip: ReturnType<typeof clientIp>,
   ): Promise<Decision> {
     if (this.limiter === null) {
-      return new Decision({ allowed: true });
+      return new Decision({ allowed: false, retryAfterNs: 60_000_000_000n });
     }
     return this.limiter.checkLogin(email, ip);
   }

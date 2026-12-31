@@ -3,8 +3,14 @@
 // TODO(port): the rollout/update services and their errors come from
 // ../services_seam.ts until internal/services is integrated. The
 // forgetLastUpdate/preWarmManifestCache free functions are injected
-// deps; without them the dashboard caches still drop and the delivery
-// envelopes expire on their TTL, which is the pre-existing bound.
+// deps with an explicit unwired policy: forgetLastUpdate is required
+// for per-update rollout mutations (the lastUpdate envelope embeds
+// the percentage and control update, so mutating without forgetting
+// would keep serving the old rollout until TTL) and those handlers
+// refuse with 500 before mutating when it is missing;
+// preWarmManifestCache is optional warming only, so its absence just
+// leaves the next poll to fill the cache. Channel rollouts do not
+// use either dep (their mapping cache expires on TTL, as in Go).
 
 import {
   computeGetBranchesCacheKey,
@@ -26,13 +32,14 @@ import {
 } from "../../types/types.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
-import { renderError } from "../errors.ts";
+import { renderError, requireDashboardPrincipal, typedErrorStatusMessage } from "../errors.ts";
 import {
   type Handler,
   type RequestScope,
   cacheDelete,
   decodeJsonBody,
   jsonResponse,
+  logPrintf,
   maxApiBodyBytes,
   noContentResponse,
   serviceContext,
@@ -88,18 +95,39 @@ export class RolloutHandler {
     appId: string,
     branchName: string,
     runtimeVersion: string,
-    affectedRollouts: RolloutUpdate[],
+    affectedRollouts: RolloutUpdate[] | null,
   ): Promise<void> {
     if (this.deps.forgetLastUpdate !== undefined) {
-      await this.deps.forgetLastUpdate(appId, branchName, runtimeVersion, platformIos);
-      await this.deps.forgetLastUpdate(appId, branchName, runtimeVersion, platformAndroid);
+      // A forget failure must not fail a mutation that already
+      // succeeded, nor skip the remaining invalidation: absorb and
+      // log each platform, as the envelope still expires on TTL.
+      for (const platform of [platformIos, platformAndroid]) {
+        try {
+          await this.deps.forgetLastUpdate(
+            appId,
+            branchName,
+            runtimeVersion,
+            platform,
+          );
+        } catch (err) {
+          logPrintf(
+            scope,
+            "forgetLastUpdate failed for %s/%s/%s/%s: %v",
+            appId,
+            branchName,
+            runtimeVersion,
+            platform,
+            err,
+          );
+        }
+      }
     }
     const cacheKeys = [
       computeGetRuntimeVersionsCacheKey(appId, branchName),
       computeGetBranchesCacheKey(appId),
       computeGetChannelsCacheKey(appId),
     ];
-    for (const affectedRollout of affectedRollouts) {
+    for (const affectedRollout of affectedRollouts ?? []) {
       cacheKeys.push(
         computeGetUpdateDetailsCacheKey(
           appId,
@@ -134,6 +162,8 @@ export class RolloutHandler {
   }
 
   startChannelRolloutHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const channelName = scope.vars["CHANNEL"] ?? "";
     let requestBody: { branchName: string; percentage: bigint };
@@ -176,6 +206,8 @@ export class RolloutHandler {
   };
 
   updateChannelRolloutHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const channelName = scope.vars["CHANNEL"] ?? "";
     let requestBody: { percentage: bigint };
@@ -214,6 +246,8 @@ export class RolloutHandler {
   };
 
   endChannelRolloutHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const channelName = scope.vars["CHANNEL"] ?? "";
     let requestBody: { outcome: string };
@@ -246,6 +280,8 @@ export class RolloutHandler {
   };
 
   getUpdateRolloutHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -280,6 +316,15 @@ export class RolloutHandler {
   };
 
   setUpdateRolloutPercentageHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
+    if (this.deps.forgetLastUpdate === undefined) {
+      return renderError(
+        scope,
+        500,
+        "Rollout cache invalidation is not wired.",
+      );
+    }
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -305,7 +350,7 @@ export class RolloutHandler {
     } catch {
       return renderError(scope, 400, "invalid request body");
     }
-    let affectedRollouts: RolloutUpdate[];
+    let affectedRollouts: RolloutUpdate[] | null;
     try {
       affectedRollouts =
         await this.rolloutService.setUpdateRolloutPercentage(
@@ -335,6 +380,15 @@ export class RolloutHandler {
   };
 
   revertUpdateRolloutHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
+    if (this.deps.forgetLastUpdate === undefined) {
+      return renderError(
+        scope,
+        500,
+        "Rollout cache invalidation is not wired.",
+      );
+    }
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -363,7 +417,7 @@ export class RolloutHandler {
         return renderError(scope, 400, "invalid request body");
       }
     }
-    let affectedRollouts: RolloutUpdate[];
+    let affectedRollouts: RolloutUpdate[] | null;
     try {
       affectedRollouts = await this.rolloutService.revertUpdateRollout(
         serviceContext(scope),
@@ -420,7 +474,12 @@ export function renderRolloutError(
   }
   const reqErr = errorsAs(err, RolloutRequestError);
   if (reqErr !== null) {
-    return renderError(scope, reqErr.status, reqErr.messageText);
+    const { status, message } = typedErrorStatusMessage(
+      reqErr.status,
+      reqErr.messageText,
+      fallbackDetail,
+    );
+    return renderError(scope, status, message);
   }
   const notFoundErr = errorsAs(err, ErrResourceNotFound);
   if (notFoundErr !== null) {

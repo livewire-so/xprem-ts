@@ -42,7 +42,7 @@ import {
   name as validateName,
   numericId as validateNumericId,
 } from "../../validation/validation.ts";
-import { renderError, renderJson } from "../errors.ts";
+import { renderError, renderJson, requireDashboardPrincipal, requireDashboardOrCliPrincipal, typedErrorStatusMessage } from "../errors.ts";
 import {
   type Handler,
   type RequestScope,
@@ -150,6 +150,8 @@ export class UpdateHandler {
   }
 
   getUpdateDetailsHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -200,6 +202,8 @@ export class UpdateHandler {
   };
 
   getUpdatesHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardOrCliPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -272,6 +276,8 @@ export class UpdateHandler {
   // optional here and empty means both, because the dashboard has no
   // per-platform invocation to repeat.
   createRollbackHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -372,9 +378,7 @@ export class UpdateHandler {
       }
       created.push(rollback);
     }
-    return renderJson(
-      scope,
-      201,
+    return renderJson(scope, 201, () =>
       marshalPublishResponse(new publishResponse({ updates: created })),
     );
   };
@@ -389,6 +393,8 @@ export class UpdateHandler {
   // The new rows are clones of the source, so neither the platform
   // nor the commit hash is taken from the request.
   republishUpdateHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -436,9 +442,7 @@ export class UpdateHandler {
           "An internal error occurred while republishing the publish group.",
         );
       }
-      return renderJson(
-        scope,
-        201,
+      return renderJson(scope, 201, () =>
         marshalPublishResponse(
           new publishResponse({
             updates: result.updates,
@@ -473,14 +477,14 @@ export class UpdateHandler {
         "An internal error occurred while republishing the update.",
       );
     }
-    return renderJson(
-      scope,
-      201,
+    return renderJson(scope, 201, () =>
       marshalPublishResponse(new publishResponse({ updates: [newUpdate] })),
     );
   };
 
   getPublishGroupsHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardOrCliPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     const runtimeVersion = scope.vars["RUNTIME_VERSION"] ?? "";
@@ -564,6 +568,8 @@ export class UpdateHandler {
   };
 
   getUpdateFeedHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     let latestOnly = false;
     const rawLatestOnly = queryValue(request, scope, "latestOnly");
@@ -742,7 +748,12 @@ export function renderPublishError(
   }
   const republishErr = errorsAs(err, RepublishError);
   if (republishErr !== null) {
-    return renderError(scope, republishErr.status, republishErr.messageText);
+    const { status, message } = typedErrorStatusMessage(
+      republishErr.status,
+      republishErr.messageText,
+      fallbackDetail,
+    );
+    return renderError(scope, status, message);
   }
   const valErr = errorsAs(err, ValidationError);
   if (valErr !== null) {

@@ -107,6 +107,14 @@ function scope(init?: Partial<RequestScope>): RequestScope {
     logger: { printf: () => {}, fatalf: (format: string) => { throw new Error(format); } },
     cache: new FakeCache(),
     getenv: () => "",
+    // Dashboard routes sit behind the session middleware; the
+    // handlers now refuse a null principal, so the default scope
+    // carries an admin session and anon cases pass principal: null.
+    principal: new DashboardPrincipal({
+      userId: "admin-1",
+      email: "admin@x",
+      isAdmin: true,
+    }),
     ...init,
   });
 }
@@ -214,7 +222,7 @@ test("login success session bytes; pending approval is 403", async () => {
       loginWithEmailPassword: async () =>
         new DashboardSession({ token: "t.t.t", refreshToken: "r.r.r" }),
     } as unknown as DashboardAuthService,
-    null,
+    fakeLimiter({}),
   );
   const request = () =>
     new Request("http://x/login", {
@@ -232,7 +240,7 @@ test("login success session bytes; pending approval is 403", async () => {
         throw errAccountPendingApproval;
       },
     } as unknown as DashboardAuthService,
-    null,
+    fakeLimiter({}),
   );
   const refused = await pending.loginHandler(request(), scope());
   assert.equal(refused.status, 403);
@@ -524,6 +532,7 @@ test("revert rollout accepts empty body", async () => {
       },
     } as unknown as RolloutService,
     {} as UpdateService,
+    { forgetLastUpdate: async () => {} },
   );
   const response = await handler.revertUpdateRolloutHandler(
     new Request("http://x/", { method: "POST", body: "" }),
@@ -549,7 +558,7 @@ test("settings masks secrets and embeds apps", async () => {
       getApps: async () => [new AppDescriptor({ id: "a", name: "A" })],
     }),
     null,
-    null,
+    async () => ({ restricted: false, visible: new Map() }),
   );
   const response = await handler.getSettingsHandler(
     new Request("http://x/settings"),
@@ -761,7 +770,7 @@ test("change password renewal failure still answers 204", async () => {
         throw new Error("jwt down");
       },
     } as unknown as DashboardAuthService,
-    null,
+    fakeLimiter({}),
   );
   const response = await handler.changeMyPasswordHandler(
     jsonRequest({ currentPassword: "old", newPassword: "new-password" }),
@@ -810,7 +819,10 @@ test("getMe without principal is 401; reset requires admin", async () => {
     {} as DashboardAuthService,
     null,
   );
-  const anon = await handler.getMeHandler(new Request("http://x/me"), scope());
+  const anon = await handler.getMeHandler(
+    new Request("http://x/me"),
+    scope({ principal: null }),
+  );
   assert.equal(anon.status, 401);
   const member = new DashboardPrincipal({ userId: "u1", isAdmin: false });
   const reset = await handler.resetUserPasswordHandler(
@@ -818,4 +830,188 @@ test("getMe without principal is 401; reset requires admin", async () => {
     scope({ principal: member, vars: { USER_ID: "u2" } }),
   );
   assert.equal(reset.status, 403);
+});
+
+// --- stage5 hardening: seam defaults fail closed, nil slices ---
+
+test("null limiter refuses credential attempts", async () => {
+  let verified = false;
+  const auth = new AuthHandler(
+    {
+      loginWithEmailPassword: async () => {
+        verified = true;
+        return new DashboardSession();
+      },
+      refreshSession: async () => new DashboardSession(),
+    } as unknown as DashboardAuthService,
+    null,
+  );
+  const login = await auth.loginHandler(
+    new Request("http://x/login", {
+      method: "POST",
+      body: "email=a%40b.c&password=pw",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+    }),
+    scope({ principal: null }),
+  );
+  assert.equal(login.status, 500);
+  assert.equal(verified, false);
+  const refresh = await auth.refreshTokenHandler(
+    new Request("http://x/refresh", {
+      method: "POST",
+      body: "refreshToken=abc",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+    }),
+    scope({ principal: null }),
+  );
+  assert.equal(refresh.status, 500);
+});
+
+test("null visibleApps fails closed in apps and settings", async () => {
+  const apps = new AppHandler(
+    fakeAppService({
+      getApps: async () => [new AppDescriptor({ id: "a", name: "A" })],
+    }),
+    null,
+  );
+  const list = await apps.getAppsHandler(new Request("http://x/apps"), scope());
+  assert.equal(list.status, 500);
+  assert.ok(!(await text(list)).includes('"a"'));
+
+  const settings = new SettingsHandler(
+    fakeAppService({
+      getApps: async () => [new AppDescriptor({ id: "a", name: "A" })],
+    }),
+    null,
+    null,
+  );
+  const response = await settings.getSettingsHandler(
+    new Request("http://x/settings"),
+    scope(),
+  );
+  assert.equal(response.status, 500);
+});
+
+test("dashboard handlers refuse a null principal; token routes accept cliAuth", async () => {
+  const branches = new BranchHandler({
+    getBranches: async () => [],
+    getRuntimeVersionsWithUpdateStats: async () => [],
+  } as unknown as BranchService);
+  const anon = await branches.getBranchesHandler(
+    new Request("http://x/branches"),
+    scope({ principal: null, vars: { APP_ID: "app-1" } }),
+  );
+  assert.equal(anon.status, 401);
+  const { CliCredential } = await import("../http_seam.ts");
+  const tokenRead = await branches.getRuntimeVersionsHandler(
+    new Request("http://x/runtimeVersions"),
+    scope({
+      principal: null,
+      cliAuth: new CliCredential({ appId: "app-1" }),
+      vars: { APP_ID: "app-1", BRANCH: "main" },
+    }),
+  );
+  assert.equal(tokenRead.status, 200);
+});
+
+test("expo import history deps unwired is 500, not 404 or empty", async () => {
+  const handler = new ExpoImportHandler(
+    {} as ExpoImportService,
+    {},
+  );
+  const job = await handler.getExpoImportJobHandler(
+    new Request("http://x/job"),
+    scope({ vars: { JOB_ID: "j1" } }),
+  );
+  assert.equal(job.status, 500);
+  const appJob = await handler.getExpoImportAppJobHandler(
+    new Request("http://x/app-job"),
+    scope({ vars: { APP_ID: "app-1" } }),
+  );
+  assert.equal(appJob.status, 500);
+  const cancel = await handler.cancelExpoImportJobHandler(
+    new Request("http://x/cancel", { method: "POST" }),
+    scope({ vars: { JOB_ID: "j1" } }),
+  );
+  assert.equal(cancel.status, 500);
+});
+
+test("rollout mutation refuses without forgetLastUpdate; forget throw absorbed", async () => {
+  let mutated = false;
+  const unwired = new RolloutHandler(
+    {
+      setUpdateRolloutPercentage: async () => {
+        mutated = true;
+        return [];
+      },
+    } as unknown as RolloutService,
+    {} as UpdateService,
+  );
+  const refused = await unwired.setUpdateRolloutPercentageHandler(
+    jsonRequest({ percentage: 25 }),
+    scope({
+      vars: { APP_ID: "app-1", BRANCH: "main", RUNTIME_VERSION: "3.0.0" },
+    }),
+  );
+  assert.equal(refused.status, 500);
+  assert.equal(mutated, false);
+
+  const throwing = new RolloutHandler(
+    {
+      revertUpdateRollout: async () => null,
+    } as unknown as RolloutService,
+    {} as UpdateService,
+    {
+      forgetLastUpdate: async () => {
+        throw new Error("cache down");
+      },
+    },
+  );
+  const reverted = await throwing.revertUpdateRolloutHandler(
+    new Request("http://x/revert", { method: "POST", body: "" }),
+    scope({
+      vars: { APP_ID: "app-1", BRANCH: "main", RUNTIME_VERSION: "3.0.0" },
+    }),
+  );
+  // Nil affected slice and a throwing forget both leave the
+  // successful mutation's 204 intact.
+  assert.equal(reverted.status, 204);
+});
+
+test("nil slices render Go shapes without crashing", async () => {
+  const users = new UsersHandler(
+    fakeUserService({ getUsers: (async () => null) as unknown as UserService["getUsers"] }),
+    {} as DashboardAuthService,
+    fakeLimiter({}),
+  );
+  const list = await users.getUsersHandler(new Request("http://x/users"), scope());
+  assert.equal(list.status, 200);
+  assert.equal(await text(list), "[]");
+
+  const settings = new SettingsHandler(
+    fakeAppService({ getApps: (async () => null) as unknown as AppService["getApps"] }),
+    null,
+    async () => ({ restricted: false, visible: new Map() }),
+  );
+  const settingsResponse = await settings.getSettingsHandler(
+    new Request("http://x/settings"),
+    scope(),
+  );
+  assert.equal(settingsResponse.status, 200);
+  assert.ok((await text(settingsResponse)).includes('"APPS":null'));
+
+  const importer = new ExpoImportHandler(
+    {
+      previewImport: async () => new Plan({ appId: "a", name: "A" }),
+    } as unknown as ExpoImportService,
+    {},
+  );
+  const preview = await importer.previewExpoImportHandler(
+    new Request("http://x/preview?expoAppId=a"),
+    scope(),
+  );
+  assert.equal(
+    await text(preview),
+    '{"appId":"a","name":"A","expoName":"","branches":null,"channels":null}',
+  );
 });

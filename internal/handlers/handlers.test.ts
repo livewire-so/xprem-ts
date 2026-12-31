@@ -21,19 +21,26 @@ import {
   activeRolloutConflictMessage,
   renderCliAuthError,
   renderError,
+  renderJson,
   renderThrottled,
 } from "./errors.ts";
 import {
   decodeJsonBody,
+  firstMultipartFile,
   formValues,
   httpError,
+  mergePresetHeaders,
   newRequestScope,
+  parseMediaType,
+  parseMultipart,
   readBodyCapped,
+  redirectResponse,
   type RequestScope,
 } from "./http_seam.ts";
 import {
   ExpoProtocolHandler,
   manifestParams,
+  parseSfvDictionary,
   requestedBranch,
   requestedSigningKey,
 } from "./manifest_handler.ts";
@@ -434,7 +441,7 @@ test("handleAssets redirect, error bytes, uncompressed body", async () => {
   );
   assert.equal(
     await bodyText(redirect),
-    '<a href="https://cdn.example/a?x=1&amp;y=2">Found</a>.\n',
+    '<a href="https://cdn.example/a?x=1&amp;y=2">Found</a>.\n\n',
   );
   assert.equal(
     redirect.headers.get("content-security-policy"),
@@ -889,4 +896,435 @@ test("formValues body parameters win over query, cap drops body", async () => {
 test("manifestParams type is the seam params class", () => {
   const params = manifestParams(validManifestRequest(), scope(), "r");
   assert.ok(params instanceof ManifestRequestParams);
+});
+
+// --- stage5 hardening: multipart / SFV / http seam equivalence ---
+
+test("parseMediaType matches Go mime.ParseMediaType", () => {
+  const dup = parseMediaType("multipart/form-data; boundary=a; boundary=b");
+  assert.equal(dup.error, "mime: duplicate parameter name");
+  assert.equal(dup.mediaType, "");
+  const dupSame = parseMediaType("multipart/form-data; boundary=a; boundary=a");
+  assert.equal(dupSame.error, null);
+  assert.equal(dupSame.params.get("boundary"), "a");
+  const invalid = parseMediaType("multipart/form-data; boundary");
+  assert.equal(invalid.mediaType, "multipart/form-data");
+  assert.equal(invalid.error, "mime: invalid media parameter");
+  const star = parseMediaType(
+    "form-data; name=f; filename*=UTF-8''%e2%82%ac.txt; filename=fallback.txt",
+  );
+  assert.equal(star.params.get("filename"), "€.txt");
+  const quoted = parseMediaType('form-data; name="f"; filename="a;b.txt"');
+  assert.equal(quoted.params.get("filename"), "a;b.txt");
+  const emptyQuoted = parseMediaType('form-data; name="f"; filename=""');
+  assert.equal(emptyQuoted.params.get("filename"), "");
+  const cont = parseMediaType(
+    "form-data; name=f; filename*0*=utf-8''%e2%82%ac; filename*1=.txt",
+  );
+  assert.equal(cont.params.get("filename"), "€.txt");
+  assert.equal(parseMediaType("").error, "mime: no media type");
+  assert.equal(
+    parseMediaType("multipart/form-data;").params.size,
+    0,
+  );
+});
+
+const mpBoundary = "BOUNDARY";
+const mpContentType = `multipart/form-data; boundary=${mpBoundary}`;
+const enc = new TextEncoder();
+
+async function mpParts(body: string) {
+  return parseMultipart(enc.encode(body), mpContentType);
+}
+
+test("parseMultipart Go acceptance set", async () => {
+  // filename="" is a form value, not a file.
+  let parts = await mpParts(
+    `--${mpBoundary}\r\nContent-Disposition: form-data; name="file"; filename=""\r\n\r\nv\r\n--${mpBoundary}--\r\n`,
+  );
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].filename, null);
+  assert.equal(new TextDecoder().decode(parts[0].body), "v");
+
+  // Delimiter lookalike mid-line is body bytes; padding is accepted.
+  parts = await mpParts(
+    `--${mpBoundary} \t\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\nline1\r\nxx--${mpBoundary}\r\nline2\r\n--${mpBoundary}-- \t\r\n`,
+  );
+  assert.equal(
+    new TextDecoder().decode(parts[0].body),
+    `line1\r\nxx--${mpBoundary}\r\nline2`,
+  );
+
+  // Preamble junk, bare LF, folded header, duplicate disposition
+  // (first wins), quoted semicolon, filename* decoding, path base.
+  parts = await mpParts(
+    `junk\r\n--${mpBoundary}\nContent-Disposition: form-data; name="first";\n filename="a/b;c.txt"\nContent-Disposition: form-data; name="second"; filename="b.txt"\n\ndata\n--${mpBoundary}--\n`,
+  );
+  assert.equal(parts[0].name, "first");
+  assert.equal(parts[0].filename, "b;c.txt");
+  parts = await mpParts(
+    `--${mpBoundary}\r\nContent-Disposition: form-data; name="f"; filename*=UTF-8''%e2%82%ac.txt\r\n\r\nd\r\n--${mpBoundary}--\r\n`,
+  );
+  assert.equal(parts[0].filename, "€.txt");
+
+  // Empty part body: delimiter right after the header blank line.
+  parts = await mpParts(
+    `--${mpBoundary}\r\nContent-Disposition: form-data; name="f"; filename="a"\r\n\r\n--${mpBoundary}--\r\n`,
+  );
+  assert.equal(parts[0].body.length, 0);
+
+  // Broken trailing part and missing closing delimiter fail the form.
+  await assert.rejects(
+    mpParts(
+      `--${mpBoundary}\r\nContent-Disposition: form-data; name="f"; filename="a"\r\n\r\ndata\r\n--${mpBoundary}\r\nGarbageHeader\r\n\r\nx\r\n--${mpBoundary}--\r\n`,
+    ),
+    /malformed MIME header/,
+  );
+  await assert.rejects(
+    mpParts(
+      `--${mpBoundary}\r\nContent-Disposition: form-data; name="f"; filename="a"\r\n\r\ndata\r\n`,
+    ),
+    /unexpected EOF/,
+  );
+  // No delimiter at all is an empty form, as in Go.
+  assert.deepEqual(await mpParts("hello\r\nworld\r\n"), []);
+  // Part count cap matches Go's ReadForm (1000).
+  const many = Array.from(
+    { length: 1001 },
+    () =>
+      `--${mpBoundary}\r\nContent-Disposition: form-data; name="v"\r\n\r\nx\r\n`,
+  ).join("") + `--${mpBoundary}--\r\n`;
+  await assert.rejects(mpParts(many), /message too large/);
+});
+
+test("firstMultipartFile streams past the old 16 MiB cap", async () => {
+  const fileSize = 17 * 1024 * 1024;
+  const head = enc.encode(
+    `--${mpBoundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\nv\r\n` +
+      `--${mpBoundary}\r\nContent-Disposition: form-data; name="file"; filename="bundle.js"\r\n\r\n`,
+  );
+  const tail = enc.encode(`\r\n--${mpBoundary}--\r\n`);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(head);
+      let sent = 0;
+      while (sent < fileSize) {
+        const n = Math.min(64 * 1024, fileSize - sent);
+        controller.enqueue(new Uint8Array(n).fill(97));
+        sent += n;
+      }
+      controller.enqueue(tail);
+      controller.close();
+    },
+  });
+  const request = new Request("http://x/uploadLocalFile", {
+    method: "PUT",
+    body: stream,
+    headers: { "content-type": mpContentType },
+    duplex: "half",
+  } as RequestInit);
+  const file = await firstMultipartFile(request);
+  let total = 0;
+  const reader = file.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+  }
+  assert.equal(total, fileSize);
+});
+
+test("formValues multipart: query first, empty filename is a value, broken form discarded", async () => {
+  const body =
+    `--${mpBoundary}\r\nContent-Disposition: form-data; name="email"; filename=""\r\n\r\nbody@x\r\n--${mpBoundary}--\r\n`;
+  const request = new Request("http://x/login?email=query%40x", {
+    method: "POST",
+    body,
+    headers: { "content-type": mpContentType },
+  });
+  const form = await formValues(request, scope(), 32 * 1024);
+  assert.deepEqual(form.get("email"), ["query@x", "body@x"]);
+
+  const broken = new Request("http://x/login?email=query%40x", {
+    method: "POST",
+    body:
+      `--${mpBoundary}\r\nContent-Disposition: form-data; name="email"\r\n\r\nbody@x\r\n` +
+      `--${mpBoundary}\r\nBadHeader\r\n\r\nx\r\n--${mpBoundary}--\r\n`,
+    headers: { "content-type": mpContentType },
+  });
+  const brokenForm = await formValues(broken, scope(), 32 * 1024);
+  assert.deepEqual(brokenForm.get("email"), ["query@x"]);
+});
+
+test("SFV dictionary matches httpsfv v1.1.2 acceptance", () => {
+  // Byte sequences: strict base64 length/padding.
+  assert.notEqual(parseSfvDictionary("keyid=:aGVsbG8=:") , null);
+  assert.equal(parseSfvDictionary("keyid=:aGVsbG8:"), null);
+  assert.equal(parseSfvDictionary("keyid=:YQ=:"), null);
+  assert.equal(parseSfvDictionary("keyid=:====:"), null);
+  assert.notEqual(parseSfvDictionary("keyid=::"), null);
+  // Dates are integer seconds.
+  assert.notEqual(parseSfvDictionary("keyid=@1234567890"), null);
+  assert.equal(parseSfvDictionary("keyid=@1234567890.5"), null);
+  // Display strings: raw backslash refused, lowercase hex only,
+  // decoded bytes must be valid UTF-8.
+  assert.equal(parseSfvDictionary('keyid=%"a\\b"'), null);
+  assert.notEqual(parseSfvDictionary('keyid=%"a%5cb"'), null);
+  assert.equal(parseSfvDictionary('keyid=%"a%5Cb"'), null);
+  assert.equal(parseSfvDictionary('keyid=%"a%ff"'), null);
+  // A malformed sibling member fails the whole dictionary, so keyid
+  // negotiation falls back to the original key instead of trusting
+  // the string that did parse.
+  assert.equal(
+    requestedSigningKey(['keyid="custom", other=:YQ=:']),
+    "main",
+  );
+  assert.equal(requestedSigningKey(['keyid="custom"']), "custom");
+});
+
+test("redirectResponse matches Go http.Redirect", async () => {
+  const get = (url: string) => new Request(url);
+  let response = redirectResponse(get("http://x/a/b"), "rel.js", 302);
+  assert.equal(response.headers.get("location"), "/a/rel.js");
+  assert.equal(
+    await bodyText(response),
+    '<a href="/a/rel.js">Found</a>.\n\n',
+  );
+  response = redirectResponse(get("http://x/a/b/"), "../up.js", 302);
+  assert.equal(response.headers.get("location"), "/a/up.js");
+  response = redirectResponse(get("http://x/a/b"), "?q=2", 302);
+  assert.equal(response.headers.get("location"), "/a/?q=2");
+  response = redirectResponse(
+    get("http://x/a/b"),
+    "https://cdn.example/é.js?a=é&b=<c>",
+    302,
+  );
+  assert.equal(
+    response.headers.get("location"),
+    "https://cdn.example/%c3%a9.js?a=%c3%a9&b=<c>",
+  );
+  assert.equal(
+    await bodyText(response),
+    '<a href="https://cdn.example/é.js?a=é&amp;b=&lt;c&gt;">Found</a>.\n\n',
+  );
+  // Preset Content-Type suppresses the body; HEAD gets the type only.
+  const preset = new Headers({ "Content-Type": "text/plain" });
+  response = redirectResponse(get("http://x/a/b"), "https://cdn.example/f", 301, preset);
+  assert.equal(response.headers.get("content-type"), "text/plain");
+  assert.equal(await bodyText(response), "");
+  response = redirectResponse(
+    new Request("http://x/a/b", { method: "HEAD" }),
+    "https://cdn.example/f",
+    302,
+  );
+  assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.equal(await bodyText(response), "");
+  // Unparseable locations pass through unresolved.
+  response = redirectResponse(get("http://x/a/b"), "a%zz", 302);
+  assert.equal(response.headers.get("location"), "a%zz");
+});
+
+test("httpError and renderError sanitize bogus statuses", async () => {
+  assert.equal(httpError("x", 204).status, 204);
+  assert.equal(await bodyText(httpError("x", 204)), "");
+  assert.equal(httpError("x", 101).status, 500);
+  assert.equal(httpError("x", 999).status, 500);
+  assert.equal(httpError("x", 0).status, 500);
+  const problem = renderError(scope(), 200, "secret detail");
+  assert.equal(problem.status, 500);
+  assert.ok(!(await bodyText(problem)).includes("secret detail"));
+  const marshalFailure = renderJson(scope(), 200, () => {
+    throw new Error("marshal boom");
+  });
+  assert.equal(marshalFailure.status, 500);
+  assert.match(await bodyText(marshalFailure), /An internal error occurred\./);
+});
+
+test("mergePresetHeaders keeps Set-Cookie values and accumulates Vary", () => {
+  const preset = new Headers();
+  preset.append("Set-Cookie", "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT");
+  preset.set("Vary", "Accept-Encoding");
+  preset.set("Content-Security-Policy", "sandbox");
+  const service = new Response("body", {
+    headers: { Vary: "Accept" },
+  });
+  service.headers.append("Set-Cookie", "b=2; Path=/");
+  const merged = mergePresetHeaders(service, preset);
+  assert.deepEqual(merged.headers.getSetCookie(), [
+    "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT",
+    "b=2; Path=/",
+  ]);
+  assert.equal(merged.headers.get("vary"), "Accept-Encoding, Accept");
+  assert.equal(merged.headers.get("content-security-policy"), "sandbox");
+});
+
+test("decodeJsonBody distinguishes cap from early syntax errors", async () => {
+  const reader = (d: Parameters<Parameters<typeof decodeJsonBody>[2]>[0]) =>
+    d.readStruct({ name: "" }, "struct", "struct", [
+      { name: "name", decode: (d, t) => { t.name = d.readString(t.name); } },
+    ]);
+  // Syntax error inside the cap is reported even though the body
+  // continues past it.
+  const syntax = new Request("http://x/", {
+    method: "POST",
+    body: '{"name":}' + " ".repeat(5000),
+  });
+  await assert.rejects(decodeJsonBody(syntax, 1024, reader), /invalid character/);
+  // A value completing exactly at the cap succeeds; one byte past
+  // it is the cap error, and trailing data past the cap is ignored.
+  const exact = new Request("http://x/", {
+    method: "POST",
+    body: `{"name":"${"x".repeat(1013)}"}`,
+  });
+  assert.equal((await decodeJsonBody(exact, 1024, reader)).name.length, 1013);
+  const past = new Request("http://x/", {
+    method: "POST",
+    body: `{"name":"${"x".repeat(1014)}"}`,
+  });
+  await assert.rejects(decodeJsonBody(past, 1024, reader), /request body too large/);
+  const trailing = new Request("http://x/", {
+    method: "POST",
+    body: '{"name":"x"}' + " ".repeat(5000),
+  });
+  assert.equal((await decodeJsonBody(trailing, 1024, reader)).name, "x");
+});
+
+test("handleManifest put failure is 500, never unsigned retry; typed status validated", async () => {
+  let putCalls = 0;
+  const handler = new ExpoProtocolHandler(
+    fakeProtocol({
+      resolveUpdateForDevice: async () =>
+        new UpdateDecision({
+          update: new Update({ updateId: "42" }),
+          branchName: "main",
+        }),
+      putUpdateInResponse: async () => {
+        putCalls++;
+        throw new Error("unknown or retired signing key");
+      },
+    }),
+  );
+  const response = await handler.handleManifest(
+    validManifestRequest(),
+    scope(),
+  );
+  assert.equal(response.status, 500);
+  assert.equal(putCalls, 1);
+  assert.equal(
+    response.headers.get("content-security-policy"),
+    "sandbox; default-src 'none'",
+  );
+
+  for (const statusCode of [0, 200, 999]) {
+    const typed = new ExpoProtocolHandler(
+      fakeProtocol({
+        resolveUpdateForDevice: async () => {
+          throw new ExpoProtocolError({
+            statusCode,
+            messageText: "internal detail",
+          });
+        },
+      }),
+    );
+    const refused = await typed.handleManifest(validManifestRequest(), scope());
+    assert.equal(refused.status, 500);
+    assert.ok(!(await bodyText(refused)).includes("internal detail"));
+  }
+});
+
+test("manifestParams bounds identity headers", () => {
+  const long = "x".repeat(129);
+  for (const header of [
+    "expo-app-id",
+    "expo-channel-name",
+    "expo-runtime-version",
+  ]) {
+    const request = validManifestRequest();
+    request.headers.set(header, long);
+    assert.throws(() => manifestParams(request, scope(), "r"));
+  }
+});
+
+test("local upload token app must match route app", async () => {
+  initConfig({
+    SKIP_LEGACY_APP_ID_FALLBACK: "true",
+    JWT_SECRET: "test-secret",
+    DB_URL: "postgres://localhost/db",
+  });
+  try {
+    const { mintUploadToken } = await import("../bucket/upload.ts");
+    const token = await mintUploadToken({
+      key: "app-1/main/bundle.js",
+      appId: "app-1",
+      branch: "main",
+    });
+    let serviceCalled = false;
+    const handler = new UploadHandler(
+      fakeDeployment({
+        requestUploadLocalFile: async () => {
+          serviceCalled = true;
+        },
+      }),
+    );
+    const body =
+      `--${mpBoundary}\r\nContent-Disposition: form-data; name="file"; filename="bundle.js"\r\n\r\ndata\r\n--${mpBoundary}--\r\n`;
+    const request = new Request("http://x/uploadLocalFile", {
+      method: "PUT",
+      body,
+      headers: {
+        "content-type": mpContentType,
+        "local-upload-token": token,
+      },
+    });
+    const response = await handler.requestUploadLocalFileHandler(
+      request,
+      scope({ vars: { APP_ID: "app-2" } }),
+    );
+    assert.equal(response.status, 403);
+    assert.equal(serviceCalled, false);
+  } finally {
+    initConfig({ SKIP_LEGACY_APP_ID_FALLBACK: "true", JWT_SECRET: "test-secret" });
+  }
+});
+
+test("republish and rollback map errUnauthorized and nil update", async () => {
+  const { errUnauthorized } = await import("./services_seam.ts");
+  const rollback = new RollbackHandler(
+    fakeDeployment({
+      createRollback: async () => {
+        throw errUnauthorized;
+      },
+    }),
+  );
+  const refused = await rollback.handleRollback(
+    new Request("http://x/rollback?platform=ios&runtimeVersion=3.0.0"),
+    scope({ vars: { APP_ID: "app-1", BRANCH: "main" } }),
+  );
+  assert.equal(refused.status, 401);
+
+  const nilRollback = new RollbackHandler(
+    fakeDeployment({
+      createRollback: async () => null as unknown as Update,
+    }),
+  );
+  const ok = await nilRollback.handleRollback(
+    new Request("http://x/rollback?platform=ios&runtimeVersion=3.0.0"),
+    scope({ vars: { APP_ID: "app-1", BRANCH: "main" } }),
+  );
+  assert.equal(await bodyText(ok), "null\n");
+
+  const republish = new RepublishHandler(
+    fakeDeployment({
+      republishUpdate: async () => {
+        throw errUnauthorized;
+      },
+    }),
+  );
+  const republishRefused = await republish.handleRepublish(
+    new Request(
+      "http://x/republish?platform=ios&runtimeVersion=3.0.0&updateId=42",
+    ),
+    scope({ vars: { APP_ID: "app-1", BRANCH: "main" } }),
+  );
+  assert.equal(republishRefused.status, 401);
 });

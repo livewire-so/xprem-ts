@@ -19,7 +19,7 @@ import { jsonEncodeBool, jsonQuote } from "../../gostd/encoding_json.ts";
 import { maskSecret } from "../../helpers/auth.ts";
 import { fetchSelfUsername } from "../../providers/expo/expo.ts";
 import { version } from "../../version/version.ts";
-import { renderError } from "../errors.ts";
+import { renderError, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
   type ServiceContext,
@@ -37,7 +37,8 @@ export class SettingsHandler {
   // import. Null-safe for tests that build the handler directly.
   ssoEnabled: ((ctx: ServiceContext) => boolean) | null;
   // visibleApps filters the embedded app list the same way the app
-  // listing endpoint does; same injection story, same null-safety.
+  // listing endpoint does; same injection story, and null fails
+  // closed the same way instead of embedding every app.
   visibleApps: AppVisibilityFilter | null;
 
   constructor(
@@ -51,7 +52,9 @@ export class SettingsHandler {
   }
 
   getSettingsHandler: Handler = async (_request, scope) => {
-    let apps: AppDescriptor[];
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
+    let apps: AppDescriptor[] | null;
     try {
       apps = await this.appService.getApps(serviceContext(scope));
     } catch {
@@ -61,14 +64,23 @@ export class SettingsHandler {
         "An internal error occurred while fetching app settings",
       );
     }
+    // A nil slice stays nil (APPS renders null, as Go marshals it);
+    // only the reads below must not crash on it.
     let expoAccountUsername = "";
-    if (!isDbMode() && apps.length > 0) {
+    if (!isDbMode() && apps !== null && apps.length > 0) {
       expoAccountUsername = await fetchSelfUsername(apps[0].id);
     }
     // Filter after the stateless expo lookup above: that one needs any
     // app id and only runs without a control plane, where nothing is
     // ever filtered.
-    if (this.visibleApps !== null) {
+    if (this.visibleApps === null) {
+      return renderError(
+        scope,
+        500,
+        "An internal error occurred while fetching app settings",
+      );
+    }
+    {
       let restricted: boolean;
       let visible: ReadonlyMap<string, boolean>;
       try {
@@ -84,7 +96,7 @@ export class SettingsHandler {
         );
       }
       if (restricted) {
-        apps = apps.filter((app) => visible.get(app.id) === true);
+        apps = (apps ?? []).filter((app) => visible.get(app.id) === true);
       }
     }
     const settings = new SettingsEnv({

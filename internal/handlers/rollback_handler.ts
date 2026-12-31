@@ -6,7 +6,7 @@
 import { marshalUpdate } from "../types/types.marshal.ts";
 import { parsePlatform } from "../types/types.ts";
 import { errorsIs } from "../types/errors.ts";
-import { activeRolloutConflictMessage } from "./errors.ts";
+import { activeRolloutConflictMessage, renderCliAuthError } from "./errors.ts";
 import {
   type Handler,
   httpError,
@@ -19,6 +19,7 @@ import {
 import {
   type DeploymentService,
   errActiveRolloutBlocksPublish,
+  errUnauthorized,
 } from "./services_seam.ts";
 
 export class RollbackHandler {
@@ -68,6 +69,9 @@ export class RollbackHandler {
         "",
       );
     } catch (err) {
+      if (errorsIs(err, errUnauthorized)) {
+        return renderCliAuthError(scope, err);
+      }
       if (errorsIs(err, errActiveRolloutBlocksPublish)) {
         logPrintf(
           scope,
@@ -80,8 +84,18 @@ export class RollbackHandler {
       logPrintf(scope, "[RequestID: %s] Error creating rollback: %v", requestId, err);
       return httpError("Error creating rollback", 500, preset);
     }
-    logPrintf(scope, "[RequestID: %s] Rollback created: %s", requestId, rollback.updateId);
-    return jsonResponse(200, marshalUpdate(rollback) + "\n", preset);
+    logPrintf(
+      scope,
+      "[RequestID: %s] Rollback created: %s",
+      requestId,
+      rollback?.updateId ?? "",
+    );
+    // A nil *Update from the service marshals as null in Go.
+    return jsonResponse(
+      200,
+      (rollback === null ? "null" : marshalUpdate(rollback)) + "\n",
+      preset,
+    );
   };
 }
 

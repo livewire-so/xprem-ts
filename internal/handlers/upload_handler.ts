@@ -67,10 +67,14 @@ import {
   fileRoleLaunch,
 } from "./services_seam.ts";
 
-// maxPublishBodyBytes caps publish request bodies the way the router's
-// body-limit middleware does (16 MiB): the handler reads through the
-// streaming reader only up to the cap, never buffering past it.
-export const maxPublishBodyBytes = 16 << 20;
+// maxCliPublishBodyBytes is the router's publish body limit
+// (maxPublishBody, 16 MiB) for the JSON publish routes. It does not
+// apply to the local file upload: that route carries no body-limit
+// middleware in Go, and ParseMultipartForm spills file content past
+// 32 MiB to disk with no total cap, so capping it here would refuse
+// bundles Go accepts. Named distinctly from the dashboard publish
+// bodies' maxPublishBodyBytes (4 KiB) to end the collision.
+export const maxCliPublishBodyBytes = 16 << 20;
 
 export class UploadHandler {
   deploymentService: DeploymentService;
@@ -192,10 +196,22 @@ export class UploadHandler {
     }
     // No branch check here: the router already judged the branch this
     // token claims, and validateUploadToken pins the key inside it.
+    // The app is re-judged here anyway: the token's app must be the
+    // route's app, checked before a body byte is read, so a token
+    // minted for one app can never write into another even if the
+    // router guard or the service check regresses.
+    if (tokenAppId !== appId) {
+      logPrintf(
+        scope,
+        "[RequestID: %s] Upload token app does not match route app",
+        requestId,
+      );
+      return httpError("Upload token does not match this app", 403, preset);
+    }
 
     let file: ReadableStream<Uint8Array>;
     try {
-      file = await firstMultipartFile(request, maxPublishBodyBytes);
+      file = await firstMultipartFile(request);
     } catch (err) {
       logPrintf(scope, "[RequestID: %s] Error retrieving file from form: %v", requestId, err);
       return httpError("Error retrieving file from form", 400, preset);
@@ -216,6 +232,9 @@ export class UploadHandler {
         params,
       );
     } catch (err) {
+      if (errorsIs(err, errUnauthorized)) {
+        return renderCliAuthError(scope, err);
+      }
       if (errorsIs(err, errInvalidStorageMode)) {
         return httpError("Invalid storage mode", 500, preset);
       }
@@ -318,7 +337,7 @@ export class UploadHandler {
 
     let bodyReq: RequestUploadUrlsRequest;
     try {
-      bodyReq = await decodeJsonBody(request, maxPublishBodyBytes, (d) =>
+      bodyReq = await decodeJsonBody(request, maxCliPublishBodyBytes, (d) =>
         d.readStruct(
           new RequestUploadUrlsRequest(),
           "RequestUploadURLsRequest",
@@ -379,6 +398,9 @@ export class UploadHandler {
         params,
       );
     } catch (err) {
+      if (errorsIs(err, errUnauthorized)) {
+        return renderCliAuthError(scope, err);
+      }
       if (errorsIs(err, errActiveRolloutBlocksPublish)) {
         logPrintf(scope, "[RequestID: %s] Publish blocked by active rollout: %v", requestId, err);
         return httpError(activeRolloutConflictMessage, 409, preset);

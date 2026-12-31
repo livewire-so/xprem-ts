@@ -8,7 +8,7 @@ import { ErrResourceNotFound } from "../../repository/errors.ts";
 import { marshalApiKeyMetadata } from "../../types/types.marshal.ts";
 import { errorsAs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
-import { renderError } from "../errors.ts";
+import { renderError, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
   cacheDelete,
@@ -33,6 +33,8 @@ export class ApiKeyHandler {
   }
 
   createApiKeyHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     let req: { name: string };
     try {
@@ -75,6 +77,8 @@ export class ApiKeyHandler {
   };
 
   getApiKeysHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const cacheKey = computeGetApiKeysCacheKey(appId);
     const cacheValue = await cacheGet(scope, cacheKey);
@@ -101,6 +105,8 @@ export class ApiKeyHandler {
   };
 
   revokeApiKeyHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const apiKeyId = scope.vars["API_KEY_ID"] ?? "";
     if (apiKeyId === "") {

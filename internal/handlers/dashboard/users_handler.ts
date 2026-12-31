@@ -16,7 +16,7 @@ import {
 } from "../../repository/errors.ts";
 import type { User } from "../../repository/user_postgres.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
-import { renderError, renderJson, renderThrottled } from "../errors.ts";
+import { renderError, renderJson, renderThrottled, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
   type RequestScope,
@@ -28,7 +28,6 @@ import {
   serviceContext,
 } from "../http_seam.ts";
 import {
-  Decision,
   type DashboardAuthService,
   type Limiter,
   ServicesValidationError,
@@ -67,6 +66,8 @@ export class UsersHandler {
   // dashboard sees a revoked admin flag on its next load, not at
   // token refresh.
   getMeHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const principal = scope.principal;
     if (principal === null) {
       return renderError(scope, 401, "This route requires a dashboard session");
@@ -87,10 +88,12 @@ export class UsersHandler {
       }
       return renderError(scope, 500, "An internal error occurred.");
     }
-    return renderJson(scope, 200, marshalUserResponse(userResponseFrom(user)));
+    return renderJson(scope, 200, () => marshalUserResponse(userResponseFrom(user)));
   };
 
   changeMyPasswordHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const principal = scope.principal;
     if (principal === null) {
       return renderError(scope, 401, "This route requires a dashboard session");
@@ -127,10 +130,12 @@ export class UsersHandler {
     // against already holds a session and is trying to turn it into
     // the password itself, which is what would survive revoking that
     // session.
-    const decision =
-      this.limiter === null
-        ? new Decision({ allowed: true })
-        : await this.limiter.checkPasswordChange(principal.userId);
+    if (this.limiter === null) {
+      // Fail closed, as in the auth handler: no limiter wired means
+      // no password guessing budget, so the change is refused.
+      return renderError(scope, 500, "Rate limiting is not configured.");
+    }
+    const decision = await this.limiter.checkPasswordChange(principal.userId);
     if (!decision.allowed) {
       return renderThrottled(scope, decision.retryAfterNs);
     }
@@ -172,7 +177,8 @@ export class UsersHandler {
       return renderJson(
         scope,
         200,
-        `{"token":${jsonQuote(session.token)},` +
+        () =>
+          `{"token":${jsonQuote(session.token)},` +
           `"refreshToken":${jsonQuote(session.refreshToken)}}`,
       );
     } catch (err) {
@@ -192,6 +198,8 @@ export class UsersHandler {
   };
 
   resetUserPasswordHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const principal = scope.principal;
     if (principal === null) {
       return renderError(scope, 401, "This route requires a dashboard session");
@@ -234,17 +242,23 @@ export class UsersHandler {
   };
 
   getUsersHandler: Handler = async (_request, scope) => {
-    let users: User[];
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
+    let users: User[] | null;
     try {
       users = await this.userService.getUsers(serviceContext(scope));
     } catch (err) {
       return renderUserServiceError(scope, err);
     }
-    const response = users.map(userResponseFrom);
-    return renderJson(scope, 200, marshalSlice(response, marshalUserResponse));
+    // Go builds the response with make([]UserResponse, len(users)),
+    // so a nil slice renders [] rather than null or a crash.
+    const response = (users ?? []).map(userResponseFrom);
+    return renderJson(scope, 200, () => marshalSlice(response, marshalUserResponse));
   };
 
   createUserHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     let requestBody: { email: string; password: string; isAdmin: boolean };
     try {
       requestBody = await decodeJsonBody(request, maxApiBodyBytes, (d) =>
@@ -281,9 +295,7 @@ export class UsersHandler {
     } catch (err) {
       return renderUserServiceError(scope, err);
     }
-    return renderJson(
-      scope,
-      201,
+    return renderJson(scope, 201, () =>
       marshalUserResponse(userResponseFrom(user)),
     );
   };
@@ -293,6 +305,8 @@ export class UsersHandler {
   // either one without the absent one reading as "set to false";
   // sending both applies both.
   updateUserHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const principal = scope.principal;
     if (principal === null) {
       return renderError(scope, 401, "This route requires a dashboard session");
@@ -362,6 +376,8 @@ export class UsersHandler {
   };
 
   deleteUserHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const principal = scope.principal;
     if (principal === null) {
       return renderError(scope, 401, "This route requires a dashboard session");

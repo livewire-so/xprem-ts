@@ -31,6 +31,7 @@ import {
   type UpdateDecision,
   serverDefinedHeadersHeader,
 } from "./services_seam.ts";
+import { typedErrorStatusMessage } from "./errors.ts";
 import { setUploadedContentHeaders } from "./uploaded_content.ts";
 
 // DeviceCheckIn is everything one manifest poll tells the device
@@ -215,8 +216,11 @@ export class ExpoProtocolHandler {
       let status = 500;
       let message = "Internal operational error";
       if (svcErr !== null) {
-        status = svcErr.statusCode;
-        message = svcErr.messageText;
+        ({ status, message } = typedErrorStatusMessage(
+          svcErr.statusCode,
+          svcErr.messageText,
+          "Internal operational error",
+        ));
       }
       if (status >= 500) {
         this.reportRejectedCrash(scope, appId, params);
@@ -250,32 +254,45 @@ export class ExpoProtocolHandler {
     }
     const refusedBranch = result.blockedSurf?.branchName ?? "";
 
+    // Signing verification point: params.signingKeyId is nonempty
+    // whenever the device asked for a signature, and the put* methods
+    // must sign with exactly that key or fail. An unknown or retired
+    // keyid is a service error (Go: keyStore.PrivateSigningKey
+    // refuses), never a reason to serve the manifest unsigned or
+    // under a different key; the handler's part is to render that
+    // failure as a 500 and never retry unsigned.
     let response: Response;
-    if (result.update === null) {
-      logPrintf(
-        scope,
-        "[RequestID: %s] No update found for runtimeVersion: %s in branch: %s",
-        requestId,
-        params.runtimeVersion,
-        result.branchName,
-      );
-      response = await this.protocolService.putNoUpdateAvailableInResponse(
-        ctx,
-        params,
-      );
-    } else if (result.updateType === normalUpdate) {
-      response = await this.protocolService.putUpdateInResponse(
-        ctx,
-        params,
-        result.update,
-        refusedBranch,
-      );
-    } else {
-      response = await this.protocolService.putRollbackInResponse(
-        ctx,
-        params,
-        result.update,
-      );
+    try {
+      if (result.update === null) {
+        logPrintf(
+          scope,
+          "[RequestID: %s] No update found for runtimeVersion: %s in branch: %s",
+          requestId,
+          params.runtimeVersion,
+          result.branchName,
+        );
+        response = await this.protocolService.putNoUpdateAvailableInResponse(
+          ctx,
+          params,
+        );
+      } else if (result.updateType === normalUpdate) {
+        response = await this.protocolService.putUpdateInResponse(
+          ctx,
+          params,
+          result.update,
+          refusedBranch,
+        );
+      } else {
+        response = await this.protocolService.putRollbackInResponse(
+          ctx,
+          params,
+          result.update,
+        );
+      }
+    } catch (err) {
+      logPrintf(scope, "[RequestID: %s] %v", requestId, err);
+      this.reportRejectedCrash(scope, appId, params);
+      return httpError("Internal operational error", 500, preset);
     }
     return withResponseHeaders(
       mergePresetHeaders(response, preset),
@@ -346,6 +363,13 @@ export function requestedBranch(request: Request): string {
 }
 
 export const maxExpectSignatureLen = 1024;
+
+// maxManifestHeaderLen bounds the client-supplied manifest identity
+// headers (app id, channel, runtime version) at the same 128 bytes
+// the branch header and the validation package's name cap use: a
+// longer value cannot name anything that exists, and these values
+// reach the query layer, cache keys, and logs.
+export const maxManifestHeaderLen = 128;
 
 // requestedSigningKey reads the expo-expect-signature dictionary. A
 // value that is not a dictionary with a string keyid ("true", "1"),
@@ -519,28 +543,63 @@ function parseSfvBareItem(
     const close = value.indexOf(":", pos + 1);
     if (close < 0) return null;
     const inner = value.slice(pos + 1, close);
-    if (!/^[A-Za-z0-9+/=]*$/.test(inner)) return null;
+    // httpsfv decodes with Go's base64.StdEncoding: the length is a
+    // multiple of 4 and padding is at most two "=" at the very end.
+    // A sequence Go cannot decode fails the whole dictionary.
+    if (
+      inner.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(inner) ||
+      (inner.endsWith("==") && inner.length < 4) ||
+      (inner.endsWith("=") && !inner.endsWith("==") && inner.length < 4)
+    ) {
+      return null;
+    }
     return { value: sfvNonString, end: close + 1 };
   }
   if (ch === "@") {
+    // httpsfv v1.1.2 dates are integer seconds (RFC 9651): a
+    // fractional part makes parseDate refuse the dictionary.
     const num = parseSfvNumber(value, pos + 1);
     if (num === null) return null;
+    if (value.slice(pos + 1, num).includes(".")) return null;
     return { value: sfvNonString, end: num };
   }
   if (ch === "%") {
     if (value[pos + 1] !== '"') return null;
     let end = pos + 2;
+    const decoded: number[] = [];
     for (;;) {
       const c = value[end];
       if (c === undefined) return null;
-      if (c === '"') return { value: sfvNonString, end: end + 1 };
+      if (c === '"') {
+        // httpsfv refuses a display string whose decoded bytes are
+        // not valid UTF-8.
+        try {
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            new Uint8Array(decoded),
+          );
+        } catch {
+          return null;
+        }
+        return { value: sfvNonString, end: end + 1 };
+      }
       if (c === "%") {
-        if (!/^[0-9a-f]{2}$/.test(value.slice(end + 1, end + 3))) return null;
+        // Percent hex is lowercase only in httpsfv's unhex.
+        const hex = value.slice(end + 1, end + 3);
+        if (!/^[0-9a-f]{2}$/.test(hex)) return null;
+        decoded.push(parseInt(hex, 16));
         end += 3;
         continue;
       }
+      // A raw backslash is refused: inside a display string it must
+      // be percent-encoded (%5c), never an escape introducer.
+      // httpsfv v1.1.2 accepts it raw, but the member is a
+      // DisplayString either way, so keyid negotiation still falls
+      // back to the original key exactly as Go does.
+      if (c === "\\") return null;
       const code = c.codePointAt(0) as number;
       if (code < 0x20 || code > 0x7e) return null;
+      decoded.push(code);
       end++;
     }
   }
@@ -592,12 +651,12 @@ export function manifestParams(
   requestId: string,
 ): ManifestRequestParams {
   const appId = resolveAppId(request);
-  if (appId === "") {
+  if (appId === "" || byteLength(appId) > maxManifestHeaderLen) {
     throw new PortError("No app id provided");
   }
 
   const channelName = headerValue(request, "expo-channel-name");
-  if (channelName === "") {
+  if (channelName === "" || byteLength(channelName) > maxManifestHeaderLen) {
     throw new PortError("No channel name provided");
   }
 
@@ -627,7 +686,7 @@ export function manifestParams(
   if (runtimeVersion === "") {
     runtimeVersion = queryValue(request, scope, "runtimeVersion");
   }
-  if (runtimeVersion === "") {
+  if (runtimeVersion === "" || byteLength(runtimeVersion) > maxManifestHeaderLen) {
     throw new PortError("No runtime version provided");
   }
 

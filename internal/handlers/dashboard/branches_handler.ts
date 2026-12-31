@@ -23,7 +23,7 @@ import {
 } from "../../types/types.marshal.ts";
 import { errorsAs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
-import { renderError } from "../errors.ts";
+import { renderError, requireDashboardPrincipal, requireDashboardOrCliPrincipal } from "../errors.ts";
 import {
   type Handler,
   cacheDelete,
@@ -48,6 +48,8 @@ export class BranchHandler {
   }
 
   createBranchHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     let requestBody: { branchName: string };
     try {
@@ -94,6 +96,8 @@ export class BranchHandler {
   };
 
   deleteBranchHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     if (branchName === "") {
@@ -136,6 +140,8 @@ export class BranchHandler {
   };
 
   getBranchesHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const cacheKey = computeGetBranchesCacheKey(appId);
     const cacheValue = await cacheGet(scope, cacheKey);
@@ -162,6 +168,8 @@ export class BranchHandler {
   };
 
   getRuntimeVersionsHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardOrCliPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchName = scope.vars["BRANCH"] ?? "";
     if (branchName === "") {
@@ -201,6 +209,8 @@ export class BranchHandler {
   };
 
   updateChannelBranchMappingHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
     const branchId = scope.vars["BRANCH_ID"] ?? "";
     // Both identifiers are needed and they are not interchangeable: the

@@ -23,7 +23,7 @@ import {
 } from "../../repository/errors.ts";
 import { errorsAs, errorsIs } from "../../types/errors.ts";
 import { ValidationError } from "../../validation/validation.ts";
-import { renderError } from "../errors.ts";
+import { renderError, requireDashboardPrincipal, typedErrorStatusMessage } from "../errors.ts";
 import {
   type Handler,
   type RequestScope,
@@ -80,6 +80,8 @@ export class ExpoImportHandler {
   }
 
   listExpoAppsHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     let accounts: AccountApps[] | null;
     try {
       accounts = await this.importService.listImportableApps(
@@ -97,7 +99,9 @@ export class ExpoImportHandler {
   };
 
   previewExpoImportHandler: Handler = async (request, scope) => {
-    let plan: Plan;
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
+    let plan: Plan | null;
     try {
       plan = await this.importService.previewImport(
         scope.signal,
@@ -107,10 +111,16 @@ export class ExpoImportHandler {
     } catch (err) {
       return renderExpoImportError(scope, err);
     }
-    return jsonResponse(200, marshalPlan(plan), scope.responseHeaders);
+    return jsonResponse(
+      200,
+      plan === null ? "null" : marshalPlan(plan),
+      scope.responseHeaders,
+    );
   };
 
   importExpoAppHandler: Handler = async (request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     let requestBody: {
       expoAppId: string;
       keysConfig: KeysConfig;
@@ -144,7 +154,7 @@ export class ExpoImportHandler {
           (err instanceof Error ? err.message : String(err)),
       );
     }
-    let result: Result;
+    let result: Result | null;
     try {
       result = await this.importService.importApp(
         scope.signal,
@@ -158,7 +168,7 @@ export class ExpoImportHandler {
     }
     const response = jsonResponse(
       201,
-      marshalResult(result),
+      result === null ? "null" : marshalResult(result),
       scope.responseHeaders,
     );
     await cacheDelete(scope, computeGetAppsCacheKey());
@@ -166,15 +176,19 @@ export class ExpoImportHandler {
   };
 
   getExpoImportJobHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const jobId = scope.vars["JOB_ID"] ?? "";
-    const { status, found } =
-      this.deps.getHistoryJobStatus === undefined
-        ? { status: null, found: false }
-        : await this.deps.getHistoryJobStatus(
-            this.importService,
-            scope.signal,
-            jobId,
-          );
+    if (this.deps.getHistoryJobStatus === undefined) {
+      // Fail closed: an unwired history seam is a wiring mistake,
+      // not an unknown job; answering 404 would hide it.
+      return renderError(scope, 500, "Import history is not available.");
+    }
+    const { status, found } = await this.deps.getHistoryJobStatus(
+      this.importService,
+      scope.signal,
+      jobId,
+    );
     if (!found || status === null) {
       return renderError(scope, 404, "Unknown or expired import job.");
     }
@@ -188,10 +202,15 @@ export class ExpoImportHandler {
   // A null jobId means none; 200 rather than 404 keeps the routine
   // dashboard poll out of the browser's error console.
   getExpoImportAppJobHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const appId = scope.vars["APP_ID"] ?? "";
+    if (this.deps.getAppHistoryJob === undefined) {
+      return renderError(scope, 500, "Import history is not available.");
+    }
     let jobId: string | null = null;
     let status: HistoryJobStatus | null = null;
-    if (this.deps.getAppHistoryJob !== undefined) {
+    {
       const found = await this.deps.getAppHistoryJob(
         this.importService,
         scope.signal,
@@ -209,10 +228,12 @@ export class ExpoImportHandler {
   };
 
   cancelExpoImportJobHandler: Handler = async (_request, scope) => {
+    const denied = requireDashboardPrincipal(scope);
+    if (denied !== null) return denied;
     const jobId = scope.vars["JOB_ID"] ?? "";
     try {
       if (this.deps.cancelHistoryJob === undefined) {
-        throw errHistoryJobNotFound;
+        return renderError(scope, 500, "Import history is not available.");
       }
       await this.deps.cancelHistoryJob(
         this.importService,
@@ -247,7 +268,12 @@ export function renderExpoImportError(
   }
   const expoErr = errorsAs(err, APIError);
   if (expoErr !== null) {
-    return renderError(scope, expoErr.statusHint, expoErr.messageText);
+    const { status, message } = typedErrorStatusMessage(
+      expoErr.statusHint,
+      expoErr.messageText,
+      "An internal error occurred while importing the app.",
+    );
+    return renderError(scope, status, message);
   }
   const alreadyExistsErr = errorsAs(err, ErrResourceAlreadyExists);
   if (alreadyExistsErr !== null) {
