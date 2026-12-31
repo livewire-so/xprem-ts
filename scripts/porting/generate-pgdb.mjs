@@ -23,13 +23,27 @@
 // (Go), then re-run this script. Hand-editing the emitted files is
 // forbidden; a wrong output is a bug here or in runtime.ts.
 //
-// Output: internal/database/postgres/pgdb/{db,models,queries.sql,
-// serving_updates.sql}.ts. The hand-written runtime.ts beside them
-// owns the executor interface and every codec named below.
+// Output: internal/database/postgres/pgdb/{db,models,queries,
+// queries.sql,serving_updates.sql}.ts. The hand-written runtime.ts
+// beside them owns the executor interface and every codec named
+// below; queries.ts is the generated barrel over the whole pgdb
+// surface so callers have one import path, as in the Go package.
+//
+// --check blind spots this script closes deliberately:
+//   - unknown arguments are rejected, never ignored (a mistyped
+//     --chek must not silently regenerate);
+//   - each query file's header carries the SHA-256 of its
+//     queries/*.sql source, body included, so editing a query body
+//     without the sqlc step changes the regenerated header and
+//     --check fails instead of comparing name/kind inventory only;
+//   - camelName collisions (two Go names mapping to one TS name)
+//     fail generation instead of emitting duplicate methods,
+//     fields or exports that shadow each other.
 
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const pgdbDir = join(root, "internal/database/postgres/pgdb");
@@ -43,6 +57,44 @@ const HEADER = [
   "// inferred types, Scan order). Runtime semantics live in runtime.ts.",
   "",
 ].join("\n");
+
+function headerWithSource(sqlFile, sourceHash) {
+  return (
+    HEADER +
+    `// Source body hash: internal/database/postgres/queries/${sqlFile}\n` +
+    `// sha256:${sourceHash}\n\n`
+  );
+}
+
+// parseArgs accepts exactly [] (regenerate) or [--check]. Anything
+// else is an error: ignoring an unknown flag would turn a mistyped
+// --check into a silent regeneration that overwrites the drift it
+// was meant to detect.
+export function parseArgs(argv) {
+  if (argv.length === 0) return { check: false };
+  if (argv.length === 1 && argv[0] === "--check") return { check: true };
+  throw new Error(
+    `generate-pgdb: unknown argument(s): ${argv.join(" ")} ` +
+      "(usage: generate-pgdb.mjs [--check])",
+  );
+}
+
+// assertUniqueNames fails when two source names map to the same
+// emitted name. pairs is [emittedName, sourceName][]; where names
+// the namespace (a struct, a file, the Queries class, the barrel).
+export function assertUniqueNames(pairs, where) {
+  const seen = new Map();
+  for (const [emitted, source] of pairs) {
+    const previous = seen.get(emitted);
+    if (previous !== undefined) {
+      throw new Error(
+        `generate-pgdb: name collision in ${where}: ${previous} and ${source} ` +
+          `both emit ${emitted}; rename one in the Go layer or extend camelName`,
+      );
+    }
+    seen.set(emitted, source);
+  }
+}
 
 // --- Frozen type table (Go type -> TS type, codecs, zero value) ----
 
@@ -90,7 +142,7 @@ function typeInfo(goType, where) {
 
 // --- Mechanical renaming (PORTING.md section 1 acronym table) ------
 
-function camelName(goName) {
+export function camelName(goName) {
   // Final UUID stays UUID (recorded exception); ID/URL/DB/HTTP/JSON/
   // API/SQL/IP/TLS/MCP camelize everywhere; a leading acronym run
   // lowercases as one word.
@@ -223,7 +275,8 @@ function parseQueryFile(goFile, sqlFile) {
 }
 
 function parseInventory(sqlFile) {
-  const source = readFileSync(join(queriesDir, sqlFile), "utf8");
+  const bytes = readFileSync(join(queriesDir, sqlFile));
+  const source = bytes.toString("utf8");
   const inventory = new Map();
   for (const match of source.matchAll(/^-- name: (\w+) :(\w+)$/gm)) {
     if (inventory.has(match[1])) {
@@ -231,12 +284,20 @@ function parseInventory(sqlFile) {
     }
     inventory.set(match[1], match[2]);
   }
-  return inventory;
+  // Body hash over the exact source bytes: any query-body edit
+  // changes it, so --check catches a body change that skipped the
+  // sqlc step even when name/kind inventory is unchanged.
+  const sourceHash = createHash("sha256").update(bytes).digest("hex");
+  return { inventory, sourceHash };
 }
 
 // --- Emission --------------------------------------------------------
 
 function emitStruct(struct, extraImports) {
+  assertUniqueNames(
+    struct.fields.map((field) => [camelName(field.goName), field.goName]),
+    `struct ${struct.name}`,
+  );
   const lines = [`export class ${struct.name} {`];
   for (const field of struct.fields) {
     const [tsType, , , zero] = typeInfo(field.goType, `${struct.name}.${field.goName}`);
@@ -266,11 +327,32 @@ function runtimeImports(codecs, extraImports) {
   return [...names].sort();
 }
 
-function emitQueryFile(parsed, models, tsFile) {
+function emitQueryFile(parsed, models, file) {
   const codecs = new Set(["errNoRows", "type Executor"]);
   const extraImports = new Set();
   const modelImports = new Set();
   const chunks = [];
+  // Every exported name in this file, for collision checking:
+  // SQL constants, Params/Row classes and the camelized query
+  // functions share one namespace.
+  const exportPairs = [];
+  for (const method of parsed.methods) {
+    exportPairs.push([`${method.constName}Sql`, method.constName]);
+    exportPairs.push([camelName(method.name), method.name]);
+    for (const suffix of ["Params", "Row"]) {
+      const struct = parsed.structs.get(`${method.name}${suffix}`);
+      if (struct) exportPairs.push([struct.name, struct.name]);
+    }
+  }
+  assertUniqueNames(exportPairs, file.tsFile);
+  for (const structName of parsed.structs.keys()) {
+    if (!exportPairs.some(([emitted]) => emitted === structName)) {
+      throw new Error(
+        `generate-pgdb: struct ${structName} in ${file.goFile} belongs to no query method`,
+      );
+    }
+  }
+  file.exportNames = exportPairs.map(([emitted]) => emitted);
 
   for (const method of parsed.methods) {
     // SQL constant, byte-identical to the sqlc Go constant. A JSON
@@ -303,12 +385,12 @@ function emitQueryFile(parsed, models, tsFile) {
       const struct = rowStruct ?? models.get(element);
       if (struct) {
         if (models.has(element)) modelImports.add(element);
-        tsReturn = `${element}[] | null`;
+        tsReturn = `${element}[]`;
         decodeRow = (rowExpr) => decodeStruct(struct, rowExpr, codecs, method);
       } else {
         const [tsType, decoder] = typeInfo(element, `${method.name} return`);
         codecs.add(decoder);
-        tsReturn = `(${tsType})[] | null`;
+        tsReturn = `(${tsType})[]`;
         decodeRow = (rowExpr) => `${decoder}(${rowExpr}[0])`;
       }
     } else {
@@ -394,11 +476,11 @@ function emitQueryFile(parsed, models, tsFile) {
         "  }\n" +
         `  return ${decodeRow("row")};\n`;
     } else if (method.kind === "many") {
+      // :many returns [] on empty, never null: callers iterate
+      // unconditionally (the Go nil slice ranges the same way, but
+      // a TS null would force a check at every call site).
       body =
         `  const result = await db.query(${method.constName}Sql, ${callArgs}, ctx);\n` +
-        "  if (result.rows.length === 0) {\n" +
-        "    return null;\n" +
-        "  }\n" +
         `  return result.rows.map((row) => ${decodeRow("row")});\n`;
     } else {
       throw new Error(`generate-pgdb: unknown query kind ${method.kind} (${method.name})`);
@@ -426,7 +508,12 @@ function emitQueryFile(parsed, models, tsFile) {
       `import {\n${[...modelImports].sort().map((name) => `  ${name},`).join("\n")}\n} from "./models.ts";`,
     );
   }
-  return HEADER + imports.join("\n") + "\n\n" + chunks.join("\n");
+  return (
+    headerWithSource(file.sqlFile, file.sourceHash) +
+    imports.join("\n") +
+    "\n\n" +
+    chunks.join("\n")
+  );
 }
 
 function decodeStruct(struct, rowExpr, codecs, method) {
@@ -468,6 +555,12 @@ function emitModels(models) {
 function emitDb(queryFiles) {
   // Queries mirrors pgdb.Queries: a thin method set over one
   // Executor, delegating to the generated per-file functions.
+  assertUniqueNames(
+    queryFiles.flatMap(({ parsed }) =>
+      parsed.methods.map((method) => [camelName(method.name), method.name]),
+    ),
+    "Queries class",
+  );
   const imports = ['import type { Executor } from "./runtime.ts";'];
   const methods = [];
   for (const { tsFile, parsed } of queryFiles) {
@@ -562,57 +655,122 @@ const FILES = [
   { goFile: "serving_updates.sql.go", sqlFile: "serving_updates.sql", tsFile: "serving_updates.sql.ts" },
 ];
 
-const modelsSource = readFileSync(join(pgdbDir, "models.go"), "utf8");
-const models = new Map(parseStructs(modelsSource, "models.go").map((s) => [s.name, s]));
-
-const queryFiles = FILES.map((file) => {
-  const parsed = parseQueryFile(file.goFile, file.sqlFile);
-  const inventory = parseInventory(file.sqlFile);
-  const generated = new Map(parsed.methods.map((m) => [m.name, m.kind]));
-  for (const [name, kind] of inventory) {
-    if (generated.get(name) !== kind) {
-      throw new Error(
-        `generate-pgdb: query ${name} :${kind} in ${file.sqlFile} has no matching ` +
-          `sqlc Go output; re-run sqlc, then this generator`,
-      );
-    }
-  }
-  for (const name of generated.keys()) {
-    if (!inventory.has(name)) {
-      throw new Error(
-        `generate-pgdb: sqlc Go output ${name} is not in ${file.sqlFile}; re-run sqlc`,
-      );
-    }
-  }
-  return { ...file, parsed };
-});
-
-const outputs = new Map();
-outputs.set("models.ts", emitModels(models));
-for (const file of queryFiles) {
-  outputs.set(file.tsFile, emitQueryFile(file.parsed, models, file.tsFile));
+// emitQueriesBarrel is pgdb/queries.ts: one import path for the
+// whole pgdb surface (Queries, models, query functions and their
+// Params/Row classes, SQL constants, and the runtime seam types),
+// as the Go package presents one namespace. export * is only safe
+// because main checks the re-exported names are disjoint — an
+// ambiguous name would silently vanish from the barrel.
+function emitQueriesBarrel() {
+  return (
+    HEADER +
+    "// Barrel over the pgdb surface: the generated query layer, the\n" +
+    "// model classes, Queries, and the hand-written runtime seam.\n" +
+    'export * from "./db.ts";\n' +
+    'export * from "./models.ts";\n' +
+    'export * from "./queries.sql.ts";\n' +
+    'export * from "./runtime.ts";\n' +
+    'export * from "./serving_updates.sql.ts";\n'
+  );
 }
-outputs.set("db.ts", emitDb(queryFiles));
 
-const check = process.argv.includes("--check");
-let drift = 0;
-for (const [name, content] of outputs) {
-  const path = join(pgdbDir, name);
-  if (check) {
-    let existing = null;
-    try {
-      existing = readFileSync(path, "utf8");
-    } catch {
-      existing = null;
+function runtimeExportNames() {
+  const source = readFileSync(join(pgdbDir, "runtime.ts"), "utf8");
+  return [...source.matchAll(/^export (?:class|function|const|interface|type) (\w+)/gm)].map(
+    (match) => match[1],
+  );
+}
+
+function main(argv) {
+  const { check } = parseArgs(argv);
+
+  const modelsSource = readFileSync(join(pgdbDir, "models.go"), "utf8");
+  const modelStructs = parseStructs(modelsSource, "models.go");
+  assertUniqueNames(
+    modelStructs.map((struct) => [struct.name, struct.name]),
+    "models.ts",
+  );
+  const models = new Map(modelStructs.map((s) => [s.name, s]));
+
+  const queryFiles = FILES.map((file) => {
+    const parsed = parseQueryFile(file.goFile, file.sqlFile);
+    const { inventory, sourceHash } = parseInventory(file.sqlFile);
+    const generated = new Map(parsed.methods.map((m) => [m.name, m.kind]));
+    for (const [name, kind] of inventory) {
+      if (generated.get(name) !== kind) {
+        throw new Error(
+          `generate-pgdb: query ${name} :${kind} in ${file.sqlFile} has no matching ` +
+            `sqlc Go output; re-run sqlc, then this generator`,
+        );
+      }
     }
-    if (existing !== content) {
-      console.error(`generate-pgdb: ${name} differs from regeneration`);
-      drift++;
+    for (const name of generated.keys()) {
+      if (!inventory.has(name)) {
+        throw new Error(
+          `generate-pgdb: sqlc Go output ${name} is not in ${file.sqlFile}; re-run sqlc`,
+        );
+      }
     }
-  } else {
-    writeFileSync(path, content);
-    console.log(`generate-pgdb: wrote internal/database/postgres/pgdb/${name} (${content.split("\n").length} lines)`);
+    return { ...file, parsed, sourceHash };
+  });
+
+  const outputs = new Map();
+  outputs.set("models.ts", emitModels(models));
+  for (const file of queryFiles) {
+    outputs.set(file.tsFile, emitQueryFile(file.parsed, models, file));
+  }
+  outputs.set("db.ts", emitDb(queryFiles));
+  // Barrel disjointness: db.ts (Queries/newQueries), models, both
+  // query files and the hand-written runtime must not export the
+  // same name twice.
+  assertUniqueNames(
+    [
+      ["Queries", "db.ts Queries"],
+      ["newQueries", "db.ts newQueries"],
+      ...[...models.keys()].map((name) => [name, `models.ts ${name}`]),
+      ...queryFiles.flatMap((file) =>
+        file.exportNames.map((name) => [name, `${file.tsFile} ${name}`]),
+      ),
+      ...runtimeExportNames().map((name) => [name, `runtime.ts ${name}`]),
+    ],
+    "queries.ts barrel",
+  );
+  outputs.set("queries.ts", emitQueriesBarrel());
+
+  let drift = 0;
+  for (const [name, content] of outputs) {
+    const path = join(pgdbDir, name);
+    if (check) {
+      let existing = null;
+      try {
+        existing = readFileSync(path, "utf8");
+      } catch {
+        existing = null;
+      }
+      if (existing !== content) {
+        console.error(`generate-pgdb: ${name} differs from regeneration`);
+        drift++;
+      }
+    } else {
+      writeFileSync(path, content);
+      console.log(`generate-pgdb: wrote internal/database/postgres/pgdb/${name} (${content.split("\n").length} lines)`);
+    }
+  }
+  if (check && drift > 0) return 1;
+  if (check) console.log("generate-pgdb: generated layer is up to date");
+  return 0;
+}
+
+// Run only when invoked as a script; tests import camelName,
+// parseArgs and assertUniqueNames without regenerating anything.
+const invokedAsScript =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+if (invokedAsScript) {
+  try {
+    process.exit(main(process.argv.slice(2)));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
   }
 }
-if (check && drift > 0) process.exit(1);
-if (check) console.log("generate-pgdb: generated layer is up to date");

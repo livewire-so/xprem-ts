@@ -2,7 +2,8 @@
 // (backfill_update_asset_mapping_test.go) is a real-Postgres
 // integration test; its observable cases are reproduced here at
 // the seam: copy valid mappings, skip corrupt metadata, abort on
-// storage errors keeping earlier copies, no-op without an engine.
+// storage errors keeping earlier copies, fail closed without an
+// engine or when a store affects no row.
 // The real-database form is covered by the db-contract harness
 // evidence in the shard report.
 import assert from "node:assert/strict";
@@ -54,6 +55,7 @@ const mapping: UpdateAssetMapping = {
 class FakeDb implements Executor {
   rows: unknown[][] = [];
   stored: unknown[][] = [];
+  storedRowCount = 1;
 
   async query(text: string, params: unknown[]): Promise<QueryResult> {
     if (text.includes("ListUpdatesWithoutAssetMapping")) {
@@ -61,7 +63,7 @@ class FakeDb implements Executor {
     }
     if (text.includes("SetUpdateAssetMapping")) {
       this.stored.push(params);
-      return { rows: [], rowCount: 1 };
+      return { rows: [], rowCount: this.storedRowCount };
     }
     throw new Error(`unexpected query: ${text.slice(0, 80)}`);
   }
@@ -136,12 +138,17 @@ test("storage errors abort and keep mappings copied before the failure", async (
   initBackfillUpdateAssetMappingMigration(null);
 });
 
-test("no engine is a no-op; unwired repository fails closed", async () => {
+test("no engine fails closed; unwired repository fails closed", async () => {
   setup();
   const db = new FakeDb();
   setEngine(null);
   initBackfillUpdateAssetMappingMigration(null);
-  await upBackfillUpdateAssetMapping(ctx, db);
+  // Quietly returning would record the migration applied with
+  // every mapping uncopied and no retry ever scheduled.
+  await assert.rejects(
+    () => upBackfillUpdateAssetMapping(ctx, db),
+    /no database engine is injected/,
+  );
 
   db.rows = [row(1001n)];
   installEngine(db);
@@ -150,4 +157,21 @@ test("no engine is a no-op; unwired repository fails closed", async () => {
     /no bucket update repository is wired/,
   );
   setEngine(null);
+});
+
+test("a store affecting no row aborts instead of counting as copied", async () => {
+  setup();
+  const db = new FakeDb();
+  db.rows = [row(1001n)];
+  db.storedRowCount = 0;
+  installEngine(db);
+  initBackfillUpdateAssetMappingMigration({
+    getUpdateAssetMapping: async () => mapping,
+  });
+  await assert.rejects(
+    () => upBackfillUpdateAssetMapping(ctx, db),
+    /affected 0 rows, want 1/,
+  );
+  setEngine(null);
+  initBackfillUpdateAssetMappingMigration(null);
 });

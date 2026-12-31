@@ -91,6 +91,7 @@ class FakeDb implements Dbtx {
   lockAttempts = 0;
   closed = false;
   heldByOther = 0;
+  transactionSignals: (AbortSignal | undefined)[] = [];
 
   async query(text: string): Promise<QueryResult> {
     if (text.includes("pg_try_advisory_xact_lock")) {
@@ -103,7 +104,11 @@ class FakeDb implements Dbtx {
     return { rows: [], rowCount: 0 };
   }
 
-  async transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {
+  async transaction<T>(
+    fn: (tx: Executor) => Promise<T>,
+    options?: { signal?: AbortSignal },
+  ): Promise<T> {
+    this.transactionSignals.push(options?.signal);
     return fn(this);
   }
 
@@ -129,6 +134,12 @@ test("runSerialized polls until the package lock is free", async () => {
   let ran = false;
   const code = await runSerialized(async () => {
     ran = true;
+    // The 5-minute timeout bounds acquisition only: the holding
+    // transaction's signal is the detached internal one, never
+    // aborted by the acquisition deadline during the run.
+    const holdSignal = db.transactionSignals[db.transactionSignals.length - 1];
+    assert.ok(holdSignal !== undefined);
+    assert.equal(holdSignal.aborted, false);
     return 0;
   });
   assert.equal(code, 0);

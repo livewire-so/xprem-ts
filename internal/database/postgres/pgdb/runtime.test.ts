@@ -35,6 +35,7 @@ import {
   GetAppsRow,
   addAppSigningKeySql,
 } from "./queries.sql.ts";
+import * as barrel from "./queries.ts";
 
 test("timestamptz parse/format matrix (D-13)", () => {
   const cases: [string, bigint, string][] = [
@@ -227,7 +228,7 @@ class RecordingExecutor implements Executor {
 
 const ctx = new AbortController().signal;
 
-test("generated :one throws errNoRows, :many returns null on empty", async () => {
+test("generated :one throws errNoRows, :many returns [] on empty", async () => {
   const db = new RecordingExecutor();
   const queries = new Queries(db);
   db.results.push({ rows: [], rowCount: 0 });
@@ -236,14 +237,14 @@ test("generated :one throws errNoRows, :many returns null on empty", async () =>
     (err: unknown) => errorsIs(err, errNoRows),
   );
   db.results.push({ rows: [], rowCount: 0 });
-  assert.equal(await queries.getApps(ctx), null);
+  assert.deepEqual(await queries.getApps(ctx), []);
   db.results.push({
     rows: [["11111111-1111-1111-1111-111111111111", "app"]],
     rowCount: 1,
   });
   const apps = await queries.getApps(ctx);
-  assert.ok(apps?.[0] instanceof GetAppsRow);
-  assert.equal(apps?.[0].name, "app");
+  assert.ok(apps[0] instanceof GetAppsRow);
+  assert.equal(apps[0].name, "app");
 });
 
 test("generated params encode in Go argument order with exact SQL", async () => {
@@ -281,4 +282,14 @@ test("DbError carries the frozen fields and code", () => {
   assert.equal(err.column, null);
   const connection = new DbError("connection refused");
   assert.equal(connection.sqlState, null);
+});
+
+test("queries.ts barrel re-exports the pgdb surface with identity", () => {
+  assert.equal(barrel.Queries, Queries);
+  assert.equal(barrel.DbError, DbError);
+  assert.equal(barrel.errNoRows, errNoRows);
+  assert.equal(barrel.GetAppsRow, GetAppsRow);
+  assert.equal(barrel.addAppSigningKeySql, addAppSigningKeySql);
+  assert.equal(typeof barrel.getLatestUpdateFeed, "function");
+  assert.equal(typeof barrel.newQueries, "function");
 });

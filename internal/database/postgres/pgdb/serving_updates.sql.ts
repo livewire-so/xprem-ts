@@ -3,6 +3,9 @@
 // Inputs: internal/database/postgres/queries/*.sql (inventory) and
 // the sqlc-generated Go layer in this directory (executed SQL,
 // inferred types, Scan order). Runtime semantics live in runtime.ts.
+// Source body hash: internal/database/postgres/queries/serving_updates.sql
+// sha256:5b4d7b1518e2d872d64930b5f2c7b4bc2be3557367bd0946c57ed46c776cd7c6
+
 import {
   decodeInt32,
   decodeInt64,
@@ -71,10 +74,7 @@ export class GetLatestUpdateFeedRow {
 export async function getLatestUpdateFeed(
   db: Executor,
   ctx: AbortSignal, arg: GetLatestUpdateFeedParams,
-): Promise<GetLatestUpdateFeedRow[] | null> {
+): Promise<GetLatestUpdateFeedRow[]> {
   const result = await db.query(getLatestUpdateFeedSql, [encodeUuid(arg.appId), encodeString(arg.updateUuid), encodeString(arg.publishGroup), encodeString(arg.commitHash), encodeTimestamptz(arg.createdFrom), encodeTimestamptz(arg.createdTo), encodeBool(arg.hasCursor), encodeTimestamptz(arg.cursorCreatedAt), encodeInt64(arg.cursorBranchId), encodeInt64(arg.cursorUpdateId), encodeInt32(arg.rowLimit), encodeString(arg.branch), encodeString(arg.runtimeVersion), encodeString(arg.platform)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetLatestUpdateFeedRow({ id: decodeInt64(row[0]), updateUuid: decodeUuid(row[1]), updateType: decodeInt32(row[2]), createdAt: decodeTimestamptz(row[3]), commitHash: decodeString(row[4]), platform: decodeString(row[5]), message: decodeNullableString(row[6]), rolloutPercentage: decodeNullableInt32(row[7]), controlUpdateId: decodeNullableInt64(row[8]), publishGroup: decodeUuid(row[9]), branchId: decodeInt64(row[10]), branchName: decodeString(row[11]), runtimeVersion: decodeString(row[12]) }));
 }

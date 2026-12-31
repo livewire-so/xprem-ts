@@ -15,7 +15,16 @@
 // arrays with null elements preserved, jsonb as the parsed value
 // (or raw text; both are accepted), interval as raw text. An
 // adapter that hands back Date/number-truncated values violates
-// D-4/D-13 before this layer ever sees them.
+// D-4/D-13 before this layer ever sees them. The adapter pins
+// DateStyle=ISO and IntervalStyle=postgres on every connection it
+// hands out (startup parameters or SET at connect, re-applied when
+// a pooled connection is reset): the timestamptz/interval codecs
+// parse exactly those text forms and reject anything else, so a
+// server or role default drifting to another style must never
+// reach them. The full Executor contract — nested transactions,
+// multi-statement text, signal meaning — is stated on the
+// interface below; an adapter that cannot honor a clause fails
+// closed at wiring time instead of approximating it.
 
 import { KeysConfig, SigningKey, type SigningKeys } from "../../../../config/apps.ts";
 import { sprintf } from "../../../gostd/fmt.ts";
@@ -32,6 +41,54 @@ export interface QueryResult {
 export type IsolationLevel =
   "readCommitted" | "repeatableRead" | "serializable";
 
+// Executor is the one driver seam every database caller goes
+// through. The contract an adapter must implement, clause by
+// clause (each exists because a caller already relies on it):
+//
+// query:
+//   - Rows are positional (unknown[][]) in result-column order;
+//     rowCount is the driver-reported affected/returned count.
+//     Server errors cross only as DbError; driver error objects
+//     never cross (see DbError below).
+//   - Empty params with multi-statement text executes through the
+//     simple query protocol, so goose SQL sections and DDL batches
+//     run as written; the extended protocol rejects multi-statement
+//     text, so routing empty-params text through it is a contract
+//     violation, not a fallback. With params, text is a single
+//     statement and params bind positionally ($1..$n).
+//   - signal aborts this query: the adapter cancels it server-side
+//     (cancel request, or destroys the connection when cancellation
+//     is impossible) and rejects. An already-aborted signal rejects
+//     without executing. Omitting the signal means no caller
+//     deadline; the adapter imposes none of its own.
+//   - Queries issued on a transaction executor run on that
+//     transaction's one connection, serialized by the adapter;
+//     queries on a pool executor may use any pooled connection.
+//
+// transaction:
+//   - fn runs inside one transaction on one connection. fn's error
+//     propagates unwrapped after rollback; a commit failure
+//     rejects instead of resolving. isolation/readOnly apply to
+//     the outermost transaction only.
+//   - Nesting is a SAVEPOINT on the same connection, never a
+//     second pool checkout: transaction() called on a transaction
+//     executor issues SAVEPOINT, RELEASE on success and ROLLBACK
+//     TO SAVEPOINT (then RELEASE) on fn's error, so an inner
+//     failure the caller catches leaves the outer transaction
+//     usable. A second checkout deadlocks a pool of one (the
+//     migration runner holding the goose transaction while a Go
+//     migration opened its own is the case this clause exists
+//     for). isolation/readOnly on a nested call cannot take
+//     effect mid-transaction, so the adapter rejects them there
+//     instead of silently ignoring them.
+//   - signal governs begin and fn's execution: aborting while fn
+//     runs rolls the transaction back and rejects. Once fn has
+//     resolved, commit runs to a known outcome and a late abort
+//     does not rewrite it — the caller must never be told
+//     "canceled" for a transaction that committed. Hold-style
+//     callers that keep a transaction open past acquisition
+//     (advisory_lock.ts) detach the caller signal themselves;
+//     adapters never invent that detachment.
 export interface Executor {
   query(
     text: string,

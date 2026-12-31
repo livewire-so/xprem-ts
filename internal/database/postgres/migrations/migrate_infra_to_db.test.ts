@@ -90,6 +90,38 @@ test("TestUpMigrateEnvJSONNoOpsWithBlankLegacyAppId", async () => {
   await upMigrateEnvJson(ctx, nilTx);
 });
 
+test("upMigrateEnvJson reuses the goose transaction, no second checkout", async () => {
+  setupEnv({
+    EXPO_APP_ID: "11111111-1111-1111-1111-111111111111",
+    EXPO_ACCESS_TOKEN: "token",
+    KEYS_STORAGE_TYPE: "aws-secrets-manager",
+    AWSSM_EXPO_PUBLIC_KEY_SECRET_ID: "pub-secret",
+    AWSSM_EXPO_PRIVATE_KEY_SECRET_ID: "priv-secret",
+  });
+  // No injected engine: the import must run on the handed goose
+  // transaction alone. A second pool checkout (the old engine
+  // transaction) deadlocks a pool of one under the D-5 runner.
+  setEngine(null);
+  const deps = fakeDeps({ publicKey: "", privateKey: "" });
+  deps.getBranches = async () => [];
+  deps.getChannels = async () => [];
+  initMigrateInfraToDbMigration(deps);
+  const statements: string[] = [];
+  const gooseTx: Executor = {
+    query: async (text: string) => {
+      statements.push(text);
+      return { rows: [], rowCount: 1 };
+    },
+    transaction: async () => {
+      throw new Error("second transaction checkout");
+    },
+  };
+  await upMigrateEnvJson(ctx, gooseTx);
+  assert.equal(statements.length, 1);
+  assert.ok(statements[0].includes("MigrateLegacyApp"));
+  initMigrateInfraToDbMigration(null);
+});
+
 test("TestSealLegacyKeysIntoDBPreservesLocalKeyPair", async () => {
   setupEnv();
   const [pub, priv] = await generateRSAKeyPair();

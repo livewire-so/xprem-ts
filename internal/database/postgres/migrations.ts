@@ -18,12 +18,15 @@
 // version table there; a NO TRANSACTION segment runs unlocked
 // under single-runner enforcement (the release job), because
 // holding a lock transaction open across CREATE INDEX CONCURRENTLY
-// deadlocks (D-5). The embedded migration files arrive as
-// MigrationUnit values from the composition root — mirrored code
-// cannot read a filesystem — with SQL units parsed from the exact
-// file bytes by parseGooseSqlMigration. TODO(port): composition
-// root supplying the embedded SQL migration units and the three Go
-// migration units in filename order (gap: wire/boot port)
+// deadlocks (D-5), and its version row is recorded afterwards
+// inside the lock with a re-check, so a racing runner cannot
+// leave a duplicate bookkeeping row. The embedded migration
+// files arrive as MigrationUnit values from the composition
+// root — mirrored code cannot read a filesystem — with SQL
+// units parsed from the exact file bytes by
+// parseGooseSqlMigration. TODO(port): composition root supplying
+// the embedded SQL migration units and the three Go migration
+// units in filename order (gap: wire/boot port)
 
 import { configLogger } from "../../../config/config.ts";
 import { sprintf } from "../../gostd/fmt.ts";
@@ -195,8 +198,13 @@ export async function applyMigrations(
     } else {
       // NO TRANSACTION: the lock is released for the segment
       // (D-5) after a locked re-check; the segment itself runs
-      // under single-runner enforcement, and its version row is
-      // inserted afterwards, as goose does.
+      // under single-runner enforcement. The version row is then
+      // recorded inside the lock with a second re-check: the
+      // segment ran unlocked, so a racing runner may have applied
+      // and recorded this version in the meantime, and inserting
+      // unlocked would leave a duplicate bookkeeping row (and race
+      // the other runner's insert). Only the runner whose insert
+      // lands under the lock reports the version as applied by it.
       const alreadyApplied = await withAdvisoryLock(
         ctx,
         db,
@@ -208,8 +216,27 @@ export async function applyMigrations(
         continue;
       }
       await unit.up(ctx, db);
-      await db.query(insertVersionSql, [unit.version.toString(), true], ctx);
-      appliedNow.push(unit.version);
+      const recorded = await withAdvisoryLock(
+        ctx,
+        db,
+        migrationLockId,
+        "migration",
+        async (tx) => {
+          const applied = await appliedVersions(ctx, tx);
+          if (applied.has(unit.version)) {
+            return false;
+          }
+          await tx.query(
+            insertVersionSql,
+            [unit.version.toString(), true],
+            ctx,
+          );
+          return true;
+        },
+      );
+      if (recorded) {
+        appliedNow.push(unit.version);
+      }
     }
   }
   return appliedNow;
@@ -250,6 +277,48 @@ function clearStatement(statement: string): string {
     .trim();
 }
 
+// blockCommentDepthAfter scans one line for nested /* */ markers,
+// ignoring markers inside line comments and quoted text, and
+// returns the block-comment depth at end of line. Annotation
+// detection uses it so a goose annotation quoted inside a block
+// comment is comment text, not an annotation.
+function blockCommentDepthAfter(line: string, depth: number): number {
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (depth === 0 && ch === "-" && line[i + 1] === "-") {
+      break;
+    }
+    if (depth === 0 && (ch === "'" || ch === '"')) {
+      i++;
+      while (i < line.length) {
+        if (line[i] === ch) {
+          if (line[i + 1] === ch) {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && line[i + 1] === "*") {
+      depth++;
+      i += 2;
+      continue;
+    }
+    if (depth > 0 && ch === "*" && line[i + 1] === "/") {
+      depth--;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return depth;
+}
+
 // splitStatements splits a goose section into statements the way
 // goose does: a StatementBegin/End block is one statement whole
 // (function bodies keep their inner semicolons), everything else
@@ -259,6 +328,7 @@ function splitStatements(section: string): string[] {
   const statements: string[] = [];
   let current = "";
   let inStatementBlock = false;
+  let blockCommentDepth = 0;
   const lines = section.split("\n");
   let blockLines: string[] = [];
   const flush = (text: string): void => {
@@ -267,7 +337,11 @@ function splitStatements(section: string): string[] {
     }
   };
   for (const line of lines) {
-    const annotation = /^\s*--\s*\+goose\s+(\S+)\s*$/.exec(line);
+    const annotation =
+      blockCommentDepth === 0
+        ? /^\s*--\s*\+goose\s+(\S+)\s*$/.exec(line)
+        : null;
+    blockCommentDepth = blockCommentDepthAfter(line, blockCommentDepth);
     if (annotation) {
       if (annotation[1] === "StatementBegin") {
         inStatementBlock = true;
@@ -311,8 +385,16 @@ function topLevelSemicolon(sql: string): number {
   while (i < sql.length) {
     const ch = sql[i];
     if (ch === "'") {
+      // E'...' strings escape with backslash as well as doubling.
+      const escapeString =
+        (sql[i - 1] === "E" || sql[i - 1] === "e") &&
+        !/[A-Za-z0-9_$]/.test(sql[i - 2] ?? "");
       i++;
       while (i < sql.length) {
+        if (escapeString && sql[i] === "\\") {
+          i += 2;
+          continue;
+        }
         if (sql[i] === "'") {
           if (sql[i + 1] === "'") {
             i += 2;
@@ -327,8 +409,17 @@ function topLevelSemicolon(sql: string): number {
     }
     if (ch === '"') {
       i++;
-      while (i < sql.length && sql[i] !== '"') i++;
-      i++;
+      while (i < sql.length) {
+        if (sql[i] === '"') {
+          if (sql[i + 1] === '"') {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
       continue;
     }
     if (ch === "-" && sql[i + 1] === "-") {
@@ -336,8 +427,22 @@ function topLevelSemicolon(sql: string): number {
       continue;
     }
     if (ch === "/" && sql[i + 1] === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      i = end === -1 ? sql.length : end + 2;
+      // PostgreSQL block comments nest: /* /* */ still leaves the
+      // outer comment open, and a semicolon inside it is not a
+      // statement boundary.
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        if (sql[i] === "/" && sql[i + 1] === "*") {
+          depth++;
+          i += 2;
+        } else if (sql[i] === "*" && sql[i + 1] === "/") {
+          depth--;
+          i += 2;
+        } else {
+          i++;
+        }
+      }
       continue;
     }
     if (ch === "$") {
@@ -368,13 +473,85 @@ export function parseGooseSqlMigration(
     );
   }
   const version = BigInt(versionMatch[1]);
-  const transactional = !/--\s*\+goose\s+NO\s+TRANSACTION/.test(content);
 
-  const upIndex = content.search(/^--\s*\+goose\s+Up\s*$/m);
-  const downIndex = content.search(/^--\s*\+goose\s+Down\s*$/m);
+  // Annotations are exact full lines outside block comments and
+  // StatementBegin blocks. A substring search would read
+  // "-- +goose NO TRANSACTION" mentioned in a comment, a string
+  // literal or the Down section as the real annotation and run a
+  // transactional migration unlocked (or the reverse), so every
+  // annotation is located by this scan and nowhere else.
+  let upIndex = -1;
+  let downIndex = -1;
+  let noTransaction = false;
+  let blockCommentDepth = 0;
+  let inStatementBlock = false;
+  let offset = 0;
+  for (const line of content.split("\n")) {
+    const annotation =
+      blockCommentDepth === 0
+        ? /^\s*--\s*\+goose\s+(Up|Down|StatementBegin|StatementEnd|NO\s+TRANSACTION)\s*$/.exec(
+            line,
+          )
+        : null;
+    blockCommentDepth = blockCommentDepthAfter(line, blockCommentDepth);
+    if (annotation !== null) {
+      const command = annotation[1].replace(/\s+/g, " ");
+      if (command === "StatementBegin") {
+        inStatementBlock = true;
+      } else if (command === "StatementEnd") {
+        inStatementBlock = false;
+      } else if (!inStatementBlock && command === "Up") {
+        if (upIndex !== -1) {
+          throw new PortError(
+            sprintf(
+              "migration file %q has duplicate goose Up sections",
+              fileName,
+            ),
+          );
+        }
+        upIndex = offset;
+      } else if (!inStatementBlock && command === "Down") {
+        if (downIndex !== -1) {
+          throw new PortError(
+            sprintf(
+              "migration file %q has duplicate goose Down sections",
+              fileName,
+            ),
+          );
+        }
+        downIndex = offset;
+      } else if (!inStatementBlock && command === "NO TRANSACTION") {
+        if (upIndex !== -1) {
+          // goose honors the annotation at the top of the file;
+          // after Up it is ambiguous with quoted text, and
+          // guessing either way risks running CREATE INDEX
+          // CONCURRENTLY inside a transaction or a transactional
+          // migration unlocked. Fail closed.
+          throw new PortError(
+            sprintf(
+              "migration file %q has goose NO TRANSACTION after the Up section; it must precede Up",
+              fileName,
+            ),
+          );
+        }
+        noTransaction = true;
+      }
+    }
+    offset += line.length + 1;
+  }
+  const transactional = !noTransaction;
+
   if (upIndex === -1) {
     throw new PortError(
       sprintf("migration file %q has no goose Up section", fileName),
+    );
+  }
+  if (downIndex !== -1 && downIndex < upIndex) {
+    throw new PortError(
+      sprintf(
+        "migration file %q has its goose Down section before Up",
+        fileName,
+      ),
     );
   }
   const upSection = content.slice(

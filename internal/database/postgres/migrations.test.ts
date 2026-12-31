@@ -142,6 +142,70 @@ test("parseGooseSqlMigration rejects files without version or Up", () => {
   );
 });
 
+test("parseGooseSqlMigration: NO TRANSACTION mentions are not annotations", () => {
+  // Mentioned in a comment, quoted in a string, and quoted inside
+  // a block comment: none is the exact annotation line before Up,
+  // so the migration stays transactional.
+  const mentioned = parseGooseSqlMigration(
+    "20260101000001_x.sql",
+    "-- note: +goose NO TRANSACTION is not used here\n" +
+      "-- +goose Up\nSELECT '-- +goose NO TRANSACTION';\n" +
+      "-- +goose Down\nSELECT 1;\n",
+  );
+  assert.equal(mentioned.transactional, true);
+  const blockQuoted = parseGooseSqlMigration(
+    "20260101000002_x.sql",
+    "/*\n-- +goose NO TRANSACTION\n*/\n-- +goose Up\nSELECT 1;\n",
+  );
+  assert.equal(blockQuoted.transactional, true);
+  // The exact annotation after Up is ambiguous with quoted text:
+  // fail closed instead of guessing.
+  assert.throws(
+    () =>
+      parseGooseSqlMigration(
+        "20260101000003_x.sql",
+        "-- +goose Up\n-- +goose NO TRANSACTION\nSELECT 1;\n",
+      ),
+    /NO TRANSACTION after the Up section/,
+  );
+});
+
+test("parseGooseSqlMigration: Down before Up and duplicate sections rejected", () => {
+  assert.throws(
+    () =>
+      parseGooseSqlMigration(
+        "20260101000001_x.sql",
+        "-- +goose Down\nSELECT 1;\n-- +goose Up\nSELECT 2;\n",
+      ),
+    /Down section before Up/,
+  );
+  assert.throws(
+    () =>
+      parseGooseSqlMigration(
+        "20260101000001_x.sql",
+        "-- +goose Up\nSELECT 1;\n-- +goose Up\nSELECT 2;\n",
+      ),
+    /duplicate goose Up/,
+  );
+});
+
+test("parseGooseSqlMigration: nested block comments keep semicolons inside", async () => {
+  // PostgreSQL block comments nest: the first */ closes only the
+  // inner comment, so both semicolons before the outer */ are
+  // comment text, not statement boundaries.
+  const parsed = parseGooseSqlMigration(
+    "20260101000001_x.sql",
+    "-- +goose Up\n" +
+      "/* outer /* inner ; */ still comment ; */\n" +
+      "CREATE TABLE t (id int);\nSELECT 2;\n",
+  );
+  const db = new FakeMigrationDb();
+  await parsed.up(ctx, db);
+  assert.equal(db.executed.length, 2);
+  assert.ok(db.executed[0].includes("CREATE TABLE t"));
+  assert.ok(db.executed[1].includes("SELECT 2"));
+});
+
 test("applyMigrations: order, bookkeeping, re-run no-op", async () => {
   const db = new FakeMigrationDb();
   const units = [
@@ -192,6 +256,43 @@ test("applyMigrations: NO TRANSACTION segment runs unlocked (D-5)", async () => 
   assert.deepEqual(
     db.versionRows.map((row) => row.version),
     [0n, 20260101000001n, 20260101000002n, 20260101000003n],
+  );
+});
+
+test("applyMigrations: NO TRANSACTION version row is recorded inside the lock", async () => {
+  const db = new FakeMigrationDb();
+  const applied = await applyMigrations(ctx, db, [
+    unit(20260101000001n, false, undefined, db),
+  ]);
+  assert.deepEqual(applied, [20260101000001n]);
+  // The unlocked segment is bracketed by locked re-checks; the
+  // version insert itself happens between LOCK and UNLOCK.
+  const upAt = db.executed.indexOf("UP 20260101000001");
+  const versionAt = db.executed.indexOf("VERSION 20260101000001");
+  assert.ok(upAt !== -1 && versionAt > upAt);
+  assert.equal(db.executed[versionAt - 1], "LOCK");
+  assert.equal(db.executed[versionAt + 1], "UNLOCK");
+});
+
+test("applyMigrations: racing NO TRANSACTION recording leaves no duplicate row", async () => {
+  const db = new FakeMigrationDb();
+  // A racing runner records the version while our segment runs
+  // unlocked; the locked re-check before inserting must see it
+  // and skip the duplicate bookkeeping row.
+  const applied = await applyMigrations(ctx, db, [
+    unit(
+      20260101000001n,
+      false,
+      (fake) => {
+        fake.versionRows.push({ version: 20260101000001n, applied: true });
+      },
+      db,
+    ),
+  ]);
+  assert.deepEqual(applied, []);
+  assert.deepEqual(
+    db.versionRows.map((row) => row.version),
+    [0n, 20260101000001n],
   );
 });
 

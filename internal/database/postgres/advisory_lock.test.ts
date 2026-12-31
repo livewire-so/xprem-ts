@@ -16,6 +16,8 @@ import type { Executor, QueryResult } from "./pgdb/runtime.ts";
 
 class FakeLockDb implements Executor {
   statements: string[] = [];
+  transactionSignals: (AbortSignal | undefined)[] = [];
+  commitError: Error | null = null;
   private holders = new Map<string, object>();
   private waiters = new Map<string, (() => void)[]>();
 
@@ -67,14 +69,22 @@ class FakeLockDb implements Executor {
     }
   }
 
-  async transaction<T>(fn: (tx: Executor) => Promise<T>): Promise<T> {
+  async transaction<T>(
+    fn: (tx: Executor) => Promise<T>,
+    options?: { signal?: AbortSignal },
+  ): Promise<T> {
+    this.transactionSignals.push(options?.signal);
     const txToken = {};
     const tx: Executor = {
       query: (text, params) => this.queryAs(txToken, text, params),
       transaction: (inner) => this.transaction(inner),
     };
     try {
-      return await fn(tx);
+      const result = await fn(tx);
+      if (this.commitError !== null) {
+        throw this.commitError;
+      }
+      return result;
     } finally {
       for (const [lockId, holder] of this.holders) {
         if (holder === txToken) {
@@ -213,6 +223,106 @@ test("no session-lock statement is ever issued (D-5 lint)", async () => {
     );
     assert.ok(!statement.includes("pg_advisory_unlock"));
   }
+});
+
+test("lock_timeout is reset after acquisition, not left on the transaction", async () => {
+  const db = new FakeLockDb();
+  await withAdvisoryLock(ctx, db, migrationLockId, "migration", async () => {
+    // Inside the guarded work the wait bound must already be gone.
+    assert.equal(
+      db.statements[db.statements.length - 1],
+      "SET LOCAL lock_timeout = DEFAULT",
+    );
+  });
+  assert.deepEqual(db.statements, [
+    "SET LOCAL lock_timeout = '5min'",
+    "SELECT pg_advisory_xact_lock($1)",
+    "SET LOCAL lock_timeout = DEFAULT",
+  ]);
+});
+
+test("hold form detaches the caller signal once the lock is held", async () => {
+  const db = new FakeLockDb();
+  const controller = new AbortController();
+  const release = await acquireAdvisoryLock(
+    controller.signal,
+    db,
+    migrationLockId,
+    "migration",
+  );
+  const holdSignal = db.transactionSignals[0];
+  assert.ok(holdSignal !== undefined);
+  assert.notEqual(holdSignal, controller.signal);
+  // A caller deadline firing mid-hold (pgtest's acquisition
+  // timeout) must not abort the holding transaction or release
+  // the lock under the guarded work.
+  controller.abort();
+  assert.equal(holdSignal.aborted, false);
+  const [, locked] = await tryAdvisoryLock(
+    ctx,
+    db,
+    migrationLockId,
+    "migration",
+  );
+  assert.equal(locked, false);
+  await release();
+  const [releaseAgain, lockedAgain] = await tryAdvisoryLock(
+    ctx,
+    db,
+    migrationLockId,
+    "migration",
+  );
+  assert.equal(lockedAgain, true);
+  await releaseAgain();
+});
+
+test("hold form forwards a caller abort while acquisition is in flight", async () => {
+  const db = new FakeLockDb();
+  const releaseFirst = await acquireAdvisoryLock(
+    ctx,
+    db,
+    migrationLockId,
+    "migration",
+  );
+  const controller = new AbortController();
+  const second = acquireAdvisoryLock(
+    controller.signal,
+    db,
+    migrationLockId,
+    "migration",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.abort();
+  // The fake lock query ignores its signal, so acquisition still
+  // completes once the holder releases; what this pins is that
+  // the abort reached the holding transaction's signal while
+  // acquisition was in flight (a real adapter cancels there).
+  assert.equal(db.transactionSignals[1]?.aborted, true);
+  await releaseFirst();
+  const releaseSecond = await second;
+  await releaseSecond();
+});
+
+test("commit failure after the lock was held is not an acquire failure", async () => {
+  const db = new FakeLockDb();
+  const commitError = new Error("commit lost");
+  db.commitError = commitError;
+  await assert.rejects(
+    () =>
+      withAdvisoryLock(ctx, db, migrationLockId, "migration", async () => 1),
+    (err: unknown) => err === commitError,
+  );
+  await assert.rejects(
+    () =>
+      withTryAdvisoryLock(
+        ctx,
+        db,
+        migrationLockId,
+        "migration",
+        async () => undefined,
+      ),
+    (err: unknown) => err === commitError,
+  );
 });
 
 test("aborted context fails acquire before touching the database", async () => {

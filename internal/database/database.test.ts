@@ -11,7 +11,12 @@ import {
 import { PortError, errorsIs } from "../types/errors.ts";
 import {
   Config,
+  DbError as ReExportedDbError,
   Engine,
+  contextError,
+  errContextCanceled,
+  errContextDeadlineExceeded,
+  errNoRows as reExportedErrNoRows,
   initPostgresDriver,
   isForeignKeyViolation,
   isNoRows,
@@ -89,6 +94,29 @@ test("SQLSTATE helpers classify through wraps, by code not message", () => {
     true,
   );
   assert.equal(isNoRows(new Error("no rows in result set")), false);
+});
+
+test("contextError returns the sentinel itself, by identity", async () => {
+  const canceled = new AbortController();
+  canceled.abort();
+  assert.equal(contextError(canceled.signal), errContextCanceled);
+
+  // A custom cancel cause (context.WithCancelCause) still maps to
+  // the Canceled sentinel itself; the cause stays on signal.reason.
+  const custom = new AbortController();
+  const cause = new Error("operator stop");
+  custom.abort(cause);
+  assert.equal(contextError(custom.signal), errContextCanceled);
+  assert.equal(custom.signal.reason, cause);
+
+  const timedOut = AbortSignal.timeout(1);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(contextError(timedOut), errContextDeadlineExceeded);
+});
+
+test("database re-exports DbError/errNoRows with identity intact", () => {
+  assert.equal(ReExportedDbError, DbError);
+  assert.equal(reExportedErrNoRows, errNoRows);
 });
 
 test("loadDbConfigFromEnv keeps Go ignored-error semantics", () => {

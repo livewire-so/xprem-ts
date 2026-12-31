@@ -9,6 +9,15 @@
 // and strand the legacy data. Unwired, it fails closed before any
 // write. TODO(port): bucket/repository/keyStore/update ports
 // behind MigrateInfraDeps (gap: those packages not yet ported)
+//
+// Transaction shape: the import runs in the goose transaction it
+// is handed, not a second engine transaction. Go opens its own
+// engine transaction inside the goose one; under the D-5 runner
+// the goose transaction already holds the migration lock on one
+// pooled connection, so a second checkout deadlocks a pool of one
+// and, at any pool size, splits the import from the version row
+// that records it. Reusing the goose transaction makes import and
+// bookkeeping atomic and needs no injected engine.
 
 import {
   AppConfig,
@@ -30,6 +39,7 @@ import { stringOrNil } from "../../../helpers/string.ts";
 import { systemClock, type Clock } from "../../../types/clock.ts";
 import { PortError } from "../../../types/errors.ts";
 import type { MigrationUnit } from "../migrations.ts";
+import { Queries } from "../pgdb/db.ts";
 import {
   MigrateLegacyAppParams,
   MigrateLegacyBranchParams,
@@ -42,7 +52,6 @@ import {
   toPgUUID,
   type Executor,
 } from "../pgdb/runtime.ts";
-import { dbEngine } from "./engine.ts";
 
 // Seam shapes mirroring the types.* values the bucket repositories
 // return, reduced to the fields this migration reads.
@@ -316,7 +325,7 @@ export async function sealLegacyKeysIntoDB(
 
 export async function upMigrateEnvJson(
   ctx: AbortSignal,
-  _tx: Executor,
+  tx: Executor,
 ): Promise<void> {
   // A fresh control-plane install has nothing to import: apps are
   // created from the dashboard and EXPO_APP_ID is deliberately
@@ -332,12 +341,11 @@ export async function upMigrateEnvJson(
   }
 
   const wired = requireDeps();
-  if (dbEngine === null) {
+  if (tx === null || tx === undefined) {
     throw new PortError(
-      "migrate infra to db: no database engine is injected (setEngine)",
+      "migrate infra to db: no goose transaction was handed to the migration",
     );
   }
-  const engine = dbEngine;
 
   configLogger().printf(
     "🚀 [DATABASE] Starting migration of infrastructure from env/bucket to the database...",
@@ -360,311 +368,310 @@ export async function upMigrateEnvJson(
     source,
   );
 
-  // Go runs the import in the engine's own transaction, not the
-  // goose transaction it was handed; that shape is preserved.
-  await engine.withTx(ctx, async (qtx) => {
-    for (const loadedApp of apps) {
-      // Go struct copy: mutating app.id below does not touch the
-      // loaded config; the KeysConfig value copies with it, the
-      // additional-signing-keys map stays shared.
-      const app = new AppConfig({
-        ...loadedApp,
-        keys: new KeysConfig({ ...loadedApp.keys }),
-      });
-      // The apps table keys on a UUID, which only the control
-      // plane mints. A legacy id predating it cannot be
-      // represented, but failing here would brick an otherwise
-      // healthy stateless deploy on upgrade, skip the app instead
-      // and let the operator recreate it from the dashboard.
-      const parsedAppId = parseUuidCanonical(app.id);
-      if (parsedAppId === null) {
-        configLogger().printf(
-          "⚠️ [DATABASE] Skipping legacy app %q: its id is not a UUID, so it cannot be migrated into the control plane. Recreate the app from the dashboard.",
-          app.id,
-        );
-        continue;
-      }
-      // Canonicalize before the id is used as both the row key and
-      // the key-sealing AAD. uuid.Parse accepts uppercase, braced
-      // and urn: forms, but the row always reads back as the plain
-      // lowercase form - sealing under a non-canonical EXPO_APP_ID
-      // would bind the blob to an id no unseal ever reconstructs,
-      // breaking signing after migration.
-      app.id = parsedAppId;
+  // The goose transaction, reused (see the file header): no
+  // second pool checkout, import and version row commit together.
+  const qtx = new Queries(tx);
+  for (const loadedApp of apps) {
+    // Go struct copy: mutating app.id below does not touch the
+    // loaded config; the KeysConfig value copies with it, the
+    // additional-signing-keys map stays shared.
+    const app = new AppConfig({
+      ...loadedApp,
+      keys: new KeysConfig({ ...loadedApp.keys }),
+    });
+    // The apps table keys on a UUID, which only the control
+    // plane mints. A legacy id predating it cannot be
+    // represented, but failing here would brick an otherwise
+    // healthy stateless deploy on upgrade, skip the app instead
+    // and let the operator recreate it from the dashboard.
+    const parsedAppId = parseUuidCanonical(app.id);
+    if (parsedAppId === null) {
+      configLogger().printf(
+        "⚠️ [DATABASE] Skipping legacy app %q: its id is not a UUID, so it cannot be migrated into the control plane. Recreate the app from the dashboard.",
+        app.id,
+      );
+      continue;
+    }
+    // Canonicalize before the id is used as both the row key and
+    // the key-sealing AAD. uuid.Parse accepts uppercase, braced
+    // and urn: forms, but the row always reads back as the plain
+    // lowercase form - sealing under a non-canonical EXPO_APP_ID
+    // would bind the blob to an id no unseal ever reconstructs,
+    // breaking signing after migration.
+    app.id = parsedAppId;
 
-      const params = new MigrateLegacyAppParams({
-        id: toPgUUID(app.id),
-        name: app.name,
-        keysMode: stringOrNil(app.keys.mode),
-        sealedPublicKey: stringOrNil(app.keys.sealedPublicKey),
-        sealedPrivateKey: stringOrNil(app.keys.sealedPrivateKey),
-        pathPublicKey: stringOrNil(app.keys.publicPath),
-        pathPrivateKey: stringOrNil(app.keys.privatePath),
-        awsSecretIdPublic: stringOrNil(app.keys.publicSecretId),
-        awsSecretIdPrivate: stringOrNil(app.keys.privateSecretId),
-      });
+    const params = new MigrateLegacyAppParams({
+      id: toPgUUID(app.id),
+      name: app.name,
+      keysMode: stringOrNil(app.keys.mode),
+      sealedPublicKey: stringOrNil(app.keys.sealedPublicKey),
+      sealedPrivateKey: stringOrNil(app.keys.sealedPrivateKey),
+      pathPublicKey: stringOrNil(app.keys.publicPath),
+      pathPrivateKey: stringOrNil(app.keys.privatePath),
+      awsSecretIdPublic: stringOrNil(app.keys.publicSecretId),
+      awsSecretIdPrivate: stringOrNil(app.keys.privateSecretId),
+    });
 
+    try {
+      await sealLegacyKeysIntoDB(app, params);
+    } catch (err) {
+      configLogger().printf(
+        "Error migrating signing keys for app '%s': %v",
+        app.id,
+        err instanceof Error ? err.message : err,
+      );
+      throw err;
+    }
+
+    try {
+      await qtx.migrateLegacyApp(ctx, params);
+    } catch (err) {
+      configLogger().printf(
+        "Error inserting app '%s' into database: %v",
+        app.id,
+        err instanceof Error ? err.message : err,
+      );
+      throw err;
+    }
+
+    // Fetch branches for the app
+    let branches: LegacyBranchMapping[];
+    try {
+      branches = await wired.getBranches(ctx, app.id);
+    } catch (err) {
+      configLogger().printf(
+        "Error fetching branches for app '%s': %v",
+        app.id,
+        err instanceof Error ? err.message : err,
+      );
+      throw err;
+    }
+
+    const branchNameToBranchId = new Map<string, bigint>();
+    const insertedRuntimeVersions = new Set<string>();
+
+    for (const branch of branches) {
+      let branchId: bigint;
       try {
-        await sealLegacyKeysIntoDB(app, params);
+        branchId = await qtx.migrateLegacyBranch(
+          ctx,
+          new MigrateLegacyBranchParams({
+            appId: toPgUUID(app.id),
+            name: branch.branchName,
+          }),
+        );
       } catch (err) {
         configLogger().printf(
-          "Error migrating signing keys for app '%s': %v",
+          "Error inserting branch '%s' for app '%s': %v",
+          branch.branchName,
           app.id,
           err instanceof Error ? err.message : err,
         );
         throw err;
       }
 
+      branchNameToBranchId.set(branch.branchName, branchId);
+
+      // Fetch runtime versions associated *specifically* with
+      // this branch context
+      let runtimeVersionsForBranch: LegacyRuntimeVersionWithStats[];
       try {
-        await qtx.migrateLegacyApp(ctx, params);
-      } catch (err) {
-        configLogger().printf(
-          "Error inserting app '%s' into database: %v",
-          app.id,
-          err instanceof Error ? err.message : err,
-        );
-        throw err;
-      }
-
-      // Fetch branches for the app
-      let branches: LegacyBranchMapping[];
-      try {
-        branches = await wired.getBranches(ctx, app.id);
-      } catch (err) {
-        configLogger().printf(
-          "Error fetching branches for app '%s': %v",
-          app.id,
-          err instanceof Error ? err.message : err,
-        );
-        throw err;
-      }
-
-      const branchNameToBranchId = new Map<string, bigint>();
-      const insertedRuntimeVersions = new Set<string>();
-
-      for (const branch of branches) {
-        let branchId: bigint;
-        try {
-          branchId = await qtx.migrateLegacyBranch(
+        runtimeVersionsForBranch =
+          await wired.getRuntimeVersionsWithUpdateStats(
             ctx,
-            new MigrateLegacyBranchParams({
-              appId: toPgUUID(app.id),
-              name: branch.branchName,
-            }),
-          );
-        } catch (err) {
-          configLogger().printf(
-            "Error inserting branch '%s' for app '%s': %v",
-            branch.branchName,
             app.id,
-            err instanceof Error ? err.message : err,
+            branch.branchName,
           );
-          throw err;
+      } catch (err) {
+        configLogger().printf(
+          "Error fetching runtime versions for branch '%s' of app '%s': %v",
+          branch.branchName,
+          app.id,
+          err instanceof Error ? err.message : err,
+        );
+        throw err;
+      }
+
+      for (const rv of runtimeVersionsForBranch) {
+        if (!insertedRuntimeVersions.has(rv.runtimeVersion)) {
+          try {
+            await qtx.migrateLegacyRuntimeVersion(
+              ctx,
+              new MigrateLegacyRuntimeVersionParams({
+                appId: toPgUUID(app.id),
+                version: rv.runtimeVersion,
+                createdAt: parseRfc3339ToTz(rv.createdAt, "createdAt"),
+                updatedAt: parseRfc3339ToTz(rv.lastUpdatedAt, "updatedAt"),
+              }),
+            );
+          } catch (err) {
+            configLogger().printf(
+              "Error inserting runtime version '%s' for app '%s': %v",
+              rv.runtimeVersion,
+              app.id,
+              err instanceof Error ? err.message : err,
+            );
+            throw err;
+          }
+          insertedRuntimeVersions.add(rv.runtimeVersion);
         }
 
-        branchNameToBranchId.set(branch.branchName, branchId);
-
-        // Fetch runtime versions associated *specifically* with
-        // this branch context
-        let runtimeVersionsForBranch: LegacyRuntimeVersionWithStats[];
-        try {
-          runtimeVersionsForBranch =
-            await wired.getRuntimeVersionsWithUpdateStats(
+        const updatesForRv: LegacyUpdateItem[] = [];
+        let cursor: bigint | null = null;
+        for (;;) {
+          let page: LegacyUpdatesPage;
+          try {
+            page = await wired.getUpdatesByRunTimeVersionAndBranchName(
               ctx,
               app.id,
+              rv.runtimeVersion,
               branch.branchName,
+              cursor,
+              100,
             );
-        } catch (err) {
-          configLogger().printf(
-            "Error fetching runtime versions for branch '%s' of app '%s': %v",
-            branch.branchName,
-            app.id,
-            err instanceof Error ? err.message : err,
-          );
-          throw err;
+          } catch (err) {
+            configLogger().printf(
+              "Error fetching updates for runtime version '%s' and branch '%s' of app '%s': %v",
+              rv.runtimeVersion,
+              branch.branchName,
+              app.id,
+              err instanceof Error ? err.message : err,
+            );
+            throw err;
+          }
+          updatesForRv.push(...page.items);
+          if (page.nextCursor === null) {
+            break;
+          }
+          try {
+            cursor = strconvParseInt(page.nextCursor, 10, 64);
+          } catch (err) {
+            throw new PortError(
+              sprintf(
+                "malformed update cursor '%s': %v",
+                page.nextCursor,
+                err instanceof Error ? err.message : err,
+              ),
+              { causes: [err] },
+            );
+          }
         }
 
-        for (const rv of runtimeVersionsForBranch) {
-          if (!insertedRuntimeVersions.has(rv.runtimeVersion)) {
-            try {
-              await qtx.migrateLegacyRuntimeVersion(
-                ctx,
-                new MigrateLegacyRuntimeVersionParams({
-                  appId: toPgUUID(app.id),
-                  version: rv.runtimeVersion,
-                  createdAt: parseRfc3339ToTz(rv.createdAt, "createdAt"),
-                  updatedAt: parseRfc3339ToTz(rv.lastUpdatedAt, "updatedAt"),
-                }),
-              );
-            } catch (err) {
-              configLogger().printf(
-                "Error inserting runtime version '%s' for app '%s': %v",
-                rv.runtimeVersion,
-                app.id,
-                err instanceof Error ? err.message : err,
-              );
-              throw err;
-            }
-            insertedRuntimeVersions.add(rv.runtimeVersion);
+        for (const update of updatesForRv) {
+          let updateIdInt: bigint;
+          try {
+            updateIdInt = strconvParseInt(update.updateId, 10, 64);
+          } catch (err) {
+            configLogger().printf(
+              "Malformed update ID '%s': %v",
+              update.updateId,
+              err instanceof Error ? err.message : err,
+            );
+            throw err;
           }
-
-          const updatesForRv: LegacyUpdateItem[] = [];
-          let cursor: bigint | null = null;
-          for (;;) {
-            let page: LegacyUpdatesPage;
-            try {
-              page = await wired.getUpdatesByRunTimeVersionAndBranchName(
-                ctx,
-                app.id,
-                rv.runtimeVersion,
-                branch.branchName,
-                cursor,
-                100,
-              );
-            } catch (err) {
-              configLogger().printf(
-                "Error fetching updates for runtime version '%s' and branch '%s' of app '%s': %v",
-                rv.runtimeVersion,
-                branch.branchName,
-                app.id,
-                err instanceof Error ? err.message : err,
-              );
-              throw err;
-            }
-            updatesForRv.push(...page.items);
-            if (page.nextCursor === null) {
-              break;
-            }
-            try {
-              cursor = strconvParseInt(page.nextCursor, 10, 64);
-            } catch (err) {
-              throw new PortError(
-                sprintf(
-                  "malformed update cursor '%s': %v",
-                  page.nextCursor,
-                  err instanceof Error ? err.message : err,
-                ),
-                { causes: [err] },
-              );
-            }
-          }
-
-          for (const update of updatesForRv) {
-            let updateIdInt: bigint;
-            try {
-              updateIdInt = strconvParseInt(update.updateId, 10, 64);
-            } catch (err) {
-              configLogger().printf(
-                "Malformed update ID '%s': %v",
-                update.updateId,
-                err instanceof Error ? err.message : err,
-              );
-              throw err;
-            }
-            let updateType: number;
-            try {
-              updateType = await wired.getUpdateType(ctx, {
-                appId: app.id,
-                branch: branch.branchName,
-                runtimeVersion: rv.runtimeVersion,
-                updateId: update.updateId,
-              });
-            } catch (err) {
-              configLogger().printf(
-                "Error fetching update type for update '%s' of app '%s': %v",
-                update.updateId,
-                app.id,
-                err instanceof Error ? err.message : err,
-              );
-              throw err;
-            }
-
-            const messagePtr = update.message !== "" ? update.message : null;
-
-            const checkedAtTime = await wired.getUpdateCheckStatus(ctx, {
+          let updateType: number;
+          try {
+            updateType = await wired.getUpdateType(ctx, {
               appId: app.id,
               branch: branch.branchName,
               runtimeVersion: rv.runtimeVersion,
               updateId: update.updateId,
             });
+          } catch (err) {
+            configLogger().printf(
+              "Error fetching update type for update '%s' of app '%s': %v",
+              update.updateId,
+              app.id,
+              err instanceof Error ? err.message : err,
+            );
+            throw err;
+          }
 
-            try {
-              await qtx.migrateLegacyUpdate(
-                ctx,
-                new MigrateLegacyUpdateParams({
-                  id: updateIdInt,
-                  appId: toPgUUID(app.id),
-                  name: branch.branchName,
-                  version: rv.runtimeVersion,
-                  updateType,
-                  platform: update.platform,
-                  commitHash: update.commitHash,
-                  message: messagePtr,
-                  checkedAt: toTimestamptz(checkedAtTime),
-                  updateUuid: toPgUUID(update.updateUUID),
-                  createdAt: parseRfc3339ToTz(update.createdAt, "createdAt"),
-                }),
-              );
-            } catch (err) {
-              configLogger().printf(
-                "Error inserting update '%s' for app '%s': %v",
-                update.updateId,
-                app.id,
-                err instanceof Error ? err.message : err,
-              );
-              throw err;
-            }
+          const messagePtr = update.message !== "" ? update.message : null;
+
+          const checkedAtTime = await wired.getUpdateCheckStatus(ctx, {
+            appId: app.id,
+            branch: branch.branchName,
+            runtimeVersion: rv.runtimeVersion,
+            updateId: update.updateId,
+          });
+
+          try {
+            await qtx.migrateLegacyUpdate(
+              ctx,
+              new MigrateLegacyUpdateParams({
+                id: updateIdInt,
+                appId: toPgUUID(app.id),
+                name: branch.branchName,
+                version: rv.runtimeVersion,
+                updateType,
+                platform: update.platform,
+                commitHash: update.commitHash,
+                message: messagePtr,
+                checkedAt: toTimestamptz(checkedAtTime),
+                updateUuid: toPgUUID(update.updateUUID),
+                createdAt: parseRfc3339ToTz(update.createdAt, "createdAt"),
+              }),
+            );
+          } catch (err) {
+            configLogger().printf(
+              "Error inserting update '%s' for app '%s': %v",
+              update.updateId,
+              app.id,
+              err instanceof Error ? err.message : err,
+            );
+            throw err;
           }
         }
       }
+    }
 
-      let channels: LegacyChannelMapping[];
+    let channels: LegacyChannelMapping[];
+    try {
+      channels = await wired.getChannels(ctx, app.id);
+    } catch (err) {
+      configLogger().printf(
+        "Error fetching channels for app '%s': %v",
+        app.id,
+        err instanceof Error ? err.message : err,
+      );
+      throw err;
+    }
+
+    for (const channel of channels) {
+      // Resolve via the channel's own branch, not a
+      // branch->channel map: the bucket branch repository keeps
+      // only the first channel of each branch, so every further
+      // channel sharing that branch would migrate with a NULL
+      // branch_id and silently stop serving updates.
+      let branchIdPtr: bigint | null = null;
+      if (channel.branchName !== null) {
+        const id = branchNameToBranchId.get(channel.branchName);
+        if (id !== undefined) {
+          branchIdPtr = id;
+        }
+      }
+
       try {
-        channels = await wired.getChannels(ctx, app.id);
+        await qtx.migrateLegacyChannel(
+          ctx,
+          new MigrateLegacyChannelParams({
+            appId: toPgUUID(app.id),
+            branchId: branchIdPtr,
+            name: channel.releaseChannelName,
+          }),
+        );
       } catch (err) {
         configLogger().printf(
-          "Error fetching channels for app '%s': %v",
+          "Error inserting channel '%s' for app '%s': %v",
+          channel.releaseChannelName,
           app.id,
           err instanceof Error ? err.message : err,
         );
         throw err;
       }
-
-      for (const channel of channels) {
-        // Resolve via the channel's own branch, not a
-        // branch->channel map: the bucket branch repository keeps
-        // only the first channel of each branch, so every further
-        // channel sharing that branch would migrate with a NULL
-        // branch_id and silently stop serving updates.
-        let branchIdPtr: bigint | null = null;
-        if (channel.branchName !== null) {
-          const id = branchNameToBranchId.get(channel.branchName);
-          if (id !== undefined) {
-            branchIdPtr = id;
-          }
-        }
-
-        try {
-          await qtx.migrateLegacyChannel(
-            ctx,
-            new MigrateLegacyChannelParams({
-              appId: toPgUUID(app.id),
-              branchId: branchIdPtr,
-              name: channel.releaseChannelName,
-            }),
-          );
-        } catch (err) {
-          configLogger().printf(
-            "Error inserting channel '%s' for app '%s': %v",
-            channel.releaseChannelName,
-            app.id,
-            err instanceof Error ? err.message : err,
-          );
-          throw err;
-        }
-      }
     }
-  });
+  }
 
   configLogger().printf(
     "🎉 [DATABASE] Successfully migrated infrastructure from env/bucket to the database.",

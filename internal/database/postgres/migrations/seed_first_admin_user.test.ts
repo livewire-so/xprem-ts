@@ -73,6 +73,37 @@ test("TestResolveSeedAdminCredentialsEnforcesPasswordPolicy", () => {
   );
 });
 
+test("seed email matches Go mail.ParseAddress dot-atom domains", () => {
+  // Go parses the domain as dot-atom text, not a hostname:
+  // underscore and hyphen-edged labels and single-label domains
+  // are accepted exactly as mail.ParseAddress accepts them.
+  for (const email of [
+    "admin@acme_dev.com",
+    "admin@_acme.com",
+    "admin@acme_.com",
+    "admin@-acme-.com",
+    "admin@acme",
+    "admin@[127.0.0.1]",
+    '"ad min"@acme.com',
+  ]) {
+    setupEnv({ ADMIN_EMAIL: email, ADMIN_PASSWORD: "Sup3rSecret!" });
+    const [resolved] = resolveSeedAdminCredentials();
+    assert.equal(resolved, email.toLowerCase(), email);
+  }
+  for (const email of [
+    "admin@acme..com",
+    "admin@.acme.com",
+    "admin@acme.com.",
+    "admin@acme com",
+    "ad..min@acme.com",
+    "admin@acme,com",
+    "admin@[127.0.0.1",
+  ]) {
+    setupEnv({ ADMIN_EMAIL: email, ADMIN_PASSWORD: "Sup3rSecret!" });
+    assert.throws(() => resolveSeedAdminCredentials(), /not a plain email/, email);
+  }
+});
+
 test("TestResolveSeedAdminCredentialsNormalizesEmail", () => {
   setupEnv({
     ADMIN_EMAIL: "  Admin@Example.COM ",

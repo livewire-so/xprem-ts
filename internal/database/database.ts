@@ -25,6 +25,13 @@ import {
   type Executor,
 } from "./postgres/pgdb/runtime.ts";
 
+// Interface bridge: repositories branch on these two through the
+// database package surface (database.IsUniqueViolation's siblings
+// in Go), so they are re-exported here with identity intact — the
+// same DbError class and the same errNoRows singleton the
+// generated layer throws, never copies.
+export { DbError, errNoRows };
+
 // Context sentinels (Go context.Canceled / context.DeadlineExceeded)
 // for the database paths that branch on them.
 // TODO(port): move to a shared context module when one lands; the
@@ -38,23 +45,25 @@ export const errContextDeadlineExceeded = new PortError(
   { code: "DeadlineExceeded" },
 );
 
-// contextError maps an aborted signal to Go's ctx.Err() shape:
-// a TimeoutError reason is the deadline, anything else is caller
-// cancellation, and a custom reason is preserved as a cause
-// (context.Cause).
+// contextError maps an aborted signal to Go's ctx.Err(): the
+// sentinel itself, by identity, always. A timeout reason
+// (AbortSignal.timeout) or an abort carrying the deadline sentinel
+// is context.DeadlineExceeded; everything else — the default
+// AbortError, a custom cancel cause (context.WithCancelCause) — is
+// context.Canceled. The custom cause stays reachable as
+// signal.reason (Go's context.Cause); wrapping it into a fresh
+// error here would break the sentinel identity callers check with
+// errorsIs / ===, which is the whole point of a sentinel.
 export function contextError(signal: AbortSignal): PortError {
   const reason: unknown = signal.reason;
   if (
-    reason instanceof Error &&
-    reason.name === "TimeoutError"
+    reason === errContextDeadlineExceeded ||
+    (reason instanceof Error && reason.name === "TimeoutError") ||
+    (typeof reason === "object" &&
+      reason !== null &&
+      (reason as { name?: unknown }).name === "TimeoutError")
   ) {
     return errContextDeadlineExceeded;
-  }
-  if (reason instanceof Error && reason.name !== "AbortError") {
-    return new PortError(errContextCanceled.message, {
-      code: errContextCanceled.code,
-      causes: [reason],
-    });
   }
   return errContextCanceled;
 }

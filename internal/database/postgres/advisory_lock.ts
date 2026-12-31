@@ -17,7 +17,10 @@
 //     until release, for callers shaped like Go's (migration
 //     runner segments). A long holder therefore pins a transaction
 //     id for its duration; D-5 accepts that cost explicitly and
-//     forbids reaching for a session lock instead.
+//     forbids reaching for a session lock instead. The caller
+//     signal bounds acquisition only and is detached from the
+//     holding transaction once the lock is held, so a caller
+//     deadline cannot roll the lock back mid-hold.
 //
 // The two inline lock statements and the SET LOCAL are the D-5
 // mandated SQL, recorded as a divergence from the Go inline-SQL
@@ -47,6 +50,12 @@ export const healthSegmentSnapshotLockId = 745103624n; // health segment snapsho
 export const advisoryLockWaitTimeout = 300_000_000_000n;
 
 const lockTimeoutSql = "SET LOCAL lock_timeout = '5min'";
+// After acquisition the wait bound must not linger: SET LOCAL
+// otherwise caps every later lock wait in the guarded transaction
+// (row locks in a migration segment, say) at 5 minutes, a bound
+// Go's session lock never imposed on the work itself. DEFAULT
+// restores the session value for the rest of the transaction.
+const lockTimeoutResetSql = "SET LOCAL lock_timeout = DEFAULT";
 const blockingLockSql = "SELECT pg_advisory_xact_lock($1)";
 const tryLockSql = "SELECT pg_try_advisory_xact_lock($1)";
 
@@ -76,8 +85,13 @@ async function takeBlockingLock(
   ctx: AbortSignal,
   lockId: bigint,
 ): Promise<void> {
-  await tx.query(lockTimeoutSql, [], ctx);
-  await tx.query(blockingLockSql, [lockId.toString()], ctx);
+  // The 5-minute bound covers the wait only; the reset runs under
+  // the caller's signal alone, so a lock granted just inside the
+  // bound is not lost to the bound expiring on the reset query.
+  const waitCtx = lockSignal(ctx);
+  await tx.query(lockTimeoutSql, [], waitCtx);
+  await tx.query(blockingLockSql, [lockId.toString()], waitCtx);
+  await tx.query(lockTimeoutResetSql, [], ctx);
 }
 
 async function takeTryLock(
@@ -114,12 +128,14 @@ export async function withAdvisoryLock<T>(
     );
   }
   let entered = false;
+  let acquired = false;
   let fnFailed = false;
   try {
     return await db.transaction(
       async (tx) => {
         entered = true;
-        await takeBlockingLock(tx, lockSignal(ctx), lockId);
+        await takeBlockingLock(tx, ctx, lockId);
+        acquired = true;
         try {
           return await fn(tx);
         } catch (err) {
@@ -130,7 +146,12 @@ export async function withAdvisoryLock<T>(
       { signal: ctx },
     );
   } catch (err) {
-    if (fnFailed) {
+    // Phase decides the wording: only a failure before the lock is
+    // held is an acquire failure. fn's own error and a commit
+    // failure after fn succeeded propagate unwrapped — reporting
+    // either as "failed to acquire" would send the operator
+    // debugging lock contention that never happened.
+    if (fnFailed || acquired) {
       throw err;
     }
     if (!entered) {
@@ -176,7 +197,9 @@ export async function withTryAdvisoryLock(
       { signal: ctx },
     );
   } catch (err) {
-    if (fnFailed) {
+    // Same phase rule as withAdvisoryLock: fn's error and a commit
+    // failure after the lock was held are not "taking" failures.
+    if (fnFailed || held) {
       throw err;
     }
     if (!entered) {
@@ -195,6 +218,16 @@ export async function withTryAdvisoryLock(
 // transaction stays open until release commits it. release is
 // idempotent and resolves after the transaction ends; a commit
 // failure rejects.
+//
+// Signal separation: the caller signal bounds acquisition only.
+// The holding transaction gets an internal signal that forwards a
+// caller abort while acquisition is still in flight (so a stuck
+// pool checkout or lock wait stays cancellable) and detaches the
+// moment the lock is held. Passing the caller signal straight
+// through would let a caller deadline — pgtest's 5-minute
+// acquisition timeout is the concrete case — fire mid-hold and
+// roll the lock transaction back under the guarded work, silently
+// releasing the lock while the caller still believes it holds it.
 function holdLockTransaction(
   ctx: AbortSignal,
   db: Executor,
@@ -215,6 +248,22 @@ function holdLockTransaction(
     acquiredResolve = resolve;
     acquiredReject = reject;
   });
+  const holdController = new AbortController();
+  let acquisitionSettled = false;
+  const forwardAbort = (): void => {
+    if (!acquisitionSettled) {
+      holdController.abort(ctx.reason);
+    }
+  };
+  if (ctx.aborted) {
+    forwardAbort();
+  } else {
+    ctx.addEventListener("abort", forwardAbort, { once: true });
+  }
+  const detachCallerSignal = (): void => {
+    acquisitionSettled = true;
+    ctx.removeEventListener("abort", forwardAbort);
+  };
   const transaction = db.transaction(
     async (tx) => {
       entered = true;
@@ -222,15 +271,17 @@ function holdLockTransaction(
       try {
         held = await take(tx);
       } catch (err) {
+        detachCallerSignal();
         acquiredReject(err);
         throw err;
       }
+      detachCallerSignal();
       acquiredResolve(held);
       if (held) {
         await hold;
       }
     },
-    { signal: ctx },
+    { signal: holdController.signal },
   );
   // The transaction promise is observed through release(); this
   // catch only prevents an unhandled rejection before release is
@@ -269,7 +320,7 @@ export async function acquireAdvisoryLock(
     );
   }
   const held = holdLockTransaction(ctx, db, async (tx) => {
-    await takeBlockingLock(tx, lockSignal(ctx), lockId);
+    await takeBlockingLock(tx, ctx, lockId);
     return true;
   });
   try {

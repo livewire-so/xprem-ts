@@ -61,10 +61,14 @@ export async function upBackfillUpdateAssetMapping(
   ctx: AbortSignal,
   _db: Executor,
 ): Promise<void> {
-  // Only the composition root injects the engine; tests run
-  // migrations without it and have no imported rows.
+  // Fail closed without the engine: returning quietly would let
+  // the runner record this migration applied while every mapping
+  // stays uncopied, with no later run ever retrying. Whether rows
+  // need copying is exactly what cannot be known without it.
   if (dbEngine === null) {
-    return;
+    throw new PortError(
+      "backfill update asset mapping: no database engine is injected (setEngine)",
+    );
   }
   // No transaction: each mapping is committed as soon as it is
   // copied, so an interrupted boot resumes from the updates still
@@ -72,7 +76,7 @@ export async function upBackfillUpdateAssetMapping(
   const queries = dbEngine.queries;
   // types.NormalUpdate is update_type 0.
   const rows = await queries.listUpdatesWithoutAssetMapping(ctx, 0);
-  if (rows === null || rows.length === 0) {
+  if (rows.length === 0) {
     return;
   }
   if (deps === null) {
@@ -133,8 +137,9 @@ export async function upBackfillUpdateAssetMapping(
     if (mapping === null) {
       continue;
     }
+    let tag;
     try {
-      await queries.setUpdateAssetMapping(
+      tag = await queries.setUpdateAssetMapping(
         ctx,
         new SetUpdateAssetMappingParams({
           id: row.id,
@@ -152,6 +157,20 @@ export async function upBackfillUpdateAssetMapping(
           err instanceof Error ? err.message : err,
         ),
         { causes: [err] },
+      );
+    }
+    if (tag.rowsAffected() !== 1n) {
+      // The row vanished or stopped matching between listing and
+      // storing. Counting it copied would record the migration
+      // applied over a mapping that never landed; abort so the
+      // next boot retries from the rows still missing one.
+      throw new PortError(
+        sprintf(
+          "storing the asset mapping of update %s (app %s) affected %d rows, want 1",
+          update.updateId,
+          update.appId,
+          tag.rowsAffected(),
+        ),
       );
     }
     copied++;

@@ -411,7 +411,7 @@ export class Queries {
   adoptionBreakdown(
     ctx: AbortSignal,
     appId: string | null,
-  ): Promise<AdoptionBreakdownRow[] | null> {
+  ): Promise<AdoptionBreakdownRow[]> {
     return adoptionBreakdown(this.db, ctx, appId);
   }
 
@@ -473,7 +473,7 @@ export class Queries {
 
   countGrantsPerUser(
     ctx: AbortSignal,
-  ): Promise<CountGrantsPerUserRow[] | null> {
+  ): Promise<CountGrantsPerUserRow[]> {
     return countGrantsPerUser(this.db, ctx);
   }
 
@@ -617,7 +617,7 @@ export class Queries {
   devicesOnUpdateByIds(
     ctx: AbortSignal,
     arg: DevicesOnUpdateByIDsParams,
-  ): Promise<DevicesOnUpdateByIDsRow[] | null> {
+  ): Promise<DevicesOnUpdateByIDsRow[]> {
     return devicesOnUpdateByIds(this.db, ctx, arg);
   }
 
@@ -651,21 +651,21 @@ export class Queries {
   getActiveRolloutUpdates(
     ctx: AbortSignal,
     arg: GetActiveRolloutUpdatesParams,
-  ): Promise<GetActiveRolloutUpdatesRow[] | null> {
+  ): Promise<GetActiveRolloutUpdatesRow[]> {
     return getActiveRolloutUpdates(this.db, ctx, arg);
   }
 
   getApiKeyAccess(
     ctx: AbortSignal,
     id: bigint,
-  ): Promise<GetApiKeyAccessRow[] | null> {
+  ): Promise<GetApiKeyAccessRow[]> {
     return getApiKeyAccess(this.db, ctx, id);
   }
 
   getApiKeyAccessByAppId(
     ctx: AbortSignal,
     appId: string | null,
-  ): Promise<GetApiKeyAccessByAppIDRow[] | null> {
+  ): Promise<GetApiKeyAccessByAppIDRow[]> {
     return getApiKeyAccessByAppId(this.db, ctx, appId);
   }
 
@@ -679,7 +679,7 @@ export class Queries {
   getApiKeysMetadataByAppId(
     ctx: AbortSignal,
     appId: string | null,
-  ): Promise<GetApiKeysMetadataByAppIDRow[] | null> {
+  ): Promise<GetApiKeysMetadataByAppIDRow[]> {
     return getApiKeysMetadataByAppId(this.db, ctx, appId);
   }
 
@@ -692,7 +692,7 @@ export class Queries {
 
   getApps(
     ctx: AbortSignal,
-  ): Promise<GetAppsRow[] | null> {
+  ): Promise<GetAppsRow[]> {
     return getApps(this.db, ctx);
   }
 
@@ -712,7 +712,7 @@ export class Queries {
   getBlobsByHashes(
     ctx: AbortSignal,
     arg: GetBlobsByHashesParams,
-  ): Promise<Blob[] | null> {
+  ): Promise<Blob[]> {
     return getBlobsByHashes(this.db, ctx, arg);
   }
 
@@ -726,14 +726,14 @@ export class Queries {
   getBranchesByAppId(
     ctx: AbortSignal,
     appId: string | null,
-  ): Promise<GetBranchesByAppIDRow[] | null> {
+  ): Promise<GetBranchesByAppIDRow[]> {
     return getBranchesByAppId(this.db, ctx, appId);
   }
 
   getBundlePatchesByTarget(
     ctx: AbortSignal,
     arg: GetBundlePatchesByTargetParams,
-  ): Promise<GetBundlePatchesByTargetRow[] | null> {
+  ): Promise<GetBundlePatchesByTargetRow[]> {
     return getBundlePatchesByTarget(this.db, ctx, arg);
   }
 
@@ -754,7 +754,7 @@ export class Queries {
   getChannelNamesByBranchName(
     ctx: AbortSignal,
     arg: GetChannelNamesByBranchNameParams,
-  ): Promise<(string)[] | null> {
+  ): Promise<(string)[]> {
     return getChannelNamesByBranchName(this.db, ctx, arg);
   }
 
@@ -768,14 +768,14 @@ export class Queries {
   getChannelRolloutsByBranch(
     ctx: AbortSignal,
     arg: GetChannelRolloutsByBranchParams,
-  ): Promise<(string)[] | null> {
+  ): Promise<(string)[]> {
     return getChannelRolloutsByBranch(this.db, ctx, arg);
   }
 
   getChannelsByAppId(
     ctx: AbortSignal,
     appId: string | null,
-  ): Promise<GetChannelsByAppIDRow[] | null> {
+  ): Promise<GetChannelsByAppIDRow[]> {
     return getChannelsByAppId(this.db, ctx, appId);
   }
 
@@ -823,7 +823,7 @@ export class Queries {
   getPublishGroupsPage(
     ctx: AbortSignal,
     arg: GetPublishGroupsPageParams,
-  ): Promise<GetPublishGroupsPageRow[] | null> {
+  ): Promise<GetPublishGroupsPageRow[]> {
     return getPublishGroupsPage(this.db, ctx, arg);
   }
 
@@ -844,7 +844,7 @@ export class Queries {
   getRuntimeVersionsWithUpdateCount(
     ctx: AbortSignal,
     arg: GetRuntimeVersionsWithUpdateCountParams,
-  ): Promise<GetRuntimeVersionsWithUpdateCountRow[] | null> {
+  ): Promise<GetRuntimeVersionsWithUpdateCountRow[]> {
     return getRuntimeVersionsWithUpdateCount(this.db, ctx, arg);
   }
 
@@ -863,7 +863,7 @@ export class Queries {
   getSurfableBranches(
     ctx: AbortSignal,
     arg: GetSurfableBranchesParams,
-  ): Promise<GetSurfableBranchesRow[] | null> {
+  ): Promise<GetSurfableBranchesRow[]> {
     return getSurfableBranches(this.db, ctx, arg);
   }
 
@@ -898,7 +898,7 @@ export class Queries {
   getUpdateFeed(
     ctx: AbortSignal,
     arg: GetUpdateFeedParams,
-  ): Promise<GetUpdateFeedRow[] | null> {
+  ): Promise<GetUpdateFeedRow[]> {
     return getUpdateFeed(this.db, ctx, arg);
   }
 
@@ -947,28 +947,28 @@ export class Queries {
   getUpdatesByByBranchNameAndRuntimeVersion(
     ctx: AbortSignal,
     arg: GetUpdatesByByBranchNameAndRuntimeVersionParams,
-  ): Promise<GetUpdatesByByBranchNameAndRuntimeVersionRow[] | null> {
+  ): Promise<GetUpdatesByByBranchNameAndRuntimeVersionRow[]> {
     return getUpdatesByByBranchNameAndRuntimeVersion(this.db, ctx, arg);
   }
 
   getUpdatesByPublishGroup(
     ctx: AbortSignal,
     arg: GetUpdatesByPublishGroupParams,
-  ): Promise<GetUpdatesByPublishGroupRow[] | null> {
+  ): Promise<GetUpdatesByPublishGroupRow[]> {
     return getUpdatesByPublishGroup(this.db, ctx, arg);
   }
 
   getUpdatesMetadataByBranchName(
     ctx: AbortSignal,
     arg: GetUpdatesMetadataByBranchNameParams,
-  ): Promise<GetUpdatesMetadataByBranchNameRow[] | null> {
+  ): Promise<GetUpdatesMetadataByBranchNameRow[]> {
     return getUpdatesMetadataByBranchName(this.db, ctx, arg);
   }
 
   getUpdatesPageByBranchNameAndRuntimeVersion(
     ctx: AbortSignal,
     arg: GetUpdatesPageByBranchNameAndRuntimeVersionParams,
-  ): Promise<GetUpdatesPageByBranchNameAndRuntimeVersionRow[] | null> {
+  ): Promise<GetUpdatesPageByBranchNameAndRuntimeVersionRow[]> {
     return getUpdatesPageByBranchNameAndRuntimeVersion(this.db, ctx, arg);
   }
 
@@ -1002,7 +1002,7 @@ export class Queries {
 
   getUsers(
     ctx: AbortSignal,
-  ): Promise<GetUsersRow[] | null> {
+  ): Promise<GetUsersRow[]> {
     return getUsers(this.db, ctx);
   }
 
@@ -1163,110 +1163,110 @@ export class Queries {
   listAccessibleAppIds(
     ctx: AbortSignal,
     userId: string | null,
-  ): Promise<(string | null)[] | null> {
+  ): Promise<(string | null)[]> {
     return listAccessibleAppIds(this.db, ctx, userId);
   }
 
   listAuditLogEvents(
     ctx: AbortSignal,
     arg: ListAuditLogEventsParams,
-  ): Promise<AuditLogEvent[] | null> {
+  ): Promise<AuditLogEvent[]> {
     return listAuditLogEvents(this.db, ctx, arg);
   }
 
   listAuditLogEventsAfter(
     ctx: AbortSignal,
     arg: ListAuditLogEventsAfterParams,
-  ): Promise<AuditLogEvent[] | null> {
+  ): Promise<AuditLogEvent[]> {
     return listAuditLogEventsAfter(this.db, ctx, arg);
   }
 
   listCurrentUpdateHealthSnapshots(
     ctx: AbortSignal,
-  ): Promise<ListCurrentUpdateHealthSnapshotsRow[] | null> {
+  ): Promise<ListCurrentUpdateHealthSnapshotsRow[]> {
     return listCurrentUpdateHealthSnapshots(this.db, ctx);
   }
 
   listDeviceHealthOutbox(
     ctx: AbortSignal,
     limit: number,
-  ): Promise<ListDeviceHealthOutboxRow[] | null> {
+  ): Promise<ListDeviceHealthOutboxRow[]> {
     return listDeviceHealthOutbox(this.db, ctx, limit);
   }
 
   listDevices(
     ctx: AbortSignal,
     arg: ListDevicesParams,
-  ): Promise<DeviceIdentity[] | null> {
+  ): Promise<DeviceIdentity[]> {
     return listDevices(this.db, ctx, arg);
   }
 
   listIdentitySchemaKeys(
     ctx: AbortSignal,
     appId: string | null,
-  ): Promise<IdentitySchema[] | null> {
+  ): Promise<IdentitySchema[]> {
     return listIdentitySchemaKeys(this.db, ctx, appId);
   }
 
   listObserveChannelAdoption(
     ctx: AbortSignal,
     arg: ListObserveChannelAdoptionParams,
-  ): Promise<ListObserveChannelAdoptionRow[] | null> {
+  ): Promise<ListObserveChannelAdoptionRow[]> {
     return listObserveChannelAdoption(this.db, ctx, arg);
   }
 
   listObserveCohortDeviceIds(
     ctx: AbortSignal,
     arg: ListObserveCohortDeviceIDsParams,
-  ): Promise<(string | null)[] | null> {
+  ): Promise<(string | null)[]> {
     return listObserveCohortDeviceIds(this.db, ctx, arg);
   }
 
   listObserveFleetFacets(
     ctx: AbortSignal,
     arg: ListObserveFleetFacetsParams,
-  ): Promise<ListObserveFleetFacetsRow[] | null> {
+  ): Promise<ListObserveFleetFacetsRow[]> {
     return listObserveFleetFacets(this.db, ctx, arg);
   }
 
   listObserveLocations(
     ctx: AbortSignal,
     arg: ListObserveLocationsParams,
-  ): Promise<ListObserveLocationsRow[] | null> {
+  ): Promise<ListObserveLocationsRow[]> {
     return listObserveLocations(this.db, ctx, arg);
   }
 
   listObserveUpdateUUIdsByPublishGroup(
     ctx: AbortSignal,
     arg: ListObserveUpdateUUIDsByPublishGroupParams,
-  ): Promise<(string | null)[] | null> {
+  ): Promise<(string | null)[]> {
     return listObserveUpdateUUIdsByPublishGroup(this.db, ctx, arg);
   }
 
   listRoles(
     ctx: AbortSignal,
-  ): Promise<Role[] | null> {
+  ): Promise<Role[]> {
     return listRoles(this.db, ctx);
   }
 
   listUpdateHealthStateDeltas(
     ctx: AbortSignal,
     arg: ListUpdateHealthStateDeltasParams,
-  ): Promise<ListUpdateHealthStateDeltasRow[] | null> {
+  ): Promise<ListUpdateHealthStateDeltasRow[]> {
     return listUpdateHealthStateDeltas(this.db, ctx, arg);
   }
 
   listUpdatesWithoutAssetMapping(
     ctx: AbortSignal,
     updateType: number,
-  ): Promise<ListUpdatesWithoutAssetMappingRow[] | null> {
+  ): Promise<ListUpdatesWithoutAssetMappingRow[]> {
     return listUpdatesWithoutAssetMapping(this.db, ctx, updateType);
   }
 
   listUserAppGrants(
     ctx: AbortSignal,
     userId: string | null,
-  ): Promise<ListUserAppGrantsRow[] | null> {
+  ): Promise<ListUserAppGrantsRow[]> {
     return listUserAppGrants(this.db, ctx, userId);
   }
 
@@ -1399,7 +1399,7 @@ export class Queries {
   searchIdentityValues(
     ctx: AbortSignal,
     arg: SearchIdentityValuesParams,
-  ): Promise<SearchIdentityValuesRow[] | null> {
+  ): Promise<SearchIdentityValuesRow[]> {
     return searchIdentityValues(this.db, ctx, arg);
   }
 
@@ -1448,7 +1448,7 @@ export class Queries {
   topIdentityValues(
     ctx: AbortSignal,
     arg: TopIdentityValuesParams,
-  ): Promise<TopIdentityValuesRow[] | null> {
+  ): Promise<TopIdentityValuesRow[]> {
     return topIdentityValues(this.db, ctx, arg);
   }
 
@@ -1532,7 +1532,7 @@ export class Queries {
   updateFailureBreakdownByIds(
     ctx: AbortSignal,
     arg: UpdateFailureBreakdownByIDsParams,
-  ): Promise<UpdateFailureBreakdownByIDsRow[] | null> {
+  ): Promise<UpdateFailureBreakdownByIDsRow[]> {
     return updateFailureBreakdownByIds(this.db, ctx, arg);
   }
 
@@ -1616,7 +1616,7 @@ export class Queries {
   getLatestUpdateFeed(
     ctx: AbortSignal,
     arg: GetLatestUpdateFeedParams,
-  ): Promise<GetLatestUpdateFeedRow[] | null> {
+  ): Promise<GetLatestUpdateFeedRow[]> {
     return getLatestUpdateFeed(this.db, ctx, arg);
   }
 }

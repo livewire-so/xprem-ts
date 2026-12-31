@@ -112,7 +112,12 @@ export async function runSerialized(
   }
 
   try {
-    const ctx = AbortSignal.timeout(
+    // The 5-minute bound covers acquisition only. Once
+    // tryAdvisoryLock holds the lock it detaches this signal from
+    // the holding transaction (advisory_lock.ts signal
+    // separation), so the timeout firing during the test run
+    // cannot roll the lock back under the tests.
+    const acquireCtx = AbortSignal.timeout(
       Number(packageLockTimeout / 1_000_000n),
     );
     const held: { release: (() => Promise<void>) | null } = {
@@ -120,7 +125,7 @@ export async function runSerialized(
     };
     try {
       await waitForPackageLock(
-        ctx,
+        acquireCtx,
         packageLockRetryInterval,
         async (attemptCtx) => {
           const [releaseLock, locked] = await tryAdvisoryLock(

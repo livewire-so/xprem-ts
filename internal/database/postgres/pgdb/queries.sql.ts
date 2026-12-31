@@ -3,6 +3,9 @@
 // Inputs: internal/database/postgres/queries/*.sql (inventory) and
 // the sqlc-generated Go layer in this directory (executed SQL,
 // inferred types, Scan order). Runtime semantics live in runtime.ts.
+// Source body hash: internal/database/postgres/queries/queries.sql
+// sha256:ae23d6f6b08cb5073ae77aee51e96275bc8e12028a4fc3e579365883a736a026
+
 import {
   CommandTag,
   decodeBool,
@@ -101,11 +104,8 @@ export class AdoptionBreakdownRow {
 export async function adoptionBreakdown(
   db: Executor,
   ctx: AbortSignal, appId: string | null,
-): Promise<AdoptionBreakdownRow[] | null> {
+): Promise<AdoptionBreakdownRow[]> {
   const result = await db.query(adoptionBreakdownSql, [encodeUuid(appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new AdoptionBreakdownRow({ currentUpdateId: decodeUuid(row[0]), deviceCount: decodeInt64(row[1]) }));
 }
 
@@ -322,11 +322,8 @@ export class CountGrantsPerUserRow {
 export async function countGrantsPerUser(
   db: Executor,
   ctx: AbortSignal,
-): Promise<CountGrantsPerUserRow[] | null> {
+): Promise<CountGrantsPerUserRow[]> {
   const result = await db.query(countGrantsPerUserSql, [], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new CountGrantsPerUserRow({ userId: decodeUuid(row[0]), grantCount: decodeInt64(row[1]) }));
 }
 
@@ -713,11 +710,8 @@ export class DevicesOnUpdateByIDsRow {
 export async function devicesOnUpdateByIds(
   db: Executor,
   ctx: AbortSignal, arg: DevicesOnUpdateByIDsParams,
-): Promise<DevicesOnUpdateByIDsRow[] | null> {
+): Promise<DevicesOnUpdateByIDsRow[]> {
   const result = await db.query(devicesOnUpdateByIDsSql, [encodeUuid(arg.appId), encodeUuidArray(arg.updateIds)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new DevicesOnUpdateByIDsRow({ updateUuid: decodeUuid(row[0]), deviceCount: decodeInt64(row[1]) }));
 }
 
@@ -832,11 +826,8 @@ export class GetActiveRolloutUpdatesRow {
 export async function getActiveRolloutUpdates(
   db: Executor,
   ctx: AbortSignal, arg: GetActiveRolloutUpdatesParams,
-): Promise<GetActiveRolloutUpdatesRow[] | null> {
+): Promise<GetActiveRolloutUpdatesRow[]> {
   const result = await db.query(getActiveRolloutUpdatesSql, [encodeUuid(arg.appId), encodeString(arg.name), encodeString(arg.version)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetActiveRolloutUpdatesRow({ id: decodeInt64(row[0]), platform: decodeString(row[1]), rolloutPercentage: decodeNullableInt32(row[2]), controlUpdateId: decodeNullableInt64(row[3]), createdAt: decodeTimestamptz(row[4]) }));
 }
 
@@ -868,11 +859,8 @@ export class GetApiKeyAccessRow {
 export async function getApiKeyAccess(
   db: Executor,
   ctx: AbortSignal, id: bigint,
-): Promise<GetApiKeyAccessRow[] | null> {
+): Promise<GetApiKeyAccessRow[]> {
   const result = await db.query(getApiKeyAccessSql, [encodeInt64(id)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetApiKeyAccessRow({ allowedIps: decodePrefixArray(row[0]), pattern: decodeNullableString(row[1]), actions: decodeStringArray(row[2]) }));
 }
 
@@ -894,11 +882,8 @@ export class GetApiKeyAccessByAppIDRow {
 export async function getApiKeyAccessByAppId(
   db: Executor,
   ctx: AbortSignal, appId: string | null,
-): Promise<GetApiKeyAccessByAppIDRow[] | null> {
+): Promise<GetApiKeyAccessByAppIDRow[]> {
   const result = await db.query(getApiKeyAccessByAppIDSql, [encodeUuid(appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetApiKeyAccessByAppIDRow({ id: decodeInt64(row[0]), allowedIps: decodePrefixArray(row[1]), pattern: decodeNullableString(row[2]), actions: decodeStringArray(row[3]) }));
 }
 
@@ -943,11 +928,8 @@ export class GetApiKeysMetadataByAppIDRow {
 export async function getApiKeysMetadataByAppId(
   db: Executor,
   ctx: AbortSignal, appId: string | null,
-): Promise<GetApiKeysMetadataByAppIDRow[] | null> {
+): Promise<GetApiKeysMetadataByAppIDRow[]> {
   const result = await db.query(getApiKeysMetadataByAppIDSql, [encodeUuid(appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetApiKeysMetadataByAppIDRow({ id: decodeInt64(row[0]), name: decodeString(row[1]), hint: decodeString(row[2]), createdAt: decodeTimestamptz(row[3]), lastUsedAt: decodeTimestamptz(row[4]) }));
 }
 
@@ -979,11 +961,8 @@ export class GetAppsRow {
 export async function getApps(
   db: Executor,
   ctx: AbortSignal,
-): Promise<GetAppsRow[] | null> {
+): Promise<GetAppsRow[]> {
   const result = await db.query(getAppsSql, [], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetAppsRow({ id: decodeUuid(row[0]), name: decodeString(row[1]) }));
 }
 
@@ -1038,11 +1017,8 @@ export class GetBlobsByHashesParams {
 export async function getBlobsByHashes(
   db: Executor,
   ctx: AbortSignal, arg: GetBlobsByHashesParams,
-): Promise<Blob[] | null> {
+): Promise<Blob[]> {
   const result = await db.query(getBlobsByHashesSql, [encodeUuid(arg.appId), encodeStringArray(arg.hashes)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new Blob({ appId: decodeUuid(row[0]), hash: decodeString(row[1]), size: decodeInt64(row[2]), contentType: decodeString(row[3]), createdAt: decodeTimestamptz(row[4]) }));
 }
 
@@ -1091,11 +1067,8 @@ export class GetBranchesByAppIDRow {
 export async function getBranchesByAppId(
   db: Executor,
   ctx: AbortSignal, appId: string | null,
-): Promise<GetBranchesByAppIDRow[] | null> {
+): Promise<GetBranchesByAppIDRow[]> {
   const result = await db.query(getBranchesByAppIDSql, [encodeUuid(appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetBranchesByAppIDRow({ id: decodeInt64(row[0]), appId: decodeUuid(row[1]), name: decodeString(row[2]), createdAt: decodeTimestamptz(row[3]), protected: decodeBool(row[4]), channelName: decodeNullableString(row[5]), currentRuntimeVersion: decodeNullableString(row[6]), currentCommitHash: decodeNullableString(row[7]), currentUpdateCreatedAt: decodeTimestamptz(row[8]), currentRolloutPercentage: decodeNullableInt32(row[9]) }));
 }
 
@@ -1134,11 +1107,8 @@ export class GetBundlePatchesByTargetRow {
 export async function getBundlePatchesByTarget(
   db: Executor,
   ctx: AbortSignal, arg: GetBundlePatchesByTargetParams,
-): Promise<GetBundlePatchesByTargetRow[] | null> {
+): Promise<GetBundlePatchesByTargetRow[]> {
   const result = await db.query(getBundlePatchesByTargetSql, [encodeUuid(arg.appId), encodeString(arg.branchName), encodeInt64(arg.targetUpdateId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetBundlePatchesByTargetRow({ targetUpdateId: decodeInt64(row[0]), targetUpdateUuid: decodeUuid(row[1]), sourceUpdateId: decodeInt64(row[2]), sourceUpdateUuid: decodeUuid(row[3]), sourceCommitHash: decodeString(row[4]), sourceMessage: decodeNullableString(row[5]), sourceCreatedAt: decodeTimestamptz(row[6]), status: decodeString(row[7]), reason: decodeNullableString(row[8]), patchSize: decodeNullableInt64(row[9]), fullDownloadSize: decodeNullableInt64(row[10]), attempts: decodeInt32(row[11]), updatedAt: decodeTimestamptz(row[12]) }));
 }
 
@@ -1225,11 +1195,8 @@ export class GetChannelNamesByBranchNameParams {
 export async function getChannelNamesByBranchName(
   db: Executor,
   ctx: AbortSignal, arg: GetChannelNamesByBranchNameParams,
-): Promise<(string)[] | null> {
+): Promise<(string)[]> {
   const result = await db.query(getChannelNamesByBranchNameSql, [encodeString(arg.name), encodeUuid(arg.appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => decodeString(row[0]));
 }
 
@@ -1287,11 +1254,8 @@ export class GetChannelRolloutsByBranchParams {
 export async function getChannelRolloutsByBranch(
   db: Executor,
   ctx: AbortSignal, arg: GetChannelRolloutsByBranchParams,
-): Promise<(string)[] | null> {
+): Promise<(string)[]> {
   const result = await db.query(getChannelRolloutsByBranchSql, [encodeUuid(arg.appId), encodeString(arg.name)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => decodeString(row[0]));
 }
 
@@ -1328,11 +1292,8 @@ export class GetChannelsByAppIDRow {
 export async function getChannelsByAppId(
   db: Executor,
   ctx: AbortSignal, appId: string | null,
-): Promise<GetChannelsByAppIDRow[] | null> {
+): Promise<GetChannelsByAppIDRow[]> {
   const result = await db.query(getChannelsByAppIDSql, [encodeUuid(appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetChannelsByAppIDRow({ id: decodeInt64(row[0]), appId: decodeUuid(row[1]), branchId: decodeNullableInt64(row[2]), name: decodeString(row[3]), createdAt: decodeTimestamptz(row[4]), branchSurfingEnabled: decodeBool(row[5]), branchSurfingPattern: decodeString(row[6]), branchName: decodeNullableString(row[7]), rolloutId: decodeUuid(row[8]), rolloutBranchName: decodeNullableString(row[9]), rolloutPercentage: decodeNullableInt32(row[10]), rolloutCreatedAt: decodeTimestamptz(row[11]), rolloutUpdatedAt: decodeTimestamptz(row[12]), branchCurrentRuntimeVersion: decodeNullableString(row[13]), branchCurrentCommitHash: decodeNullableString(row[14]), branchCurrentUpdateCreatedAt: decodeTimestamptz(row[15]), branchCurrentRolloutPercentage: decodeNullableInt32(row[16]), rolloutBranchCurrentRuntimeVersion: decodeNullableString(row[17]), rolloutBranchCurrentCommitHash: decodeNullableString(row[18]), rolloutBranchCurrentUpdateCreatedAt: decodeTimestamptz(row[19]), rolloutBranchCurrentRolloutPercentage: decodeNullableInt32(row[20]) }));
 }
 
@@ -1535,11 +1496,8 @@ export class GetPublishGroupsPageRow {
 export async function getPublishGroupsPage(
   db: Executor,
   ctx: AbortSignal, arg: GetPublishGroupsPageParams,
-): Promise<GetPublishGroupsPageRow[] | null> {
+): Promise<GetPublishGroupsPageRow[]> {
   const result = await db.query(getPublishGroupsPageSql, [encodeUuid(arg.appId), encodeString(arg.branchName), encodeString(arg.runtimeVersion), encodeNullableInt64(arg.beforeId), encodeInt32(arg.rowLimit)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetPublishGroupsPageRow({ publishGroup: decodeUuid(row[0]), newestId: decodeInt64(row[1]), id: decodeInt64(row[2]), createdAt: decodeTimestamptz(row[3]), platform: decodeString(row[4]), commitHash: decodeString(row[5]), message: decodeNullableString(row[6]) }));
 }
 
@@ -1628,11 +1586,8 @@ export class GetRuntimeVersionsWithUpdateCountRow {
 export async function getRuntimeVersionsWithUpdateCount(
   db: Executor,
   ctx: AbortSignal, arg: GetRuntimeVersionsWithUpdateCountParams,
-): Promise<GetRuntimeVersionsWithUpdateCountRow[] | null> {
+): Promise<GetRuntimeVersionsWithUpdateCountRow[]> {
   const result = await db.query(getRuntimeVersionsWithUpdateCountSql, [encodeUuid(arg.appId), encodeString(arg.name)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetRuntimeVersionsWithUpdateCountRow({ id: decodeInt64(row[0]), version: decodeString(row[1]), createdAt: decodeTimestamptz(row[2]), updatedAt: decodeTimestamptz(row[3]), updateCount: decodeInt64(row[4]), rolloutPercentage: decodeUnknown(row[5]) }));
 }
 
@@ -1694,11 +1649,8 @@ export class GetSurfableBranchesRow {
 export async function getSurfableBranches(
   db: Executor,
   ctx: AbortSignal, arg: GetSurfableBranchesParams,
-): Promise<GetSurfableBranchesRow[] | null> {
+): Promise<GetSurfableBranchesRow[]> {
   const result = await db.query(getSurfableBranchesSql, [encodeUuid(arg.appId), encodeString(arg.version), encodeString(arg.platform)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetSurfableBranchesRow({ branchName: decodeString(row[0]), lastUpdateAt: decodeTimestamptz(row[1]) }));
 }
 
@@ -1892,11 +1844,8 @@ export class GetUpdateFeedRow {
 export async function getUpdateFeed(
   db: Executor,
   ctx: AbortSignal, arg: GetUpdateFeedParams,
-): Promise<GetUpdateFeedRow[] | null> {
+): Promise<GetUpdateFeedRow[]> {
   const result = await db.query(getUpdateFeedSql, [encodeUuid(arg.appId), encodeString(arg.branch), encodeString(arg.runtimeVersion), encodeString(arg.platform), encodeString(arg.updateUuid), encodeString(arg.publishGroup), encodeString(arg.commitHash), encodeTimestamptz(arg.createdFrom), encodeTimestamptz(arg.createdTo), encodeBool(arg.hasCursor), encodeTimestamptz(arg.cursorCreatedAt), encodeInt64(arg.cursorBranchId), encodeInt64(arg.cursorUpdateId), encodeInt32(arg.rowLimit)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetUpdateFeedRow({ id: decodeInt64(row[0]), updateUuid: decodeUuid(row[1]), updateType: decodeInt32(row[2]), createdAt: decodeTimestamptz(row[3]), commitHash: decodeString(row[4]), platform: decodeString(row[5]), message: decodeNullableString(row[6]), rolloutPercentage: decodeNullableInt32(row[7]), controlUpdateId: decodeNullableInt64(row[8]), publishGroup: decodeUuid(row[9]), branchId: decodeInt64(row[10]), branchName: decodeString(row[11]), runtimeVersion: decodeString(row[12]) }));
 }
 
@@ -2130,11 +2079,8 @@ export class GetUpdatesByByBranchNameAndRuntimeVersionRow {
 export async function getUpdatesByByBranchNameAndRuntimeVersion(
   db: Executor,
   ctx: AbortSignal, arg: GetUpdatesByByBranchNameAndRuntimeVersionParams,
-): Promise<GetUpdatesByByBranchNameAndRuntimeVersionRow[] | null> {
+): Promise<GetUpdatesByByBranchNameAndRuntimeVersionRow[]> {
   const result = await db.query(getUpdatesByByBranchNameAndRuntimeVersionSql, [encodeUuid(arg.id), encodeString(arg.version), encodeString(arg.name)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetUpdatesByByBranchNameAndRuntimeVersionRow({ id: decodeInt64(row[0]), updateUuid: decodeUuid(row[1]), updateType: decodeInt32(row[2]), createdAt: decodeTimestamptz(row[3]), commitHash: decodeString(row[4]), platform: decodeString(row[5]), message: decodeNullableString(row[6]), checkedAt: decodeTimestamptz(row[7]), rolloutPercentage: decodeNullableInt32(row[8]), controlUpdateId: decodeNullableInt64(row[9]), publishGroup: decodeUuid(row[10]) }));
 }
 
@@ -2167,11 +2113,8 @@ export class GetUpdatesByPublishGroupRow {
 export async function getUpdatesByPublishGroup(
   db: Executor,
   ctx: AbortSignal, arg: GetUpdatesByPublishGroupParams,
-): Promise<GetUpdatesByPublishGroupRow[] | null> {
+): Promise<GetUpdatesByPublishGroupRow[]> {
   const result = await db.query(getUpdatesByPublishGroupSql, [encodeUuid(arg.appId), encodeString(arg.name), encodeString(arg.version), encodeUuid(arg.publishGroup)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetUpdatesByPublishGroupRow({ id: decodeInt64(row[0]), platform: decodeString(row[1]), commitHash: decodeString(row[2]) }));
 }
 
@@ -2198,11 +2141,8 @@ export class GetUpdatesMetadataByBranchNameRow {
 export async function getUpdatesMetadataByBranchName(
   db: Executor,
   ctx: AbortSignal, arg: GetUpdatesMetadataByBranchNameParams,
-): Promise<GetUpdatesMetadataByBranchNameRow[] | null> {
+): Promise<GetUpdatesMetadataByBranchNameRow[]> {
   const result = await db.query(getUpdatesMetadataByBranchNameSql, [encodeString(arg.name), encodeUuid(arg.appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetUpdatesMetadataByBranchNameRow({ id: decodeInt64(row[0]), runtimeVersion: decodeString(row[1]) }));
 }
 
@@ -2241,11 +2181,8 @@ export class GetUpdatesPageByBranchNameAndRuntimeVersionRow {
 export async function getUpdatesPageByBranchNameAndRuntimeVersion(
   db: Executor,
   ctx: AbortSignal, arg: GetUpdatesPageByBranchNameAndRuntimeVersionParams,
-): Promise<GetUpdatesPageByBranchNameAndRuntimeVersionRow[] | null> {
+): Promise<GetUpdatesPageByBranchNameAndRuntimeVersionRow[]> {
   const result = await db.query(getUpdatesPageByBranchNameAndRuntimeVersionSql, [encodeUuid(arg.appId), encodeString(arg.runtimeVersion), encodeString(arg.branchName), encodeNullableInt64(arg.beforeId), encodeInt32(arg.rowLimit)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetUpdatesPageByBranchNameAndRuntimeVersionRow({ id: decodeInt64(row[0]), updateUuid: decodeUuid(row[1]), updateType: decodeInt32(row[2]), createdAt: decodeTimestamptz(row[3]), commitHash: decodeString(row[4]), platform: decodeString(row[5]), message: decodeNullableString(row[6]), checkedAt: decodeTimestamptz(row[7]), rolloutPercentage: decodeNullableInt32(row[8]), controlUpdateId: decodeNullableInt64(row[9]), publishGroup: decodeUuid(row[10]) }));
 }
 
@@ -2355,11 +2292,8 @@ export class GetUsersRow {
 export async function getUsers(
   db: Executor,
   ctx: AbortSignal,
-): Promise<GetUsersRow[] | null> {
+): Promise<GetUsersRow[]> {
   const result = await db.query(getUsersSql, [], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new GetUsersRow({ id: decodeUuid(row[0]), email: decodeString(row[1]), isAdmin: decodeBool(row[2]), enabled: decodeBool(row[3]), createdAt: decodeTimestamptz(row[4]), lastConnectedAt: decodeTimestamptz(row[5]) }));
 }
 
@@ -2961,11 +2895,8 @@ export const listAccessibleAppIDsSql = "-- name: ListAccessibleAppIDs :many\nSEL
 export async function listAccessibleAppIds(
   db: Executor,
   ctx: AbortSignal, userId: string | null,
-): Promise<(string | null)[] | null> {
+): Promise<(string | null)[]> {
   const result = await db.query(listAccessibleAppIDsSql, [encodeUuid(userId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => decodeUuid(row[0]));
 }
 
@@ -2992,11 +2923,8 @@ export class ListAuditLogEventsParams {
 export async function listAuditLogEvents(
   db: Executor,
   ctx: AbortSignal, arg: ListAuditLogEventsParams,
-): Promise<AuditLogEvent[] | null> {
+): Promise<AuditLogEvent[]> {
   const result = await db.query(listAuditLogEventsSql, [encodeNullableString(arg.actorId), encodeNullableString(arg.action), encodeNullableString(arg.appId), encodeNullableString(arg.outcome), encodeTimestamptz(arg.occurredFrom), encodeTimestamptz(arg.occurredTo), encodeNullableInt64(arg.beforeId), encodeInt32(arg.rowLimit)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new AuditLogEvent({ id: decodeInt64(row[0]), occurredAt: decodeTimestamptz(row[1]), actorType: decodeString(row[2]), actorId: decodeString(row[3]), actorDisplay: decodeString(row[4]), action: decodeString(row[5]), targetType: decodeString(row[6]), targetId: decodeString(row[7]), targetDisplay: decodeString(row[8]), appId: decodeNullableString(row[9]), outcome: decodeString(row[10]), ip: decodeString(row[11]), userAgent: decodeString(row[12]), metadata: decodeBytes(row[13]) }));
 }
 
@@ -3021,11 +2949,8 @@ export class ListAuditLogEventsAfterParams {
 export async function listAuditLogEventsAfter(
   db: Executor,
   ctx: AbortSignal, arg: ListAuditLogEventsAfterParams,
-): Promise<AuditLogEvent[] | null> {
+): Promise<AuditLogEvent[]> {
   const result = await db.query(listAuditLogEventsAfterSql, [encodeInt64(arg.id), encodeInt32(arg.limit)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new AuditLogEvent({ id: decodeInt64(row[0]), occurredAt: decodeTimestamptz(row[1]), actorType: decodeString(row[2]), actorId: decodeString(row[3]), actorDisplay: decodeString(row[4]), action: decodeString(row[5]), targetType: decodeString(row[6]), targetId: decodeString(row[7]), targetDisplay: decodeString(row[8]), appId: decodeNullableString(row[9]), outcome: decodeString(row[10]), ip: decodeString(row[11]), userAgent: decodeString(row[12]), metadata: decodeBytes(row[13]) }));
 }
 
@@ -3049,11 +2974,8 @@ export class ListCurrentUpdateHealthSnapshotsRow {
 export async function listCurrentUpdateHealthSnapshots(
   db: Executor,
   ctx: AbortSignal,
-): Promise<ListCurrentUpdateHealthSnapshotsRow[] | null> {
+): Promise<ListCurrentUpdateHealthSnapshotsRow[]> {
   const result = await db.query(listCurrentUpdateHealthSnapshotsSql, [], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListCurrentUpdateHealthSnapshotsRow({ appId: decodeUuid(row[0]), updateUuid: decodeUuid(row[1]), role: decodeString(row[2]), devicesOnUpdate: decodeInt64(row[3]), successfulDevices: decodeInt64(row[4]), faultyDevices: decodeInt64(row[5]), updateIssues: decodeInt64(row[6]), runtimeIssues: decodeInt64(row[7]) }));
 }
 
@@ -3115,11 +3037,8 @@ export class ListDeviceHealthOutboxRow {
 export async function listDeviceHealthOutbox(
   db: Executor,
   ctx: AbortSignal, limit: number,
-): Promise<ListDeviceHealthOutboxRow[] | null> {
+): Promise<ListDeviceHealthOutboxRow[]> {
   const result = await db.query(listDeviceHealthOutboxSql, [encodeInt32(limit)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListDeviceHealthOutboxRow({ id: decodeInt64(row[0]), eventType: decodeString(row[1]), appId: decodeUuid(row[2]), easClientId: decodeUuid(row[3]), updateId: decodeUuid(row[4]), previousUpdateId: decodeUuid(row[5]), failureType: decodeNullableString(row[6]), fatalError: decodeString(row[7]), occurredAt: decodeTimestamptz(row[8]), branch: decodeString(row[9]), runtimeVersion: decodeString(row[10]), platform: decodeString(row[11]), osName: decodeString(row[12]), osVersion: decodeString(row[13]), deviceModel: decodeString(row[14]), countryCode: decodeString(row[15]), appVersion: decodeString(row[16]) }));
 }
 
@@ -3167,11 +3086,8 @@ export class ListDevicesParams {
 export async function listDevices(
   db: Executor,
   ctx: AbortSignal, arg: ListDevicesParams,
-): Promise<DeviceIdentity[] | null> {
+): Promise<DeviceIdentity[]> {
   const result = await db.query(listDevicesSql, [encodeUuid(arg.appId), encodeBytesArray(arg.filters), encodeUuidArray(arg.easClientId), encodeUuidArray(arg.currentUpdateId), encodeUuidArray(arg.publishGroup), encodeStringArray(arg.deviceModel), encodeStringArray(arg.osName), encodeStringArray(arg.osVersion), encodeStringArray(arg.countryCode), encodeStringArray(arg.branch), encodeStringArray(arg.runtimeVersion), encodeStringArray(arg.platform), encodeTimestamptz(arg.beforeLastSeen), encodeUuid(arg.beforeClientId), encodeInt32(arg.lim)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new DeviceIdentity({ appId: decodeUuid(row[0]), easClientId: decodeUuid(row[1]), metadata: decodeBytes(row[2]), countryCode: decodeNullableString(row[3]), city: decodeNullableString(row[4]), lat: decodeNullableFloat64(row[5]), lng: decodeNullableFloat64(row[6]), firstSeenAt: decodeTimestamptz(row[7]), lastSeenAt: decodeTimestamptz(row[8]), currentUpdateId: decodeUuid(row[9]), deviceModel: decodeNullableString(row[10]), osName: decodeNullableString(row[11]), osVersion: decodeNullableString(row[12]), branchName: decodeNullableString(row[13]), runtimeVersion: decodeNullableString(row[14]), platform: decodeNullableString(row[15]), publishGroup: decodeUuid(row[16]), appVersion: decodeNullableString(row[17]), currentUpdateObservedAt: decodeTimestamptz(row[18]), currentUpdateArrivedAt: decodeTimestamptz(row[19]), channelName: decodeNullableString(row[20]) }));
 }
 
@@ -3183,11 +3099,8 @@ export const listIdentitySchemaKeysSql = "-- name: ListIdentitySchemaKeys :many\
 export async function listIdentitySchemaKeys(
   db: Executor,
   ctx: AbortSignal, appId: string | null,
-): Promise<IdentitySchema[] | null> {
+): Promise<IdentitySchema[]> {
   const result = await db.query(listIdentitySchemaKeysSql, [encodeUuid(appId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new IdentitySchema({ appId: decodeUuid(row[0]), key: decodeString(row[1]), valueType: decodeString(row[2]), maxLength: decodeInt32(row[3]), createdAt: decodeTimestamptz(row[4]) }));
 }
 
@@ -3236,11 +3149,8 @@ export class ListObserveChannelAdoptionRow {
 export async function listObserveChannelAdoption(
   db: Executor,
   ctx: AbortSignal, arg: ListObserveChannelAdoptionParams,
-): Promise<ListObserveChannelAdoptionRow[] | null> {
+): Promise<ListObserveChannelAdoptionRow[]> {
   const result = await db.query(listObserveChannelAdoptionSql, [encodeUuid(arg.appId), encodeTimestamptz(arg.activeSince), encodeBytesArray(arg.filters), encodeUuidArray(arg.easClientId), encodeUuidArray(arg.currentUpdateId), encodeUuidArray(arg.publishGroup), encodeStringArray(arg.deviceModel), encodeStringArray(arg.osName), encodeStringArray(arg.osVersion), encodeStringArray(arg.countryCode), encodeStringArray(arg.branch), encodeStringArray(arg.runtimeVersion), encodeStringArray(arg.platform), encodeStringArray(arg.channel), encodeStringArray(arg.appVersion)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListObserveChannelAdoptionRow({ channelName: decodeString(row[0]), runtimeVersion: decodeString(row[1]), activeDevices: decodeInt64(row[2]), embeddedDevices: decodeInt64(row[3]), upToDateDevices: decodeInt64(row[4]) }));
 }
 
@@ -3272,11 +3182,8 @@ export class ListObserveCohortDeviceIDsParams {
 export async function listObserveCohortDeviceIds(
   db: Executor,
   ctx: AbortSignal, arg: ListObserveCohortDeviceIDsParams,
-): Promise<(string | null)[] | null> {
+): Promise<(string | null)[]> {
   const result = await db.query(listObserveCohortDeviceIDsSql, [encodeUuid(arg.appId), encodeTimestamptz(arg.activeSince), encodeBytesArray(arg.filters), encodeInt32(arg.lim)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => decodeUuid(row[0]));
 }
 
@@ -3321,11 +3228,8 @@ export class ListObserveFleetFacetsRow {
 export async function listObserveFleetFacets(
   db: Executor,
   ctx: AbortSignal, arg: ListObserveFleetFacetsParams,
-): Promise<ListObserveFleetFacetsRow[] | null> {
+): Promise<ListObserveFleetFacetsRow[]> {
   const result = await db.query(listObserveFleetFacetsSql, [encodeUuid(arg.appId), encodeTimestamptz(arg.activeSince), encodeBytesArray(arg.filters), encodeUuidArray(arg.easClientId), encodeUuidArray(arg.currentUpdateId), encodeUuidArray(arg.publishGroup), encodeStringArray(arg.deviceModel), encodeStringArray(arg.osName), encodeStringArray(arg.osVersion), encodeStringArray(arg.countryCode), encodeStringArray(arg.branch), encodeStringArray(arg.runtimeVersion), encodeStringArray(arg.platform), encodeStringArray(arg.channel), encodeStringArray(arg.appVersion)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListObserveFleetFacetsRow({ dimension: decodeString(row[0]), value: decodeString(row[1]), context: decodeString(row[2]), devices: decodeInt64(row[3]) }));
 }
 
@@ -3388,11 +3292,8 @@ export class ListObserveLocationsRow {
 export async function listObserveLocations(
   db: Executor,
   ctx: AbortSignal, arg: ListObserveLocationsParams,
-): Promise<ListObserveLocationsRow[] | null> {
+): Promise<ListObserveLocationsRow[]> {
   const result = await db.query(listObserveLocationsSql, [encodeUuid(arg.appId), encodeTimestamptz(arg.activeSince), encodeBytesArray(arg.filters), encodeUuidArray(arg.easClientId), encodeUuidArray(arg.currentUpdateId), encodeUuidArray(arg.publishGroup), encodeStringArray(arg.deviceModel), encodeStringArray(arg.osName), encodeStringArray(arg.osVersion), encodeStringArray(arg.countryCode), encodeStringArray(arg.branch), encodeStringArray(arg.runtimeVersion), encodeStringArray(arg.platform)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListObserveLocationsRow({ countryCode: decodeNullableString(row[0]), city: decodeNullableString(row[1]), lat: decodeNullableFloat64(row[2]), lng: decodeNullableFloat64(row[3]), deviceCount: decodeInt64(row[4]) }));
 }
 
@@ -3412,11 +3313,8 @@ export class ListObserveUpdateUUIDsByPublishGroupParams {
 export async function listObserveUpdateUUIdsByPublishGroup(
   db: Executor,
   ctx: AbortSignal, arg: ListObserveUpdateUUIDsByPublishGroupParams,
-): Promise<(string | null)[] | null> {
+): Promise<(string | null)[]> {
   const result = await db.query(listObserveUpdateUUIDsByPublishGroupSql, [encodeUuid(arg.appId), encodeUuid(arg.publishGroup)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => decodeUuid(row[0]));
 }
 
@@ -3425,11 +3323,8 @@ export const listRolesSql = "-- name: ListRoles :many\nSELECT id, name, permissi
 export async function listRoles(
   db: Executor,
   ctx: AbortSignal,
-): Promise<Role[] | null> {
+): Promise<Role[]> {
   const result = await db.query(listRolesSql, [], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new Role({ id: decodeUuid(row[0]), name: decodeString(row[1]), permissions: decodeStringArray(row[2]), createdAt: decodeTimestamptz(row[3]), updatedAt: decodeTimestamptz(row[4]) }));
 }
 
@@ -3506,11 +3401,8 @@ export class ListUpdateHealthStateDeltasRow {
 export async function listUpdateHealthStateDeltas(
   db: Executor,
   ctx: AbortSignal, arg: ListUpdateHealthStateDeltasParams,
-): Promise<ListUpdateHealthStateDeltasRow[] | null> {
+): Promise<ListUpdateHealthStateDeltasRow[]> {
   const result = await db.query(listUpdateHealthStateDeltasSql, [encodeTimestamptz(arg.fromTs), encodeInt32(arg.stepSeconds), encodeUuid(arg.appId), encodeUuidArray(arg.updateIds), encodeTimestamptz(arg.toTs)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListUpdateHealthStateDeltasRow({ updateUuid: decodeUuid(row[0]), bucketIndex: decodeInt32(row[1]), adoptedDelta: decodeInt64(row[2]), failingDelta: decodeInt64(row[3]) }));
 }
 
@@ -3530,11 +3422,8 @@ export class ListUpdatesWithoutAssetMappingRow {
 export async function listUpdatesWithoutAssetMapping(
   db: Executor,
   ctx: AbortSignal, updateType: number,
-): Promise<ListUpdatesWithoutAssetMappingRow[] | null> {
+): Promise<ListUpdatesWithoutAssetMappingRow[]> {
   const result = await db.query(listUpdatesWithoutAssetMappingSql, [encodeInt32(updateType)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListUpdatesWithoutAssetMappingRow({ id: decodeInt64(row[0]), appId: decodeUuid(row[1]), branch: decodeString(row[2]), runtimeVersion: decodeString(row[3]) }));
 }
 
@@ -3557,11 +3446,8 @@ export class ListUserAppGrantsRow {
 export async function listUserAppGrants(
   db: Executor,
   ctx: AbortSignal, userId: string | null,
-): Promise<ListUserAppGrantsRow[] | null> {
+): Promise<ListUserAppGrantsRow[]> {
   const result = await db.query(listUserAppGrantsSql, [encodeUuid(userId)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new ListUserAppGrantsRow({ userId: decodeUuid(row[0]), appId: decodeUuid(row[1]), roleId: decodeUuid(row[2]), extraPermissions: decodeStringArray(row[3]), roleName: decodeNullableString(row[4]), rolePermissions: decodeStringArray(row[5]) }));
 }
 
@@ -4086,11 +3972,8 @@ export class SearchIdentityValuesRow {
 export async function searchIdentityValues(
   db: Executor,
   ctx: AbortSignal, arg: SearchIdentityValuesParams,
-): Promise<SearchIdentityValuesRow[] | null> {
+): Promise<SearchIdentityValuesRow[]> {
   const result = await db.query(searchIdentityValuesSql, [encodeUuid(arg.appId), encodeString(arg.key), encodeString(arg.search), encodeInt32(arg.maxResults)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new SearchIdentityValuesRow({ value: decodeString(row[0]), deviceCount: decodeInt64(row[1]) }));
 }
 
@@ -4254,11 +4137,8 @@ export class TopIdentityValuesRow {
 export async function topIdentityValues(
   db: Executor,
   ctx: AbortSignal, arg: TopIdentityValuesParams,
-): Promise<TopIdentityValuesRow[] | null> {
+): Promise<TopIdentityValuesRow[]> {
   const result = await db.query(topIdentityValuesSql, [encodeUuid(arg.appId), encodeString(arg.key), encodeInt32(arg.maxResults)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new TopIdentityValuesRow({ value: decodeString(row[0]), deviceCount: decodeInt64(row[1]) }));
 }
 
@@ -4552,11 +4432,8 @@ export class UpdateFailureBreakdownByIDsRow {
 export async function updateFailureBreakdownByIds(
   db: Executor,
   ctx: AbortSignal, arg: UpdateFailureBreakdownByIDsParams,
-): Promise<UpdateFailureBreakdownByIDsRow[] | null> {
+): Promise<UpdateFailureBreakdownByIDsRow[]> {
   const result = await db.query(updateFailureBreakdownByIDsSql, [encodeUuid(arg.appId), encodeUuidArray(arg.updateIds)], ctx);
-  if (result.rows.length === 0) {
-    return null;
-  }
   return result.rows.map((row) => new UpdateFailureBreakdownByIDsRow({ updateUuid: decodeUuid(row[0]), failedDevices: decodeInt64(row[1]), updateDevices: decodeInt64(row[2]), runtimeDevices: decodeInt64(row[3]), stillOnUpdate: decodeInt64(row[4]) }));
 }
 
