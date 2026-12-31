@@ -22,12 +22,8 @@ import { PatchStore } from "../bucket/patches.ts";
 import { UpdateStore } from "../bucket/updates.ts";
 import { initCache, resetCacheForTest } from "../cache/cache.ts";
 import type { CDN } from "../cdn/cdn.ts";
-import {
-  UploadRequest,
-  type BucketFile as StoreBucketFile,
-  type Store,
-} from "../objectstore/store.ts";
-import { Update } from "../types/types.ts";
+import { UploadRequest, type Store } from "../objectstore/store.ts";
+import { BucketFile, Update } from "../types/types.ts";
 import {
   AssetsRequest,
   expoProtocolHeaders,
@@ -50,7 +46,7 @@ class FakeStore implements Store {
   async get(
     _ctx: AbortSignal,
     key: string,
-  ): Promise<StoreBucketFile | null> {
+  ): Promise<BucketFile | null> {
     const found = this.objects.get(key);
     if (found === undefined) return null;
     const reader = this.errorKeys.has(key)
@@ -60,13 +56,7 @@ class FakeStore implements Store {
           },
         })
       : bytesReader(found);
-    return {
-      reader,
-      createdAt: 1700000000123456789n,
-      close: async () => {
-        await reader.cancel().catch(() => {});
-      },
-    };
+    return new BucketFile({ reader, createdAt: 1700000000123456789n });
   }
   async put(_ctx: AbortSignal, key: string, body: ReadableStream<Uint8Array>) {
     this.objects.set(key, await readAllBytes(body));

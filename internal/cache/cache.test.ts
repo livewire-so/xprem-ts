@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initConfigDefaults, resetConfigForTest } from "../../config/config.ts";
 import { FakeClock } from "../types/clock.ts";
+import { jsonUnmarshal } from "../gostd/encoding_json.ts";
+import { ChannelResolution } from "../types/types.ts";
+import { decodeChannelResolution, marshalChannelResolution } from "../types/types.marshal.ts";
 import {
   getCache,
   initCache,
@@ -369,7 +372,7 @@ test("getCache concurrent failure: first caller throws, others get null", async 
 test("getJson/setJson round trip and failure shapes", async () => {
   setupEnv();
   const c: Cache = newLocalCache({ clock: new FakeClock(), version: "development" });
-  const decode = (v: unknown) => v as { n: number };
+  const decode = (bytes: Uint8Array) => jsonUnmarshal(bytes) as { n: number };
   const marshal = (v: { n: number }) => JSON.stringify(v);
 
   assert.deepEqual(await getJson(c, "missing", decode), [null, false]);
@@ -383,6 +386,19 @@ test("getJson/setJson round trip and failure shapes", async () => {
     throw new Error("marshal failed");
   });
   assert.equal(await c.get("skipped"), "");
+
+  await c.set("merged", '{"id":"first","ID":null,"branchName":"main","BRANCHNAME":null,"id":"last"}', null);
+  assert.deepEqual(await getJson(c, "merged", decodeChannelResolution),
+    [new ChannelResolution({ id: "last", branchName: "main" }), true]);
+  await c.set("wrong-type", '{"id":42}', null);
+  assert.deepEqual(await getJson(c, "wrong-type", decodeChannelResolution), [null, false]);
+  await setJson(c, "channel", new ChannelResolution({ id: "one", branchName: "main" }), null, marshalChannelResolution);
+  assert.equal(await c.get("channel"), '{"id":"one","branchName":"main"}');
+  const failing = Object.create(c) as Cache;
+  failing.get = async () => { throw new Error("get failed"); };
+  failing.set = async () => { throw new Error("set failed"); };
+  assert.deepEqual(await getJson(failing, "key", decodeChannelResolution), [null, false]);
+  await assert.doesNotReject(() => setJson(failing, "key", new ChannelResolution(), null, marshalChannelResolution));
 });
 
 test("getCache before initCache/config rejects without consuming the once", async () => {

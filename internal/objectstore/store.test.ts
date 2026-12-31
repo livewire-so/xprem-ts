@@ -1136,8 +1136,9 @@ test("local copy failure cancels the source reader; BucketFile close is idempote
   assert.notEqual(file, null);
   await file?.close();
   await file?.close();
-  const reader = file?.reader.getReader();
-  assert.equal((await reader?.read())?.done, true);
+  assert.ok(file?.reader);
+  const reader = file.reader.getReader();
+  assert.equal((await reader.read())?.done, true);
 });
 
 test("BucketFile close absorbs locked-reader rejection, idempotently", async () => {
@@ -1168,21 +1169,23 @@ test("BucketFile close absorbs locked-reader rejection, idempotently", async () 
   );
   const unread = await cloud.get(ctx, "k");
   assert.notEqual(unread, null);
-  const unreadReader = unread?.reader.getReader();
-  await unread?.close();
-  await unread?.close();
+  assert.ok(unread?.reader);
+  const unreadReader = unread.reader.getReader();
+  await unread.close();
+  await unread.close();
   assert.equal(unreadCancelled, false);
-  await unreadReader?.cancel();
-  unreadReader?.releaseLock();
+  await unreadReader.cancel();
+  unreadReader.releaseLock();
 
   streams.push(bodyOf("data"));
   const eof = await cloud.get(ctx, "k");
-  const eofReader = eof?.reader.getReader();
-  assert.equal((await eofReader?.read())?.done, false);
-  assert.equal((await eofReader?.read())?.done, true);
-  await eof?.close();
-  await eof?.close();
-  eofReader?.releaseLock();
+  assert.ok(eof?.reader);
+  const eofReader = eof.reader.getReader();
+  assert.equal((await eofReader.read())?.done, false);
+  assert.equal((await eofReader.read())?.done, true);
+  await eof.close();
+  await eof.close();
+  eofReader.releaseLock();
 
   streams.push(
     new ReadableStream<Uint8Array>({
@@ -1192,14 +1195,12 @@ test("BucketFile close absorbs locked-reader rejection, idempotently", async () 
     }),
   );
   const errored = await cloud.get(ctx, "k");
-  const erroredReader = errored?.reader.getReader();
-  await assert.rejects(
-    erroredReader?.read() as Promise<unknown>,
-    /body failed/,
-  );
-  await errored?.close();
-  await errored?.close();
-  erroredReader?.releaseLock();
+  assert.ok(errored?.reader);
+  const erroredReader = errored.reader.getReader();
+  await assert.rejects(erroredReader.read(), /body failed/);
+  await errored.close();
+  await errored.close();
+  erroredReader.releaseLock();
 
   // An unlocked stream whose cancel genuinely fails still surfaces
   // that error, with the same outcome on a repeated close().
@@ -1224,18 +1225,20 @@ test("BucketFile close absorbs locked-reader rejection, idempotently", async () 
   const local = open(modeLocal, dir);
   await put(local, "blob", "contents");
   const locked = await local.get(ctx, "blob");
-  const lockedReader = locked?.reader.getReader();
-  await locked?.close();
-  await locked?.close();
-  await lockedReader?.cancel().catch(() => undefined);
-  lockedReader?.releaseLock();
+  assert.ok(locked?.reader);
+  const lockedReader = locked.reader.getReader();
+  await locked.close();
+  await locked.close();
+  await lockedReader.cancel().catch(() => undefined);
+  lockedReader.releaseLock();
 
   const drained = await local.get(ctx, "blob");
-  const drainedReader = drained?.reader.getReader();
+  assert.ok(drained?.reader);
+  const drainedReader = drained.reader.getReader();
   for (;;) {
-    if ((await drainedReader?.read())?.done) break;
+    if ((await drainedReader.read())?.done) break;
   }
-  await drained?.close();
-  await drained?.close();
-  drainedReader?.releaseLock();
+  await drained.close();
+  await drained.close();
+  drainedReader.releaseLock();
 });

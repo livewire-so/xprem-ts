@@ -16,21 +16,22 @@ import {
 } from "../../config/config.ts";
 import { errorsIs } from "../types/errors.ts";
 import { FakeClock } from "../types/clock.ts";
-import { Update } from "../types/types.ts";
+import { BucketFile, Update } from "../types/types.ts";
+import { decodeBucketFile, marshalBucketFile } from "../types/types.marshal.ts";
 import { generateJWTToken } from "../crypto/jwt.ts";
-import {
-  UploadRequest,
-  type BucketFile as StoreBucketFile,
-  type Store,
-} from "../objectstore/store.ts";
+import { JsonUnmarshalTypeError } from "../gostd/encoding_json.ts";
+import { UploadRequest, bucketFile, type Store } from "../objectstore/store.ts";
 import {
   Bucket,
   ErrGroup,
+  FileUploadRequest,
   bytesReader,
+  closeBucketFile,
   initBucketDeps,
   open as openBucket,
   readAllBytes,
   requestUploadUrlsForFileUpdates,
+  requireReader,
   resetBucketDepsForTest,
   resetBucketInstance,
   setBucketInstanceForTest,
@@ -38,6 +39,10 @@ import {
   UploadFile,
   type MigrationFs,
 } from "./bucket.ts";
+import {
+  decodeFileUploadRequest,
+  marshalFileUploadRequest,
+} from "./bucket.marshal.ts";
 import { BlobStore } from "./blobs.ts";
 import { InstanceStore } from "./instance.ts";
 import { PatchStore } from "./patches.ts";
@@ -81,19 +86,13 @@ class FakeStore implements Store {
   async get(
     _ctx: AbortSignal,
     key: string,
-  ): Promise<StoreBucketFile | null> {
+  ): Promise<BucketFile | null> {
     const found = this.objects.get(key);
     if (found === undefined) return null;
-    // The Store seam shape (non-null reader + close); types.BucketFile
-    // is the owned type integration converges on (bucket.ts header).
-    const reader = bytesReader(found.bytes);
-    return {
-      reader,
+    return new BucketFile({
+      reader: bytesReader(found.bytes),
       createdAt: found.createdAt,
-      close: async () => {
-        await reader.cancel().catch(() => {});
-      },
-    };
+    });
   }
   async put(_ctx: AbortSignal, key: string, body: ReadableStream<Uint8Array>) {
     const bytes = await readAllBytes(body);
@@ -191,6 +190,156 @@ function makeUpdate(partial: Partial<Update> = {}): Update {
     ...partial,
   });
 }
+
+test("marshalFileUploadRequest matches Go encoding/json bytes", () => {
+  const vectors: [Partial<FileUploadRequest>, string][] = [
+    [
+      {},
+      '{"requestUploadUrl":"","fileName":"","filePath":"","originalFileName":"","hash":""}',
+    ],
+    [
+      {
+        requestUploadUrl: "https://x/y?a=1&b=<2>",
+        fileName: "f.js",
+        filePath: "a/f.js",
+        originalFileName: "f.js",
+        hash: "abc",
+        headers: null,
+      },
+      '{"requestUploadUrl":"https://x/y?a=1\\u0026b=\\u003c2\\u003e","fileName":"f.js","filePath":"a/f.js","originalFileName":"f.js","hash":"abc"}',
+    ],
+    [
+      { requestUploadUrl: "u", headers: null },
+      '{"requestUploadUrl":"u","fileName":"","filePath":"","originalFileName":"","hash":""}',
+    ],
+    [
+      { requestUploadUrl: "u", headers: new Map() },
+      '{"requestUploadUrl":"u","fileName":"","filePath":"","originalFileName":"","hash":""}',
+    ],
+    [
+      {
+        requestUploadUrl: "u",
+        headers: new Map([["x-ms-blob-type", "BlockBlob"], ["a", "1"]]),
+      },
+      '{"requestUploadUrl":"u","fileName":"","filePath":"","originalFileName":"","hash":"","headers":{"a":"1","x-ms-blob-type":"BlockBlob"}}',
+    ],
+    [
+      { fileName: "héllo\u2028.js", headers: new Map([["k", "v&<>"]]) },
+      '{"requestUploadUrl":"","fileName":"héllo\\u2028.js","filePath":"","originalFileName":"","hash":"","headers":{"k":"v\\u0026\\u003c\\u003e"}}',
+    ],
+  ];
+  for (const [init, expected] of vectors) {
+    const actual = marshalFileUploadRequest(new FileUploadRequest(init));
+    assert.deepEqual(enc.encode(actual), enc.encode(expected), expected);
+  }
+});
+
+test("decodeFileUploadRequest folds duplicate names and merges existing headers", () => {
+  const folded = decodeFileUploadRequest(
+    enc.encode('{"fileName":"a","FILENAME":"b","headers":null}'),
+  );
+  assert.equal(folded.fileName, "b");
+  assert.equal(folded.headers, null);
+
+  const existing = new FileUploadRequest({
+    fileName: "keep",
+    headers: new Map([["x", "1"]]),
+  });
+  const merged = decodeFileUploadRequest(
+    enc.encode('{"fileName":null,"headers":{"y":"2"}}'),
+    existing,
+  );
+  assert.equal(merged, existing);
+  assert.equal(merged.fileName, "keep");
+  assert.deepEqual(merged.headers, new Map([["x", "1"], ["y", "2"]]));
+  assert.throws(
+    () => decodeFileUploadRequest(enc.encode('{"headers":{"x":1}}')),
+    JsonUnmarshalTypeError,
+  );
+});
+
+test("BucketFile closes after EOF and cancels an unread stream once", async () => {
+  const drained = new BucketFile({ reader: stringReader("data") });
+  assert.equal(dec.decode(await readAllBytes(requireReader(drained))), "data");
+  await drained.close();
+  await drained.close();
+
+  let cancels = 0;
+  const unread = new BucketFile({
+    reader: new ReadableStream<Uint8Array>({
+      cancel() { cancels++; },
+    }),
+  });
+  const first = unread.close();
+  await first;
+  assert.equal(unread.close(), first);
+  assert.equal(cancels, 1);
+});
+
+test("BucketFile close leaves a locked stream to its owner even after unlock", async () => {
+  const file = new BucketFile({ reader: stringReader("data") });
+  const lock = requireReader(file).getReader();
+  await file.close();
+  lock.releaseLock();
+  await file.close();
+  assert.equal(dec.decode(await readAllBytes(requireReader(file))), "data");
+});
+
+test("decoded BucketFile with nil reader closes but fails requireReader", async () => {
+  const json = '{"Reader":null,"CreatedAt":"1970-01-01T00:00:01Z"}';
+  const file = decodeBucketFile(enc.encode(json));
+  assert.equal(file.createdAt, 1_000_000_000n);
+  assert.equal(file.reader, null);
+  await file.close();
+  assert.throws(() => requireReader(file), /bucket: store returned a file with no reader/);
+  assert.equal(marshalBucketFile(file), json);
+  const opened = new BucketFile({ reader: stringReader("data") });
+  assert.throws(() => marshalBucketFile(opened), /unsupported type: io.ReadCloser/);
+  await opened.close();
+});
+
+test("BucketFile shares one custom close across concurrent calls", async () => {
+  let calls = 0;
+  const reader = stringReader("data");
+  const file = bucketFile(reader, 123n, async () => {
+    calls++;
+  });
+  assert.ok(file instanceof BucketFile);
+  assert.equal(file.reader, reader);
+  assert.equal(file.createdAt, 123n);
+  const first = file.close();
+  const second = file.close();
+  assert.equal(second, first);
+  await Promise.all([first, second]);
+  await file.close();
+  assert.equal(calls, 1);
+  assert.equal(dec.decode(await readAllBytes(requireReader(file))), "data");
+});
+
+test("BucketFile repeats unlocked cancellation failures by identity", async () => {
+  const failure = new Error("cancel failed");
+  const file = new BucketFile({
+    reader: new ReadableStream<Uint8Array>({
+      cancel() { throw failure; },
+    }),
+  });
+  await assert.rejects(file.close(), (err: unknown) => err === failure);
+  await assert.rejects(file.close(), (err: unknown) => err === failure);
+});
+
+test("closeBucketFile discards the custom close error that BucketFile retains", async () => {
+  const failure = new Error("descriptor close failed");
+  let calls = 0;
+  const file = new BucketFile({ reader: stringReader("") }, async () => {
+    calls++;
+    throw failure;
+  });
+  await closeBucketFile(file);
+  assert.equal(calls, 1);
+  await assert.rejects(file.close(), (err: unknown) => err === failure);
+  await assert.rejects(file.close(), (err: unknown) => err === failure);
+  assert.equal(calls, 1);
+});
 
 test("joinUrlPath matches url.JoinPath golden vectors", () => {
   assert.equal(joinUrlPath("", "app-1", "uploadLocalFile"), "app-1/uploadLocalFile");

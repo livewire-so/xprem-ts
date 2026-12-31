@@ -27,74 +27,29 @@ import {
 } from "../gostd/path_filepath.ts";
 import { systemClock, type Clock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
+import { BucketFile } from "../types/types.ts";
 import { AzureStore, type AzureClient } from "./azure.ts";
 import { GcsStore, type GcsClient } from "./gcs.ts";
 import { LocalStore, type LocalFileSystem } from "./local.ts";
 import { S3Store, type AwsCredentials, type S3Client } from "./s3.ts";
 
-// BucketFile is types.BucketFile: a readable byte stream plus the
-// object's creation/modification time as bigint Unix nanoseconds
-// (PORTING.md section 8; zeroTime when the backend reports none).
-// TODO(port): move to internal/types/types.ts when that file ports;
-// the shape is frozen here so callers do not fork it (D-22 seam rule)
-//
-// Close contract (Go's io.ReadCloser): the caller owns the file and
-// must call close() exactly as Go callers defer Reader.Close() —
-// after reading to EOF, after abandoning the stream unread, and on
-// every error path in between. close() is idempotent: repeated
-// calls return the same outcome and never throw a second, different
-// error. For cloud streams close() cancels the underlying body, so
-// an unread object does not pin a connection; for local files it
-// runs the seam's descriptor close. If the caller locked reader
-// with getReader(), the stream cannot be cancelled through
-// BucketFile (ReadableStream.cancel rejects while locked, even
-// after EOF or an error): close() absorbs that rejection and
-// resolves without cancelling, and the lock holder stays
-// responsible for cancelling or releasing its reader. A repeated
-// close() returns that same resolved outcome; it does not retry
-// the cancel after the lock is released. The local descriptor
-// close still runs while locked, per the LocalFileSystem seam
-// contract.
-export interface BucketFile {
-  reader: ReadableStream<Uint8Array>;
-  createdAt: bigint;
-  close(): Promise<void>;
-}
+export type { BucketFile };
 
-// bucketFile builds a BucketFile whose close() runs closeOnce at
-// most once, defaulting to cancelling the body stream. Package-
-// internal in spirit; exported for the driver files.
+// Store.get returns the shared types.BucketFile with a non-null reader
+// and a creation/modification time in Unix nanoseconds (zeroTime when
+// unknown). The caller must close it after EOF, on error or when unread,
+// just as Go callers defer Reader.Close(). Repeated calls share the
+// first outcome, including cancellation or descriptor close errors.
+//
+// Cloud files cancel the body unless locked. The lock holder then owns
+// cancellation, and close() resolves without retrying after unlock.
+// Local files use closeOnce to close the descriptor even while locked.
 export function bucketFile(
   reader: ReadableStream<Uint8Array>,
   createdAt: bigint,
   closeOnce?: () => Promise<void>,
 ): BucketFile {
-  let closing: Promise<void> | null = null;
-  return {
-    reader,
-    createdAt,
-    close(): Promise<void> {
-      closing ??= (async () => {
-        if (closeOnce !== undefined) {
-          await closeOnce();
-          return;
-        }
-        try {
-          await reader.cancel();
-        } catch (err) {
-          // A locked stream rejects cancel even after EOF: the
-          // lock holder owns the reader (see the BucketFile close
-          // contract), so that rejection is absorbed and close()
-          // resolves. An unlocked stream's cancel failure is a
-          // real close error and propagates, idempotently.
-          if (!reader.locked) {
-            throw err;
-          }
-        }
-      })();
-      return closing;
-    },
-  };
+  return new BucketFile({ reader, createdAt }, closeOnce);
 }
 
 // cancelBodyQuietly cancels a put body the store took ownership of

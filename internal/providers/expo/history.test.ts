@@ -207,7 +207,7 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
     ),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 400 &&
+      err.statusHint === 400n &&
       err.message === "the Expo API answered: denied",
   );
 
@@ -225,7 +225,7 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
       "app-1",
       10,
     ),
-    (err: unknown) => err instanceof APIError && err.statusHint === 404,
+    (err: unknown) => err instanceof APIError && err.statusHint === 404n,
   );
 
   setup(async () => {
@@ -240,7 +240,7 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
     ),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 502 &&
+      err.statusHint === 502n &&
       err.message.startsWith("could not reach the Expo API:"),
   );
 });
@@ -350,7 +350,7 @@ test("fetchUpdateGroups rejects a non-integer limit and bad error message", asyn
       "app-1",
       2.5,
     ),
-    (err: unknown) => err instanceof APIError && err.statusHint === 400,
+    (err: unknown) => err instanceof APIError && err.statusHint === 400n,
   );
   await assert.rejects(
     fetchUpdateGroups(
@@ -359,7 +359,7 @@ test("fetchUpdateGroups rejects a non-integer limit and bad error message", asyn
       "app-1",
       Number.NaN,
     ),
-    (err: unknown) => err instanceof APIError && err.statusHint === 400,
+    (err: unknown) => err instanceof APIError && err.statusHint === 400n,
   );
 
   setup(
@@ -377,7 +377,7 @@ test("fetchUpdateGroups rejects a non-integer limit and bad error message", asyn
     ),
     (err: unknown) =>
       err instanceof APIError &&
-      err.statusHint === 502 &&
+      err.statusHint === 502n &&
       err.message.startsWith("could not reach the Expo API:"),
   );
 });
