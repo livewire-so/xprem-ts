@@ -1,0 +1,80 @@
+// Port of internal/bucket/blobs.go.
+
+import type { Store, UploadRequest } from "../objectstore/store.ts";
+import type { BucketFile, Update } from "../types/types.ts";
+import {
+  blobObjectKey,
+  stagedUploadKey,
+  validateBlobHash,
+  validateBranch,
+  validateSegment,
+} from "./keys.ts";
+import { presignUpload, promoteUpload } from "./upload.ts";
+
+// BlobStore is the content-addressed store: {appId}/cas/{hash}.
+export class BlobStore {
+  objectStore: Store | null = null;
+  localUploads = false;
+
+  constructor(init?: Partial<BlobStore>) {
+    Object.assign(this, init);
+  }
+
+  key(appId: string, hash: string): string {
+    validateSegment("appId", appId);
+    validateBlobHash(hash);
+    return blobObjectKey(appId, hash);
+  }
+
+  async exists(ctx: AbortSignal, appId: string, hash: string): Promise<boolean> {
+    const key = this.key(appId, hash);
+    return (this.objectStore as Store).exists(ctx, key);
+  }
+
+  async get(
+    ctx: AbortSignal,
+    appId: string,
+    hash: string,
+  ): Promise<BucketFile | null> {
+    const key = this.key(appId, hash);
+    return (this.objectStore as Store).get(ctx, key);
+  }
+
+  async put(
+    ctx: AbortSignal,
+    appId: string,
+    hash: string,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<void> {
+    const key = this.key(appId, hash);
+    await (this.objectStore as Store).put(ctx, key, body);
+  }
+
+  // PresignPut never names cas/ on a cloud store: nothing hashes the bytes until
+  // Promote. A local upload goes through the server, which hashes it on the way in.
+  async presignPut(
+    ctx: AbortSignal,
+    update: Update,
+    hash: string,
+  ): Promise<UploadRequest> {
+    let key = this.key(update.appId, hash);
+    validateBranch(update.branch);
+    if (!this.localUploads) {
+      key = stagedUploadKey(update, hash);
+    }
+    return presignUpload(
+      ctx,
+      this.objectStore as Store,
+      this.localUploads,
+      update.appId,
+      update.branch,
+      key,
+    );
+  }
+
+  async promote(ctx: AbortSignal, update: Update, hash: string): Promise<void> {
+    const key = this.key(update.appId, hash);
+    const staged = stagedUploadKey(update, hash);
+    await promoteUpload(ctx, this.objectStore as Store, staged, key, hash);
+  }
+}
