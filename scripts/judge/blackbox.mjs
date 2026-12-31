@@ -35,13 +35,17 @@
 // original (Go 1.26 + Postgres 16, see .github/workflows/push.yml) and the
 // port against identically seeded fixture databases, then runs this.
 
+import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { verifyRSASHA256Node } from "./lib/reference.mjs";
 import {
-  REQUIRED_BLACKBOX_CASES,
+  FROZEN_BLACKBOX_DEFAULTS,
   validateBlackboxCase,
   validateBlackboxFixture,
+  validateFrozenBlackboxCases,
 } from "./lib/fixture-integrity.mjs";
 
 // Transport headers that legitimately differ between two HTTP stacks. Every
@@ -72,18 +76,31 @@ function substituteDeep(value, vars) {
   return value;
 }
 
-export function loadCases(casesPath, env = process.env) {
-  const raw = JSON.parse(
+export function loadRawFixture(casesPath) {
+  return JSON.parse(
     readFileSync(casesPath ?? new URL("./fixtures/blackbox-cases.json", import.meta.url), "utf8"),
   );
+}
+
+// Substitution overrides loadCases applies from the environment. The
+// runner re-derives the same set so its execution-boundary check compares
+// programmatic cases against the frozen fixture under exactly the
+// substitutions the caller declared -- no more, no fewer.
+export function substitutionOverridesFromEnv(env = process.env) {
+  const overrides = {};
+  for (const name of Object.keys(FROZEN_BLACKBOX_DEFAULTS)) {
+    if (env["JUDGE_" + name]) overrides[name] = env["JUDGE_" + name];
+  }
+  return overrides;
+}
+
+export function loadCases(casesPath, env = process.env) {
+  const raw = loadRawFixture(casesPath);
   const errors = validateBlackboxFixture(raw);
   if (errors.length) {
     throw new Error("blackbox fixture integrity:\n  " + errors.join("\n  "));
   }
-  const vars = { ...raw.defaults };
-  for (const name of Object.keys(vars)) {
-    if (env["JUDGE_" + name]) vars[name] = env["JUDGE_" + name];
-  }
+  const vars = { ...raw.defaults, ...substitutionOverridesFromEnv(env) };
   return raw.cases.map((testCase) => substituteDeep(testCase, vars));
 }
 
@@ -97,8 +114,15 @@ export function loadCases(casesPath, env = process.env) {
 // branch="a  b" and branch="a b" are different headers, and a boundary
 // string appearing inside a part body is body content, compared verbatim.
 
+// HTTP optional whitespace is SP / HTAB only (RFC 9110 field-line OWS).
+// String.prototype.trim() also strips NBSP and other Unicode spaces, which
+// would make two observably different header values compare identical.
+export function trimOws(value) {
+  return value.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
+}
+
 export function normalizeHeaderValue(name, value) {
-  const trimmed = value.trim();
+  const trimmed = trimOws(value);
   if (name === "content-type") {
     return trimmed.replace(
       /(;\s*boundary=)("[^"]*"|[^;\s]+)/i,
@@ -108,20 +132,48 @@ export function normalizeHeaderValue(name, value) {
   return trimmed;
 }
 
-function responseHeaderMap(headers) {
+// Raw response headers as an ordered [name, value] list, duplicates kept.
+// fetch/Headers merge repeated fields into one comma-joined value, which
+// would make "two x-d4 fields" indistinguishable from "one x-d4: a, b";
+// the live runner therefore speaks raw HTTP (fetchTarget below) and every
+// comparison works on this list. Header name casing and order are the only
+// allowed normalization (PORTING.md); values and multiplicity are exact.
+export function rawHeaderList(response) {
+  if (Array.isArray(response.rawHeaders)) return response.rawHeaders;
+  const list = [];
+  const headers = response.headers;
+  if (headers && typeof headers.entries === "function") {
+    for (const [name, value] of headers.entries()) list.push([name, value]);
+    if (typeof headers.getSetCookie === "function") {
+      const cookies = headers.getSetCookie();
+      if (cookies.length) {
+        const at = list.findIndex(([name]) => name.toLowerCase() === "set-cookie");
+        if (at >= 0) list.splice(at, 1);
+        for (const cookie of cookies) list.push(["set-cookie", cookie]);
+      }
+    }
+  }
+  return list;
+}
+
+// name (lowercase) -> ordered list of exact values, volatile transport
+// headers excluded, multipart boundary parameter normalized.
+function responseHeaderMap(response) {
   const map = new Map();
-  for (const [name, value] of headers.entries()) {
+  for (const [name, value] of rawHeaderList(response)) {
     const lower = name.toLowerCase();
     if (VOLATILE_HEADERS.has(lower)) continue;
-    map.set(lower, normalizeHeaderValue(lower, value));
-  }
-  // fetch combines repeated headers; set-cookie is the one header the
-  // platform exposes uncombined, so keep it exact when present.
-  if (typeof headers.getSetCookie === "function") {
-    const cookies = headers.getSetCookie();
-    if (cookies.length) map.set("set-cookie", cookies.join("\n"));
+    if (!map.has(lower)) map.set(lower, []);
+    map.get(lower).push(normalizeHeaderValue(lower, value));
   }
   return map;
+}
+
+function headerValues(response, name) {
+  const lower = name.toLowerCase();
+  return rawHeaderList(response)
+    .filter(([headerName]) => headerName.toLowerCase() === lower)
+    .map(([, value]) => value);
 }
 
 // ---------------------------------------------------------------------------
@@ -188,9 +240,9 @@ export function parseMultipartStrict(body, contentType) {
       return { parts: null, errors };
     }
     const partBody = Buffer.from(body.subarray(bodyStart, next));
-    const disposition = headers.find(
+    const disposition = trimOws(headers.find(
       (header) => header.name.toLowerCase() === "content-disposition",
-    )?.value.trim() ?? "";
+    )?.value ?? "");
     const nameMatch = /^form-data; name="([^"]*)"$/.exec(disposition);
     parts.push({
       name: nameMatch ? nameMatch[1] : null,
@@ -221,12 +273,22 @@ export function parseMultipartStrict(body, contentType) {
 function partHeaderValues(part, name) {
   return part.headers
     .filter((header) => header.name.toLowerCase() === name)
-    .map((header) => header.value.trim());
+    .map((header) => trimOws(header.value));
+}
+
+// Canonical base64: standard alphabet, length a multiple of 4, padding
+// only at the end, and re-encoding the decoded bytes reproduces the input
+// byte for byte. Node's decoder silently tolerates extraneous characters
+// ("???" + sig still verifies), so syntax is judged before cryptography.
+export function isCanonicalBase64(value) {
+  return typeof value === "string" && value.length > 0 && value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value) &&
+    Buffer.from(value, "base64").toString("base64") === value;
 }
 
 function parseSignatureHeader(value) {
   if (!value) return null;
-  const match = /^sig="([^"]+)", keyid="([^"]*)"$/.exec(value.trim());
+  const match = /^sig="([^"]+)", keyid="([^"]*)"$/.exec(trimOws(value));
   if (!match) return { malformed: true, raw: value };
   return { sig: match[1], keyid: match[2] };
 }
@@ -301,6 +363,13 @@ function assertJsonShape(diffs, side, label, value, shape) {
       }
     });
   }
+  for (const [field, length] of Object.entries(shape.arrayLengths ?? {})) {
+    const items = value[field];
+    if (!Array.isArray(items) || items.length !== length) {
+      fail(field + " length " + (Array.isArray(items) ? items.length : "not-an-array") +
+        " != expected " + length);
+    }
+  }
   if (shape.arrayLengthAtMostField) {
     const [arrayField, limitField] = shape.arrayLengthAtMostField;
     if (Array.isArray(value[arrayField]) && typeof value[limitField] === "number" &&
@@ -333,6 +402,10 @@ function assertSignature(diffs, side, label, headerValue, partBody, expectation,
       "expo-signature keyid " + JSON.stringify(parsed.keyid) +
         " != expected " + JSON.stringify(expectation.keyid),
     );
+  }
+  if (!isCanonicalBase64(parsed.sig)) {
+    fail("expo-signature sig is not canonical base64: " + JSON.stringify(parsed.sig.slice(0, 80)));
+    return;
   }
   const entry = registry.get(expectation.appId + "\n" + expectation.keyid);
   if (!entry) {
@@ -379,23 +452,29 @@ function assertAbsolute(diffs, side, testCase, response, registry) {
     fail("status " + response.status + " != expected " + expect.status);
   }
   for (const [name, assertion] of Object.entries(expect.headers ?? {})) {
-    const value = response.headers.get(name);
-    if (value === null) {
+    const values = headerValues(response, name);
+    if (values.length === 0) {
       fail("required header " + name + " is absent");
       continue;
     }
-    const exact = typeof assertion === "string" ? assertion : assertion.exact;
-    if (exact !== undefined && value.trim() !== exact) {
-      fail("header " + name + " = " + JSON.stringify(value.trim()) + ", expected " + JSON.stringify(exact));
+    if (values.length > 1) {
+      fail("required header " + name + " appears " + values.length +
+        " times: " + JSON.stringify(values));
+      continue;
     }
-    if (assertion.pattern && !new RegExp(assertion.pattern).test(value.trim())) {
-      fail("header " + name + " = " + JSON.stringify(value.trim()) + " does not match " + assertion.pattern);
+    const value = values[0];
+    const exact = typeof assertion === "string" ? assertion : assertion.exact;
+    if (exact !== undefined && trimOws(value) !== exact) {
+      fail("header " + name + " = " + JSON.stringify(trimOws(value)) + ", expected " + JSON.stringify(exact));
+    }
+    if (assertion.pattern && !new RegExp(assertion.pattern).test(trimOws(value))) {
+      fail("header " + name + " = " + JSON.stringify(trimOws(value)) + " does not match " + assertion.pattern);
     }
   }
   for (const name of expect.forbiddenHeaders ?? []) {
-    const value = response.headers.get(name);
-    if (value !== null) {
-      fail("forbidden header " + name + " present: " + JSON.stringify(value));
+    const values = headerValues(response, name);
+    if (values.length) {
+      fail("forbidden header " + name + " present: " + JSON.stringify(values));
     }
   }
 
@@ -422,12 +501,13 @@ function assertAbsolute(diffs, side, testCase, response, registry) {
       fail("body is not valid JSON: " + JSON.stringify(response.body.toString("utf8").slice(0, 200)));
       return null;
     }
-    assertJsonShape(diffs, side, "body", parsed, body.json);
+    if (parsed === null) fail("body is JSON null, expected a JSON object");
+    else assertJsonShape(diffs, side, "body", parsed, body.json);
     return null;
   }
   if (body.kind === "multipart") {
     const { parts, errors } = parseMultipartStrict(
-      response.body, response.headers.get("content-type") ?? "",
+      response.body, headerValues(response, "content-type")[0] ?? "",
     );
     for (const error of errors) fail(error);
     if (!parts) return null;
@@ -465,15 +545,24 @@ function assertAbsolute(diffs, side, testCase, response, registry) {
           }
         });
       }
+      // Parse failure and a successfully parsed JSON null are different
+      // defects and both fail: null is never a valid manifest/directive.
       let parsed;
+      let parseOk = true;
       try {
         parsed = JSON.parse(part.body.toString("utf8"));
       } catch {
+        parseOk = false;
         fail(label + " body is not valid JSON: " +
           JSON.stringify(part.body.toString("utf8").slice(0, 200)));
-        parsed = null;
       }
-      if (parsed !== null) assertJsonShape(diffs, side, label, parsed, expectedPart.json);
+      if (parseOk) {
+        if (parsed === null) {
+          fail(label + " body is JSON null, expected a JSON object");
+        } else {
+          assertJsonShape(diffs, side, label, parsed, expectedPart.json);
+        }
+      }
       const signatureValues = partHeaderValues(part, "expo-signature");
       if (signatureValues.length > 1) {
         diffs.push({
@@ -510,10 +599,10 @@ export function compareResponses(testCase, a, b, registry = new Map()) {
   if (a.status !== b.status) {
     differential("status differs: A=" + a.status + " B=" + b.status);
   }
-  const headersA = responseHeaderMap(a.headers);
-  const headersB = responseHeaderMap(b.headers);
+  const headersA = responseHeaderMap(a);
+  const headersB = responseHeaderMap(b);
   for (const name of new Set([...headersA.keys(), ...headersB.keys()])) {
-    if (headersA.get(name) !== headersB.get(name)) {
+    if (JSON.stringify(headersA.get(name) ?? null) !== JSON.stringify(headersB.get(name) ?? null)) {
       differential(
         "header " + name + " differs: A=" + JSON.stringify(headersA.get(name) ?? null) +
           " B=" + JSON.stringify(headersB.get(name) ?? null),
@@ -639,26 +728,97 @@ function registryGaps(cases, registry) {
   return gaps;
 }
 
-async function fetchTarget(baseUrl, testCase, timeoutMs) {
-  const url = new URL(testCase.request.path, baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
-  const init = {
-    method: testCase.request.method ?? "GET",
-    headers: testCase.request.headers ?? {},
-    redirect: "manual",
-    signal: AbortSignal.timeout(timeoutMs),
-  };
-  if (testCase.request.bodyJson !== undefined) {
-    init.body = JSON.stringify(testCase.request.bodyJson);
-    init.headers = { "content-type": "application/json", ...init.headers };
-  } else if (testCase.request.body !== undefined) {
-    init.body = testCase.request.body;
+// Run-over-run fingerprint of one response: status, every non-volatile
+// header (name -> ordered values, boundary parameter normalized), and the
+// body with ONLY the multipart framing normalized away (parts are hashed
+// by name, ordered header list and verbatim body bytes). A boundary string
+// appearing inside a part body is body content and changes the fingerprint;
+// a header changing between cycles changes it too.
+export function responseFingerprint(response) {
+  const hash = createHash("sha256");
+  hash.update("status:" + response.status + "\n");
+  const headers = responseHeaderMap(response);
+  for (const name of [...headers.keys()].sort()) {
+    hash.update("header:" + name + ":" + JSON.stringify(headers.get(name)) + "\n");
   }
-  const response = await fetch(url, init);
-  return {
-    status: response.status,
-    headers: response.headers,
-    body: Buffer.from(await response.arrayBuffer()),
-  };
+  const contentType = headerValues(response, "content-type")[0] ?? "";
+  const { parts, errors } = contentType.toLowerCase().includes("multipart/")
+    ? parseMultipartStrict(response.body, contentType)
+    : { parts: null, errors: [] };
+  if (parts && errors.length === 0) {
+    for (const part of parts) {
+      hash.update("part:" + JSON.stringify(part.name) + ":" +
+        JSON.stringify(part.headers) + ":" + part.body.length + "\n");
+      hash.update(part.body);
+      hash.update("\n");
+    }
+  } else {
+    hash.update("body:" + response.body.length + "\n");
+    hash.update(response.body);
+  }
+  return hash.digest("hex");
+}
+
+// Raw HTTP(S) request: node:http exposes response.rawHeaders (ordered,
+// duplicates preserved), which fetch merges away. Redirects are never
+// followed; the judge compares the response the target actually sent.
+function fetchTarget(baseUrl, testCase, timeoutMs) {
+  const url = new URL(testCase.request.path, baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
+  const headers = { ...(testCase.request.headers ?? {}) };
+  let body;
+  if (testCase.request.bodyJson !== undefined) {
+    body = Buffer.from(JSON.stringify(testCase.request.bodyJson), "utf8");
+    if (!Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
+      headers["content-type"] = "application/json";
+    }
+  } else if (testCase.request.body !== undefined) {
+    body = Buffer.from(testCase.request.body, "utf8");
+  }
+  if (body) headers["content-length"] = String(body.length);
+  const requestFn = url.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let deadline;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      fn(value);
+    };
+    const req = requestFn(url, {
+      method: testCase.request.method ?? "GET",
+      headers,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        const rawHeaders = [];
+        for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
+          rawHeaders.push([res.rawHeaders[i], res.rawHeaders[i + 1]]);
+        }
+        settle(resolve, {
+          status: res.statusCode,
+          rawHeaders,
+          headers: {
+            get: (name) => headerValues({ rawHeaders }, name)[0] ?? null,
+          },
+          body: Buffer.concat(chunks),
+        });
+      });
+      res.on("error", (error) => settle(reject, error));
+    });
+    // Absolute deadline for the whole request/response exchange. A socket
+    // inactivity timeout (req.setTimeout) is not enough: a response that
+    // trickles one byte at a time keeps resetting it and can hold the
+    // judge far past the configured bound.
+    deadline = setTimeout(() => {
+      req.destroy(new Error(
+        "request exceeded absolute deadline of " + timeoutMs + "ms"));
+    }, timeoutMs);
+    req.on("error", (error) => settle(reject, error));
+    if (body) req.write(body);
+    req.end();
+  });
 }
 
 export async function runBlackbox({
@@ -668,7 +828,16 @@ export async function runBlackbox({
   keyRegistry = [],
   publicKeyPem = null,
   timeoutMs = 10000,
-  requireCompleteCases = true,
+  // Execution-boundary fixture contract (default): `cases` must be the
+  // frozen fixture sequence exactly -- IDs in frozen order, each case's
+  // request/assertion fingerprint equal to the frozen case under the
+  // declared substitutions. Shape+ID checks alone let a caller replace
+  // every case with a health check under the original IDs and pass.
+  // testOnlyMutatedCases is the explicit escape for negative controls
+  // that intentionally break expectations; it is never set by the CLI or
+  // by a judging run, and shape validation still applies.
+  testOnlyMutatedCases = false,
+  substitutionOverrides = null,
 }) {
   if (!aUrl || !bUrl) {
     return {
@@ -678,12 +847,12 @@ export async function runBlackbox({
       results: [],
     };
   }
-  if (requireCompleteCases) {
-    const errors = cases.flatMap((testCase) => validateBlackboxCase(testCase));
-    const ids = new Set(cases.map((testCase) => testCase.id));
-    if (ids.size !== cases.length) errors.push("duplicate blackbox case ids");
-    for (const id of REQUIRED_BLACKBOX_CASES) {
-      if (!ids.has(id)) errors.push("required blackbox case " + JSON.stringify(id) + " is missing");
+  {
+    const errors = (cases ?? []).flatMap((testCase) => validateBlackboxCase(testCase));
+    if (!testOnlyMutatedCases) {
+      errors.push(...validateFrozenBlackboxCases(
+        cases, loadRawFixture(),
+        substitutionOverrides ?? substitutionOverridesFromEnv()));
     }
     if (errors.length) {
       return {
@@ -727,6 +896,10 @@ export async function runBlackbox({
       id: testCase.id,
       status: diffs.length ? "diff" : "pass",
       httpStatus: [responseA.status, responseB.status],
+      // Response fingerprints per side (status + headers + framing-
+      // normalized body): the live judge compares these across repeated
+      // runs to require identical results, not just identical verdicts.
+      fingerprint: [responseFingerprint(responseA), responseFingerprint(responseB)],
       diffs,
       diffCounts,
     });

@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"8.16.3"},"description":"Postgres-backed contract verification harness (stage-1 gate 3). Not part of the shipped product.","name":"xprem-postgres-contract","private":true,"type":"module"}

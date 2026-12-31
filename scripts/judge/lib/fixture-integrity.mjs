@@ -5,9 +5,12 @@
 // case, or a black-box case must turn the harness red (or NOT RUN), never
 // leave it green with less coverage.
 //
-// Adding coverage: add the case, then add its ID here in the same change.
+// Adding coverage: add the case, then add its ID and fingerprint here in
+// the same change.
 // Removing coverage deliberately requires removing the ID here too, which is
 // exactly the reviewable diff this module exists to force.
+
+import { createHash } from "node:crypto";
 
 export const FIXTURE_VERSIONS = {
   rollout: 2,
@@ -132,6 +135,41 @@ export const REQUIRED_BLACKBOX_CASES = [
   "unknown-route",
   "manifest-wrong-method",
 ];
+
+// Per-case request+assertion fingerprints (canonical-JSON SHA-256 of the
+// raw, pre-substitution case). Replacing a case with a weaker one under
+// the same ID -- e.g. manifest-v1-android swapped for the health check --
+// changes its fingerprint and is rejected here, so coverage cannot be
+// lost silently. Changing a case deliberately means updating its
+// fingerprint in the same reviewed diff.
+export const BLACKBOX_DEFAULTS_FINGERPRINT =
+  "cfd839489255adea6769bb4bcd057517ce9132465ba6b222ab2607cf28fd73ba";
+export const REQUIRED_BLACKBOX_CASE_FINGERPRINTS = {
+  "hc": "4c1b2491e30062d408e97689da26c038e81bdbde4b01005d40f8241ed766ff14",
+  "ready": "775536125943093b613faed2a088a1d500ec602a3103e7fdf7ebe7531e066290",
+  "manifest-v1-ios": "387756f1f713bc01af185dfa03a88e99baf239d7e2533d58dab62d28cb602d78",
+  "manifest-v1-android": "6effe7c9efef6bf4351e362993a6da01ffa6af9629c547fcb5bf9170a24ff9e9",
+  "manifest-v0-ios": "3b3a30cc8941bb6bfa09a3c98577c0ebdbf342946b8f1ae6fbbb912dbcea38df",
+  "manifest-v1-no-client-id": "e8fa513e1930e383aac48b3e7e21644ba4800e75facc8e190d76290d6f88922a",
+  "manifest-v1-expect-signature": "07a3a38721da030bb175e92b046c69bef5c0d87b45687c9845d183bec53e7463",
+  "manifest-v1-expect-signature-secondary": "4a57498388abced256bba7afd495a31adefb080ea2eb67f1c9e0c9279b4704b5",
+  "manifest-v1-unknown-signing-key": "3f5aec627e292358528e2eaa49a4cc65bb2d82168812e2769254124168f1d762",
+  "manifest-runtime-mismatch": "f18ca3368f695ca4351025335ba73766185f45b487613362fa91390861c01dd0",
+  "manifest-runtime-mismatch-v0": "c29fcfdc56a421b39a38fdf61237603a52614cb636fe7df13e0184c50a29be76",
+  "manifest-unknown-channel": "f812619e340d1e769ee911d8b706f007054273d11b64203ac4fa3075df9d0225",
+  "manifest-missing-channel": "4e2640e64f4fc93a5929a0ce49ef37cf14dc943486e0333d8eaa6267449ab7b1",
+  "manifest-missing-app-id": "f0345fbb74ca17bbc48e06597fa07066368ad2aa823ddd4b01e5eef9fcfdeb63",
+  "manifest-invalid-protocol-version": "737d831c5281652dcbcf93cef0012649c1a81f8ef05d4fc064d4e0377e8a8923",
+  "manifest-invalid-platform": "b1e3b19bd773c435c52fd6bd2a327293ebd746ae49b4ec47f1d7de6ce45e678a",
+  "manifest-missing-runtime": "c327ae96158be6c5ee42f80f5ad0923ae675c10063b80c964289536cc52d45fa",
+  "manifest-platform-runtime-query-fallback": "5ea9156b7413e8023cae9ec702bca0f07c00c5453344dbf4fb7194a426a2475b",
+  "branch-lists": "da868a691cbe92abda2b47c0dd586cad48aef9eba2202e0d2aa105f243460a72",
+  "branch-lists-all": "cd6c15f836cf1289412e606d072dff60162f5bc7525975394b3ca5cd62881f58",
+  "branch-lists-missing-channel": "a874c849f09c6e7a9f67e03df51548b17120181baee62e410a4ca8d6995f1d7e",
+  "branch-lists-invalid-platform": "7230fb9e99e9e7765deff398a6a012230f216fd2d665d146331735a857a4de6e",
+  "unknown-route": "45a874a6bf3e60b71b49172cda8a3a4501dabcb8eb39a2be6554cd31fc67625b",
+  "manifest-wrong-method": "06cdcf11207bcb4233713a35ca46a1d3552390622d53b0392a7068748696b07d",
+};
 
 export const MIN_BULK_DEVICES = 2000;
 export const BULK_PERCENTAGES = [1, 10, 30, 50, 90, 99];
@@ -376,6 +414,20 @@ export function validateBlackboxCase(testCase) {
   return errors;
 }
 
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort()
+      .map((key) => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+export function blackboxCaseFingerprint(testCase) {
+  return createHash("sha256").update(canonicalJson(testCase)).digest("hex");
+}
+
 export function validateBlackboxFixture(raw) {
   const errors = [];
   if (!checkVersion(errors, "blackbox", raw, FIXTURE_VERSIONS.blackbox)) return errors;
@@ -384,8 +436,114 @@ export function validateBlackboxFixture(raw) {
       errors.push("blackbox.defaults." + name + " missing");
     }
   }
+  if (blackboxCaseFingerprint(raw.defaults ?? null) !== BLACKBOX_DEFAULTS_FINGERPRINT) {
+    errors.push("blackbox.defaults: fingerprint mismatch (seed identity changed)");
+  }
   checkIds(errors, "blackbox.cases", raw.cases, REQUIRED_BLACKBOX_CASES, REQUIRED_BLACKBOX_CASES.length);
-  for (const testCase of raw.cases ?? []) errors.push(...validateBlackboxCase(testCase));
+  // Order is part of the contract: the sequence runs in file order, and a
+  // reordered fixture is a different sequence even with identical cases.
+  const idsInOrder = (raw.cases ?? []).map((testCase) => testCase?.id);
+  for (let i = 0; i < REQUIRED_BLACKBOX_CASES.length; i++) {
+    if (idsInOrder[i] !== REQUIRED_BLACKBOX_CASES[i]) {
+      errors.push(
+        "blackbox.cases: order changed at index " + i + ": " +
+          JSON.stringify(idsInOrder[i] ?? null) + " != frozen " +
+          JSON.stringify(REQUIRED_BLACKBOX_CASES[i]),
+      );
+      break;
+    }
+  }
+  for (const testCase of raw.cases ?? []) {
+    errors.push(...validateBlackboxCase(testCase));
+    const pinned = REQUIRED_BLACKBOX_CASE_FINGERPRINTS[testCase?.id];
+    if (pinned && blackboxCaseFingerprint(testCase) !== pinned) {
+      errors.push(
+        "blackbox case " + JSON.stringify(testCase.id) +
+          ": fingerprint mismatch (request or assertions changed under a required ID)",
+      );
+    }
+  }
+  return errors;
+}
+
+// The frozen substitution defaults, pinned by value (not only by the
+// fingerprint above): the execution-boundary check below re-derives the
+// expected programmatic cases from the raw fixture, and the derivation
+// needs the values themselves. validateBlackboxFixture's fingerprint
+// check keeps this table and the fixture file from drifting apart.
+export const FROZEN_BLACKBOX_DEFAULTS = {
+  APP_ID: "00000000-0000-4000-8000-000000000001",
+  BRANCH: "main",
+  CHANNEL: "production",
+  CLIENT_ID: "9d2f0c4a-5b6e-47a1-8c3d-2e4f6a8b0c1d",
+  MAIN_KEY_ID: "main",
+  RUNTIME: "1.0.0",
+  SECONDARY_KEY_ID: "secondary",
+};
+
+function substituteFrozen(text, vars) {
+  return text.replace(/\$\{([A-Z_]+)\}/g, (match, name) =>
+    vars[name] !== undefined ? vars[name] : match);
+}
+
+function substituteFrozenDeep(value, vars) {
+  if (typeof value === "string") return substituteFrozen(value, vars);
+  if (Array.isArray(value)) return value.map((item) => substituteFrozenDeep(item, vars));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, substituteFrozenDeep(item, vars)]),
+    );
+  }
+  return value;
+}
+
+// Execution-boundary contract for programmatic runBlackbox inputs: the
+// cases a caller hands the runner must be exactly the frozen fixture
+// sequence -- same IDs in the same order, and each case's canonical
+// fingerprint equal to the frozen case after ${VAR} substitution with
+// the frozen defaults (plus any caller-declared substitution overrides,
+// which are themselves pinned by the fingerprint of the result).
+// Validating the raw file alone is not enough: a caller that replaced
+// every case with a health check under the original IDs once passed
+// 24/24 through the exported runner. Intentional mutations (negative
+// controls) must go through the runner's explicit test-only option,
+// never through this path.
+export function validateFrozenBlackboxCases(cases, rawFixture, substitutionOverrides = {}) {
+  const errors = [];
+  if (!Array.isArray(cases)) return ["blackbox cases: not an array"];
+  const vars = { ...FROZEN_BLACKBOX_DEFAULTS };
+  for (const [name, value] of Object.entries(substitutionOverrides ?? {})) {
+    if (!(name in FROZEN_BLACKBOX_DEFAULTS)) {
+      errors.push("blackbox substitution override " + JSON.stringify(name) +
+        " is not a frozen default name");
+    } else if (typeof value !== "string" || value === "") {
+      errors.push("blackbox substitution override " + JSON.stringify(name) +
+        " must be a non-empty string");
+    } else {
+      vars[name] = value;
+    }
+  }
+  const frozen = rawFixture?.cases;
+  if (!Array.isArray(frozen)) return [...errors, "frozen blackbox fixture: cases missing"];
+  if (cases.length !== frozen.length) {
+    errors.push("blackbox cases: cardinality " + cases.length +
+      " != frozen sequence length " + frozen.length);
+  }
+  const count = Math.min(cases.length, frozen.length);
+  for (let i = 0; i < count; i++) {
+    const expected = substituteFrozenDeep(frozen[i], vars);
+    if (cases[i]?.id !== expected.id) {
+      errors.push("blackbox cases[" + i + "]: id " + JSON.stringify(cases[i]?.id ?? null) +
+        " != frozen id " + JSON.stringify(expected.id) + " (order is pinned)");
+      continue;
+    }
+    if (blackboxCaseFingerprint(cases[i]) !== blackboxCaseFingerprint(expected)) {
+      errors.push("blackbox case " + JSON.stringify(expected.id) +
+        ": request/assertion fingerprint differs from the frozen case" +
+        " (programmatic substitution of a weaker case is rejected;" +
+        " intentional mutations need the explicit test-only path)");
+    }
+  }
   return errors;
 }
 

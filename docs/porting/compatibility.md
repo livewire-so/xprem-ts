@@ -94,9 +94,11 @@ sites; each is replaced by the community fallback specified in
 fail-closed (PORTING.md section 12): unsupported permission features —
 including API key restrictions and branch protection — are never silently
 unenforced. On a database shared with a Go deployment, restricted
-configurations this port cannot enforce are rejected or explicitly
-recorded as an operator decision, never dropped without a signal. GeoIP
-rules evaluate without location. These cases are differential-judge
+configurations this port cannot enforce cause the affected requests
+to be rejected; logging or recording the restriction may accompany
+the refusal but never substitutes for it. GeoIP rules whose location
+input is unavailable deny the governed request rather than evaluating
+as if no restriction existed. These cases are differential-judge
 targets with independent denial tests.
 These divergences are intentional and must be stated in deployment
 documentation.
@@ -105,6 +107,10 @@ documentation.
 
 - Pre-signing of fixed manifest/directive bodies (response equivalence is
   preserved and judged byte-for-byte).
+- JWT verification is stricter than Go's: the port pins `alg` to HS256
+  and requires `exp` at every site, while Go's bare `ParseWithClaims`
+  accepts HS384/HS512 and exp-less tokens at sites that do not check
+  manually (PORTING.md section 9). No token Go mints is affected.
 - Job execution host per runtime (cron triggers, pg_cron, in-process
   scheduler) behind identical job definitions.
 - Observability implementation (no Observe/ClickHouse writes).

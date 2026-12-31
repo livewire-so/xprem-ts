@@ -33,6 +33,8 @@ jobs:
         run: node scripts/judge/blackbox-selftest.mjs
       - name: Golden fixtures against the Go original
         run: go test ./scripts/judge/gocheck/...
+      - name: Judge toolkit unit proofs (seed normalization, DB ownership)
+        run: go test ./scripts/judge/livekit/ -count=1
       - name: DB contract (migrations and SQL unchanged vs upstream pin)
         run: node scripts/porting/check-db-contract.mjs
       - name: Runtime spikes (signing, streaming)
@@ -40,3 +42,98 @@ jobs:
           node scripts/porting/spike-signing.mjs
           bun scripts/porting/spike-signing.mjs
           node scripts/porting/spike-streaming.mjs
+
+  # Clean-room oracle build: the ONLY job that checks out the pinned
+  # upstream commit. It builds the reference server binary and hands it
+  # to the judge job as an artifact; the judge job never sees upstream
+  # source (this tree's included server source is not built either --
+  # the oracle binary is the only server the judge boots). The oracle
+  # is a test reference only, never a distribution artifact, and no
+  # port code is derived from building or running it.
+  oracle-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: mercuretechnologies/xprem
+          ref: 6c8db842db761fffe1c755247623b8df1b59048c
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26
+      - name: Build the pinned upstream reference oracle
+        run: |
+          mkdir -p /tmp/judge-oracle
+          go build -o /tmp/judge-oracle/api ./cmd/api
+      - uses: actions/upload-artifact@v4
+        with:
+          name: judge-oracle-api
+          path: /tmp/judge-oracle/api
+          if-no-files-found: error
+          retention-days: 1
+
+  # Stage-1 gates 1-2: seeded Go-vs-Go black-box (twice, identical results)
+  # and the stateful judge sequences, against the oracle binary artifact
+  # and Postgres. This job checks out only this repo and downloads the
+  # oracle binary; it contains no upstream source checkout and builds no
+  # server source. The seed tool it builds is this repo's own fixture
+  # code.
+  live-judge:
+    needs: oracle-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: judge_admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      JUDGE_REQUIRE_STATEFUL: "1"
+      JUDGE_PG_ADMIN_URL: postgres://postgres:postgres@localhost:5432/judge_admin?sslmode=disable
+      JUDGE_ORACLE_BIN: /tmp/judge-bin/api
+      JUDGE_SEED_BIN: /tmp/judge-bin/seed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: judge-oracle-api
+          path: /tmp/judge-bin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.go/pkg/mod
+          key: ${{ runner.os }}-go-mod-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-mod-
+      - name: Make the oracle binary executable and build the judge seed tool
+        run: |
+          chmod +x "$JUDGE_ORACLE_BIN"
+          mkdir -p /tmp/judge-bin
+          go build -o "$JUDGE_SEED_BIN" ./scripts/judge/seed
+      # The stateful suite creates its own owned database from the admin
+      # URL and drops it with its ownership token; no pre-created shared
+      # test database is used or mutated.
+      - name: Stateful judge sequences (rollout promotion rollback, publish verification)
+        run: go test ./scripts/judge/stateful/ -count=1 -v
+      - name: Live judge (seeded Go-vs-Go black-box x2, unauthorized publish)
+        run: node scripts/judge/live.mjs

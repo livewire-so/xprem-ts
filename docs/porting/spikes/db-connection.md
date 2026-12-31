@@ -298,3 +298,91 @@ connection-path defect, never a reason to edit SQL silently.
 6. Does any deployment need session mode at all, or is
    direct-for-migrations + transaction-pooler-for-requests sufficient
    everywhere?
+
+## 7. Measured: Postgres-backed contract harness (2026-12-31)
+
+Gate 3 is implemented as `scripts/porting/postgres-contract/run.mjs`
+(CI: `.github/workflows/postgres-contract.yml`, Postgres 16 service +
+transaction-mode PgBouncer, job timeout 15 min). Migrations run
+through goose exactly as production does (`migrate/main.go`:
+advisory lock, `WithAllowMissing`, NO TRANSACTION honored, and
+`migrations.SetEngine` with a real engine + local bucket, so the
+asset-mapping backfill actually copies). Everything else goes
+through node-postgres. The harness requires an explicit
+`CONTRACT_ADMIN_URL` (no default), creates uniquely named databases
+exclusively, and drops only its own; without `POOLER_URL` it fails
+rather than exiting green (`CONTRACT_ALLOW_NO_POOLER=1` runs the
+rest but exits 3, incomplete evidence). Connection URLs reject
+dbname/database/host/GUC query overrides (pgx applies them after
+the path), every connection verifies the owned database's name+OID
+before writing, and cleanup revalidates OID/owner/ownership comment
+before dropping. Local run against PostgreSQL 16.4 +
+PgBouncer 1.22: **54/54 checks, ~11 s**, plus the committed
+mutation self-test (`postgres-contract/selftest.mjs`, 24/24)
+(strengthened after two adversarial reviews; the earlier 30/30
+run's deadlock, upgrade, prepared/pooler, catalog, and type checks
+were shown to admit false passes and have been replaced). Catalog
+definitions are stored verbatim; the previous normalization
+tokenizer rewrote escaped literals and hung on `$` in identifiers. Covered: fresh apply (52/52 exact
+applied set), replay no-op, catalog snapshot vs committed baseline
+(30 tables incl. `goose_db_version`, 242 columns, 78 constraints,
+76 indexes with validity, 5 triggers, 35 functions, 8 sequences
+with properties), seeded upgrade from `20260724120000` with
+intermediate version/schema assertions and row values/relationships
+verified, backfill copy across `20260913120000`, out-of-order
+`WithAllowMissing` application, explicit + error-mid-transaction
+rollback, SQLSTATEs 23505/23503 incl. measured ON DELETE RESTRICT,
+advisory-lock and `FOR UPDATE` contention (55P03), parameter-bound
+driver type round-trips (µs asserted server-side; driver conflates
+jsonb `'null'` with SQL NULL — asserted as a stated limit), named
+prepared statements on 4 concurrent pool connections (distinct
+backend pids), and through the transaction pooler (mode verified
+via `SHOW CONFIG`; backend reassignment compelled by occupying the
+whole pool): atomicity, `FOR UPDATE` contention, named prepared
+statements across a forced backend change.
+
+Findings that change earlier estimates:
+
+- **Concurrent migrators deadlock upstream [measured].** Two runners
+  on a fresh DB: the holder reaches a NO TRANSACTION
+  `CREATE INDEX CONCURRENTLY`, which waits for every open transaction;
+  the waiter's blocking `pg_advisory_lock` is itself an open
+  transaction, so each waits for the other (`advisory` vs
+  `virtualxid` waits in `pg_stat_activity`). Production resolves it
+  only via the 5-minute `advisoryLockWaitTimeout`, after which the
+  waiter exits non-zero and the holder completes; a waiter retry is
+  then a no-op. `pgtest` already documents this cycle and polls
+  `pg_try_advisory_lock`; the production migration lock does not.
+  Exactly-once application holds, but "the rest wait then no-op"
+  (the `AcquireMigrationLock` comment) is not what happens when the
+  holder runs a concurrent-index migration. The harness asserts this
+  measured semantics (simulating the timeout by terminating the
+  waiter backend, identified by `application_name` in the blocker
+  graph) and passes the both-succeed branch if upstream fixes the
+  lock; both branches require the exact applied set and catalog
+  equality, so two no-op migrators cannot pass. DB code stays unchanged; single-migrator
+  enforcement (open question 5) is therefore load-bearing, not
+  cosmetic.
+- **Session advisory lock through transaction pooling is not just
+  unsupported, it is silently wrong [measured]:** a second client
+  `pg_try_advisory_lock` returned `true` (re-entered on the same
+  pooled server connection) while the first client believed it held
+  the lock exclusively.
+- **Driver types [measured, node-postgres defaults]:** `int8` returns
+  a string (exact beyond 2^53 — the port must not coerce to Number);
+  `numeric` returns an exact string; `timestamptz` returns a JS Date
+  at millisecond precision while the server preserves microseconds
+  (µs are lost client-side); `bytea` returns a Buffer; jsonb `'null'`
+  and SQL NULL both map to JS null and are distinguishable only
+  server-side. `numeric`/`bytea` occur in zero upstream columns
+  (measured); they were exercised on a scratch table.
+- **Restrict violations surface as 23503**, not 23001; the Go branch
+  on 23001 is defensive.
+
+Still not covered by this harness: Supavisor and Hyperdrive paths
+(deployed smoke only), prepared-statement behavior under Supavisor
+(where it is unsupported), cancellation reaching the backend,
+read-after-write under Hyperdrive caching, pool exhaustion, and
+Go/TS mixed operation on one database (section 5 items 5, 8, 12–14
+in part). Those remain connection-path verification for the runtime
+stages, not gate-3 blockers.

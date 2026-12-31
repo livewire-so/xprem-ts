@@ -560,9 +560,9 @@ ${tsEeDeps.length} sites. Exact sites: \`inventory.json\`.
 | ee package | Community fallback in the port | Direction |
 | --- | --- | --- |
 | \`ee/rbac\` | Admin/member roles only; finer permission checks deny | fail-closed |
-| \`ee/apikeyrestrictions\` | Restricted keys are rejected or explicitly recorded; never silently unenforced (PORTING.md section 12) | fail-closed |
-| \`ee/geoip\` | No GeoIP enrichment; location-dependent rules see no location | rule-dependent |
-| \`ee/branchprotection\` | Protected-branch configurations are rejected or explicitly recorded; never silently unenforced (PORTING.md section 12) | fail-closed |
+| \`ee/apikeyrestrictions\` | Operations governed by a restricted key are rejected when the restriction cannot be enforced; recording the restriction never substitutes for refusal (PORTING.md section 12) | fail-closed |
+| \`ee/geoip\` | No GeoIP enrichment; a location-dependent restriction that cannot be evaluated denies the governed request | fail-closed |
+| \`ee/branchprotection\` | Operations governed by branch protection are rejected when the protection cannot be enforced; recording the configuration never substitutes for refusal (PORTING.md section 12) | fail-closed |
 | \`ee/audit\` | No audit log writes | n/a |
 | \`ee/identity\` | No device check-in recording | n/a |
 | \`ee/observe\` | Ingest endpoints ack-and-drop after auth and rate limits; no ClickHouse writes | n/a |
@@ -578,9 +578,10 @@ removed or replaced by inactive stubs in the dashboard stage; the frozen
 import baseline must only shrink.
 
 Fallback behavior is an intentional divergence from the Go original and is
-recorded in \`compatibility.md\`. Fail-open rows are security-relevant
-divergences and must be called out in deployment documentation; every other
-unsupported permission feature fails closed.
+recorded in \`compatibility.md\`. There are no fail-open rows: every
+unsupported permission feature fails closed, and a future fail-open
+exception would be a security-relevant divergence requiring a
+PORTING.md section 12 amendment first.
 `;
 
 const outputs = new Map([
