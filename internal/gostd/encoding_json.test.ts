@@ -10,6 +10,13 @@ import {
   errJsonUnexpectedEOF,
   jsonCompactRaw,
   jsonDecode,
+  jsonEncodeAny,
+  jsonEncodeBytes,
+  jsonEncodeFloat,
+  jsonEncodeIntKeyMap,
+  jsonEncodeQuoted,
+  jsonEncodeRaw,
+  jsonEncodeTime,
   jsonEncodeStringMap,
   jsonField,
   jsonQuote,
@@ -1404,4 +1411,81 @@ test("direct decoder use, abort partial state, placeholder cleanup", () => {
     /contract violation/,
   );
   assert.equal(bad.v, 7);
+});
+
+test("marshal float formatting follows Go notation thresholds", () => {
+  const f64: Array<[number, string]> = [
+    [0.1, "0.1"],
+    [100, "100"],
+    [1e20, "100000000000000000000"],
+    [1e21, "1e+21"],
+    [0.000001, "0.000001"],
+    [1e-7, "1e-7"],
+    [1.5e-7, "1.5e-7"],
+    [-0, "-0"],
+    [0, "0"],
+    [123456789.123456789, "123456789.12345679"],
+    [5e-324, "5e-324"],
+    [1.7976931348623157e308, "1.7976931348623157e+308"],
+    [-2.5e-10, "-2.5e-10"],
+  ];
+  for (const [value, expected] of f64) {
+    assert.equal(jsonEncodeFloat(value, 64), expected, String(value));
+  }
+  // float32 prints the shortest float32 round-trip.
+  assert.equal(jsonEncodeFloat(0.1, 32), "0.1");
+  assert.equal(jsonEncodeFloat(0.333333333333, 32), "0.33333334");
+  assert.equal(jsonEncodeFloat(123456789, 32), "123456790");
+  assert.equal(jsonEncodeFloat(1e21, 32), "1e+21");
+  assert.equal(jsonEncodeFloat(1e-7, 32), "1e-7");
+  assert.equal(jsonEncodeFloat(-0, 32), "-0");
+  assert.throws(() => jsonEncodeFloat(NaN, 64), /unsupported value: NaN/);
+  assert.throws(() => jsonEncodeFloat(Infinity, 64), /unsupported value: \+Inf/);
+  assert.throws(() => jsonEncodeFloat(-Infinity, 32), /unsupported value: -Inf/);
+});
+
+test("marshal bytes/raw/time/quoted/int-key-map primitives", () => {
+  assert.equal(jsonEncodeBytes(null), "null");
+  assert.equal(jsonEncodeBytes(new Uint8Array(0)), '""');
+  assert.equal(jsonEncodeBytes(utf8Bytes("hello")), '"aGVsbG8="');
+  assert.equal(jsonEncodeRaw(null), "null");
+  assert.equal(jsonEncodeRaw(utf8Bytes(' { "a" : 1 } ')), '{"a":1}');
+  assert.throws(() => jsonEncodeRaw(new Uint8Array(0)), /MarshalJSON/);
+  // Zero time and a fractional instant.
+  assert.equal(jsonEncodeTime(-62135596800000000000n), '"0001-01-01T00:00:00Z"');
+  assert.equal(
+    jsonEncodeTime(1767323045500000000n),
+    '"2026-01-02T03:04:05.5Z"',
+  );
+  assert.throws(
+    () => jsonEncodeTime(253402300800000000000n), // year 10000
+    /error calling MarshalJSON for type time\.Time: Time\.MarshalJSON: year outside of range/,
+  );
+  assert.equal(jsonEncodeQuoted("123"), '"123"');
+  assert.equal(jsonEncodeQuoted('"hi"'), '"\\"hi\\""');
+  // Int keys sort by decimal string, not numerically.
+  assert.equal(
+    jsonEncodeIntKeyMap([[10n, '"ten"'], [2n, '"two"'], [-1n, '"neg"']]),
+    '{"-1":"neg","10":"ten","2":"two"}',
+  );
+  assert.equal(jsonQuote("\b\f"), '"\\b\\f"');
+});
+
+test("marshal interface values", () => {
+  assert.equal(jsonEncodeAny(null), "null");
+  assert.equal(jsonEncodeAny(true), "true");
+  assert.equal(jsonEncodeAny("x<"), '"x\\u003c"');
+  assert.equal(jsonEncodeAny(1.5), "1.5");
+  assert.equal(jsonEncodeAny(9007199254740993n), "9007199254740993");
+  assert.equal(jsonEncodeAny([1, "a", null]), '[1,"a",null]');
+  assert.equal(jsonEncodeAny({ b: 1, a: 2 }), '{"a":2,"b":1}');
+  assert.equal(
+    jsonEncodeAny(new Map([["b", 1], ["a", 2]])),
+    '{"a":2,"b":1}',
+  );
+  assert.equal(jsonEncodeAny(utf8Bytes("hi")), '"aGk="');
+  assert.throws(() => jsonEncodeAny(undefined), /unsupported type/);
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  assert.throws(() => jsonEncodeAny(cyclic), /cycle/);
 });

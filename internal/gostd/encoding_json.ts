@@ -11,13 +11,12 @@
 // raw-token precision, and Go's syntax/type error messages with byte
 // offsets.
 //
-// Marshal-side scope: the scalar/container marshal primitives
-// (generated struct/map/slice encoders and their helpers) are a
-// separate shard and are NOT in this file yet. What exists here on
-// the marshal side is only jsonQuote, jsonCompactRaw, and
-// jsonEncodeStringMap. Do not hand-roll the missing primitives at
-// call sites; they land with the marshal shard under the same
-// generator contract.
+// Marshal side: jsonQuote, jsonCompactRaw, the map encoders, and
+// the scalar/container primitives at the end of this file
+// (jsonEncodeFloat, jsonEncodeBytes, jsonEncodeRaw, jsonEncodeTime,
+// jsonEncodeQuoted, jsonEncodeIntKeyMap, jsonEncodeAny,
+// jsonUnsupportedMarshal). Generated marshal<Name> functions compose
+// them per field; do not hand-roll equivalents at call sites.
 //
 // Generator contract (decode side). For a Go struct Foo in package
 // pkg, the generated decoder is:
@@ -97,14 +96,15 @@
 //     trailing values remain, EOF on empty input).
 
 import { PortError } from "../types/errors.ts";
+import { base64StdEncode } from "./encoding_base64.ts";
 import { equalFold, stringCompare, stringFromUtf8 } from "./strings.ts";
 import { quote } from "./strconv.ts";
-import { parseRFC3339Nano } from "./time.ts";
+import { formatRFC3339Nano, parseRFC3339Nano } from "./time.ts";
 import { isPrint } from "./unicode.ts";
 
 // Go encoding/json string encoding with HTML escaping on (the
 // json.Marshal default): <, >, & become \u003c etc., U+2028/U+2029
-// are escaped, control characters use \n \r \t or \u00XX, and DEL
+// are escaped, control characters use \n \r \t \b \f or \u00XX, and DEL
 // (0x7f) passes through literally, as in Go. Invalid UTF-8 becomes
 // U+FFFD in Go; a JS string cannot hold invalid UTF-8, so the only
 // input reaching that path is a lone surrogate - and JSON marshal is
@@ -121,6 +121,8 @@ export function jsonQuote(s: string): string {
       case "\n": out += "\\n"; continue;
       case "\r": out += "\\r"; continue;
       case "\t": out += "\\t"; continue;
+      case "\b": out += "\\b"; continue;
+      case "\f": out += "\\f"; continue;
       case "<": out += "\\u003c"; continue;
       case ">": out += "\\u003e"; continue;
       case "&": out += "\\u0026"; continue;
@@ -2635,4 +2637,174 @@ export function jsonEncodeStringMap(
   const sorted = [...entries].sort((a, b) => stringCompare(a[0], b[0]));
   const parts = sorted.map(([k, v]) => `${jsonQuote(k)}:${v}`);
   return "{" + parts.join(",") + "}";
+}
+
+// --- Marshal primitives (generated marshal<Name> composition) ---
+
+// Go float marshal: shortest round-trip decimal, 'f' form for
+// 1e-6 <= |x| < 1e21, 'e' form outside it with a cleaned exponent
+// (e-9, not e-09; the sign stays, e+21). NaN and +-Inf are marshal
+// errors, never null. bitSize 32 rounds through float32 first and
+// prints the shortest float32 round-trip (0.1, not the float64
+// expansion of the widened value).
+export function jsonEncodeFloat(value: number, bitSize: 32 | 64): string {
+  if (Number.isNaN(value)) {
+    throw new PortError("json: unsupported value: NaN");
+  }
+  if (!Number.isFinite(value)) {
+    throw new PortError(
+      `json: unsupported value: ${value > 0 ? "+Inf" : "-Inf"}`,
+    );
+  }
+  const v = bitSize === 32 ? Math.fround(value) : value;
+  if (v === 0) return Object.is(v, -0) ? "-0" : "0";
+  const abs = Math.abs(v);
+  const useExp = abs < 1e-6 || abs >= 1e21;
+  if (bitSize === 64) {
+    // JS shortest round-trip digits match Go's; only the notation
+    // thresholds differ, and String() switches at the same points
+    // except that it never uses 'e' inside [1e-6, 1e21).
+    return useExp ? v.toExponential() : String(v);
+  }
+  // Shortest precision that round-trips through float32, then
+  // reformat its digits in Go's notation for the magnitude.
+  let digits = "";
+  let exp10 = 0; // value = 0.digits * 10^exp10, digits[0] != 0
+  for (let prec = 1; prec <= 9; prec++) {
+    const candidate = v.toExponential(prec - 1);
+    if (Math.fround(Number(candidate)) === v) {
+      const [mantissa, exp] = candidate.split("e");
+      digits = mantissa.replace("-", "").replace(".", "");
+      exp10 = Number(exp) + 1;
+      break;
+    }
+  }
+  const sign = v < 0 ? "-" : "";
+  if (useExp) {
+    const mantissa = digits.length === 1
+      ? digits
+      : `${digits[0]}.${digits.slice(1)}`;
+    const e = exp10 - 1;
+    return `${sign}${mantissa}e${e < 0 ? "-" : "+"}${Math.abs(e)}`;
+  }
+  if (exp10 <= 0) return `${sign}0.${"0".repeat(-exp10)}${digits}`;
+  if (exp10 >= digits.length) {
+    return sign + digits + "0".repeat(exp10 - digits.length);
+  }
+  return `${sign}${digits.slice(0, exp10)}.${digits.slice(exp10)}`;
+}
+
+// []byte marshal: standard base64 with padding, quoted; nil is
+// null, empty non-nil is "".
+export function jsonEncodeBytes(value: Uint8Array | null): string {
+  return value === null ? "null" : jsonQuote(base64StdEncode(value));
+}
+
+// json.RawMessage marshal: nil is null; non-nil compacts (and an
+// empty or invalid RawMessage is a marshal error, jsonCompactRaw).
+export function jsonEncodeRaw(value: Uint8Array | null): string {
+  return value === null ? "null" : jsonCompactRaw(value);
+}
+
+// time.Time marshal: quoted RFC3339Nano. A year outside [0, 9999]
+// is Go's MarshalJSON error, wrapped the way encoding/json wraps
+// it.
+export function jsonEncodeTime(unixNanos: bigint): string {
+  try {
+    return jsonQuote(formatRFC3339Nano(unixNanos));
+  } catch (err) {
+    if (err instanceof PortError) {
+      throw new PortError(
+        `json: error calling MarshalJSON for type time.Time: ${err.message}`,
+        { causes: [err] },
+      );
+    }
+    throw err;
+  }
+}
+
+// The ,string tag on the marshal side: the already-encoded literal
+// (number, bool, or quoted string) is itself quoted as a string.
+export function jsonEncodeQuoted(literal: string): string {
+  return jsonQuote(literal);
+}
+
+// Go map with integer keys: keys render as decimal strings and sort
+// by that string bytewise ("-1", "10", "2"), not numerically.
+// Values arrive already encoded, as jsonEncodeStringMap.
+export function jsonEncodeIntKeyMap(
+  entries: ReadonlyArray<readonly [bigint | number, string]>,
+): string {
+  return jsonEncodeStringMap(
+    entries.map(([k, v]) => [String(k), v] as const),
+  );
+}
+
+// Marshal of a kind Go cannot encode (chan, func, complex, a
+// non-nil non-empty interface value, an unsupported map key type):
+// encoding/json reports the unsupported type. A nil interface
+// marshals as null before reaching here; generated code checks.
+export function jsonUnsupportedMarshal(goType: string): never {
+  throw new PortError(`json: unsupported type: ${goType}`);
+}
+
+// interface{} marshal for the shapes a decoded-then-re-encoded
+// value can hold: null, bool, string, float64 number, bigint (a Go
+// integer in an interface), []byte (base64), arrays, and string-keyed
+// maps/objects with bytewise-sorted keys. Anything else is an
+// unsupported type, as Go reports for chan/func/complex values.
+export function jsonEncodeAny(value: unknown): string {
+  return encodeAny(value, new Set());
+}
+
+function encodeAny(value: unknown, seen: Set<object>): string {
+  if (value === null) return "null";
+  switch (typeof value) {
+    case "boolean":
+      return value ? "true" : "false";
+    case "string":
+      return jsonQuote(value);
+    case "number":
+      return jsonEncodeFloat(value, 64);
+    case "bigint":
+      return value.toString();
+    case "object":
+      break;
+    default:
+      return jsonUnsupportedMarshal(typeof value);
+  }
+  if (value instanceof Uint8Array) return jsonEncodeBytes(value);
+  if (seen.has(value)) {
+    throw new PortError(
+      "json: unsupported value: encountered a cycle via interface{}",
+    );
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return "[" + value.map((v) => encodeAny(v, seen)).join(",") + "]";
+    }
+    if (value instanceof Map) {
+      const entries: Array<readonly [string, string]> = [];
+      for (const [k, v] of value) {
+        if (typeof k !== "string") {
+          return jsonUnsupportedMarshal("map[interface {}]interface {}");
+        }
+        entries.push([k, encodeAny(v, seen)]);
+      }
+      return jsonEncodeStringMap(entries);
+    }
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return jsonUnsupportedMarshal("interface {}");
+    }
+    const record = value as Record<string, unknown>;
+    return jsonEncodeStringMap(
+      Object.keys(record).map(
+        (k) => [k, encodeAny(record[k], seen)] as const,
+      ),
+    );
+  } finally {
+    seen.delete(value);
+  }
 }
