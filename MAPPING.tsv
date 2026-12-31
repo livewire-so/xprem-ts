@@ -403,7 +403,9 @@ cmd/api/main.go	cmd/api/main.ts	stub	mit	D3	graceful shutdown adopted (D-8): SIG
 	cmd/api/supabase-edge.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 	cmd/api/vercel.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 	cmd/api/workers.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
-config/apps.go	config/apps.ts	pending	mit	D3	marshal/decode absent until generator	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6 code landed, marshal/decode blocked on D-21 generator TODO(port)
+config/apps.go	config/apps.ts	ported	mit	D3	marshal/decode via generated apps.marshal.ts	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6 code; D-21 generator landed T1, TODO removed, promoted
+	config/apps.marshal.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
+	config/apps.marshal.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
 config/apps_test.go	config/apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 config/config.go	config/config.ts	ported	mit	D2	fatal default throws FatalExitError unless exit injected; entry point must wire exit	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; env capture fail-closed, init order guards
 config/config_test.go	config/config.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -838,7 +840,7 @@ internal/handlers/republish_handler.go	internal/handlers/republish_handler.ts	pe
 internal/handlers/rollback_handler.go	internal/handlers/rollback_handler.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/upload_handler.go	internal/handlers/upload_handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/handlers/uploaded_content.go	internal/handlers/uploaded_content.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/helpers/auth.go	internal/helpers/auth.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c ; dependency not landed yet (providers/expo or types)
+internal/helpers/auth.go	internal/helpers/auth.ts	ported	mit	D3	async; Auth shape confirmed types T1	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf; types+providers landed, auth.test.ts pass, promoted
 internal/helpers/auth_test.go	internal/helpers/auth.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/helpers/client_ip.go	internal/helpers/client_ip.ts	ported	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/helpers/client_ip_test.go	internal/helpers/client_ip.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -1039,8 +1041,11 @@ internal/services/user_service_test.go	internal/services/user_service.test.ts	pe
 internal/types/asset_mapping_test.go	internal/types/asset_mapping.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 	internal/types/clock.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 injected clock contract (PORTING.md section 8); no upstream file counterpart
 	internal/types/errors.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 shared error convention home (D-1); no single upstream file counterpart
-internal/types/types.go	internal/types/types.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/types/update_feed_cursor.go	internal/types/update_feed_cursor.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/types/types.go	internal/types/types.ts	ported	mit	D2	classes, embedding extends; BucketFile.reader nullable, non-nil marshal unsupported divergence; int family bigint; Auth plain-object compatible	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T1 D-21 generator; review fixes 2a6d2be/16ea3b2
+	internal/types/types.marshal.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
+	internal/types/types.marshal.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
+internal/types/update_feed_cursor.go	internal/types/update_feed_cursor.ts	ported	mit	D1	generated decode alias decodeUpdateFeedCursorJson; time offset loss on re-marshal recorded	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T1
+	internal/types/update_feed_cursor.marshal.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
 internal/types/update_feed_cursor_test.go	internal/types/update_feed_cursor.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/update/asset_content_type.go	internal/update/asset_content_type.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/update/asset_content_type_test.go	internal/update/asset_content_type.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
@@ -1059,7 +1064,10 @@ prometheus.yml	prometheus.yml	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b
 	scripts/porting/check-ee-boundary.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 	scripts/porting/check-token-ledger.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
 	scripts/porting/ee-import-baseline.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
+	scripts/porting/fixtures/generate-marshal.golden.txt	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
 	scripts/porting/generate-inventory.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
+	scripts/porting/generate-marshal.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
+	scripts/porting/generate-marshal.test.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit
 scripts/test-docker-nonroot.sh	scripts/test-docker-nonroot.sh	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 skills/xprem-configure-expo/SKILL.md	skills/xprem-configure-expo/SKILL.md	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	
 skills/xprem-connect-mcp/SKILL.md	skills/xprem-connect-mcp/SKILL.md	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	

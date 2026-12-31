@@ -3,7 +3,7 @@
   "generated_by": "scripts/porting/generate-inventory.mjs",
   "totals": {
     "tracked_files": 1092,
-    "mapping_rows": 1159
+    "mapping_rows": 1167
   },
   "by_license": {
     "asset": {
@@ -177,12 +177,12 @@
       "loc": 7728
     },
     "pending": {
-      "files": 799,
-      "loc": 185068
+      "files": 795,
+      "loc": 183929
     },
     "ported": {
-      "files": 20,
-      "loc": 2405
+      "files": 24,
+      "loc": 3544
     },
     "stub": {
       "files": 1,

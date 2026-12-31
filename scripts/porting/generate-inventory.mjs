@@ -103,6 +103,15 @@ const TS_ONLY = [
   "cmd/api/vercel.ts",
   "cmd/api/workers.ts",
   "platform/README.md",
+  // D-21 marshal generator and generated pairs (stage-5 T1).
+  "scripts/porting/generate-marshal.mjs",
+  "scripts/porting/generate-marshal.test.mjs",
+  "scripts/porting/fixtures/generate-marshal.golden.txt",
+  "internal/types/types.marshal.ts",
+  "internal/types/types.marshal.test.ts",
+  "internal/types/update_feed_cursor.marshal.ts",
+  "config/apps.marshal.ts",
+  "config/apps.marshal.test.ts",
 ];
 
 function tsOnlyNotes(path) {
@@ -117,6 +126,9 @@ function tsOnlyNotes(path) {
   }
   if (path.startsWith("cmd/api/")) {
     return "stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts";
+  }
+  if (path.includes(".marshal.") || path.includes("generate-marshal")) {
+    return "stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit";
   }
   if (path.startsWith("platform/")) {
     return "stage-4 platform layout and isolation rules; implementations land per runtime";

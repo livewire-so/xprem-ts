@@ -1,8 +1,5 @@
-// Port of config/apps.go.
-// TODO(port): marshal/decode pairs for the structs below are generated
-// from the Go struct tags, never hand-written; the generator does not
-// exist in this base yet, so AppConfig/KeysConfig/SigningKey/AppDescriptor
-// have no marshal.ts beside this file (D-21)
+// Port of config/apps.go. Marshal/decode pairs for the structs
+// below are generated into apps.marshal.ts (D-21).
 
 import { base64StdDecode } from "../internal/gostd/encoding_base64.ts";
 import { sprintf } from "../internal/gostd/fmt.ts";
