@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -232,13 +233,36 @@ type SeedSummary struct {
 // provides ADMIN_EMAIL/ADMIN_PASSWORD (first-admin seed migration) and
 // DB_KEYS_MASTER_KEY_B64 (signing-key sealing) in the environment, exactly
 // as the server boot will see them.
-func Seed(ctx context.Context, dbURL, bucketDir, signingFixturePath string) (*SeedSummary, error) {
+func Seed(ctx context.Context, dbURL, expectDB, bucketDir, signingFixturePath string) (*SeedSummary, error) {
 	keys, err := loadSigningFixture(signingFixturePath)
 	if err != nil {
 		return nil, err
 	}
 	if entries, err := os.ReadDir(bucketDir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("bucket dir %s is not empty; refusing to seed over it", bucketDir)
+	}
+	// Identity before mutation: reject override parameters, require the
+	// URL path to name the database the caller created, and prove the
+	// connection actually lands there -- all before migrations write.
+	if err := ValidateAdminURL(dbURL); err != nil {
+		return nil, err
+	}
+	pathName, err := adminDatabaseName(dbURL)
+	if err != nil {
+		return nil, err
+	}
+	if expectDB != "" && pathName != expectDB {
+		return nil, fmt.Errorf(
+			"seed URL names database %q, caller created %q; refusing", pathName, expectDB)
+	}
+	probe, err := OpenPool(ctx, dbURL)
+	if err != nil {
+		return nil, err
+	}
+	identityErr := VerifyConnectedDatabase(ctx, probe, pathName)
+	probe.Close()
+	if identityErr != nil {
+		return nil, identityErr
 	}
 	postgres.RunDBMigrations(dbURL)
 	pool, err := OpenPool(ctx, dbURL)
@@ -537,13 +561,30 @@ func exactNumbers(value any) any {
 			}
 			return unsigned
 		}
-		if float, err := typed.Float64(); err == nil {
+		// Arbitrary-precision decimals (numeric columns) must not round
+		// through float64: 1.00000000000000001 and 1.0 are different
+		// stored values. Keep the exact decimal text, tagged. A JSON
+		// number that IS exactly representable as float64 AND round-trips
+		// through the shortest float spelling stays numeric, so ordinary
+		// float columns compare as numbers.
+		if float, err := typed.Float64(); err == nil &&
+			strconv.FormatFloat(float, 'g', -1, 64) == typed.String() {
 			return float
 		}
 		return map[string]any{"$number": typed.String()}
 	case map[string]any:
 		for key, item := range typed {
 			typed[key] = exactNumbers(item)
+		}
+		// A stored JSON object that itself looks like a tagged number
+		// ({"$int64": "5"}) must not collide with the tag this function
+		// mints for the number 5. Escape it one level.
+		if len(typed) == 1 {
+			for _, tag := range []string{"$int64", "$uint64", "$number"} {
+				if value, ok := typed[tag].(string); ok {
+					return map[string]any{"$object": map[string]any{tag: value}}
+				}
+			}
 		}
 		return typed
 	case []any:
@@ -587,11 +628,23 @@ func NormalizeSeedSnapshot(snapshot DBSnapshot) (DBSnapshot, error) {
 					return nil, err
 				}
 			case "users":
-				normalizeVolatile(next, "id", isUUIDShape, "<uuid>")
-				normalizeVolatile(next, "password_hash", isBcryptShape, "<bcrypt>")
-				normalizeVolatile(next, "created_at", isTimestampShape, "<timestamp>")
-				normalizeVolatile(next, "updated_at", isTimestampShape, "<timestamp>")
-				normalizeVolatile(next, "last_connected_at", isTimestampShape, "<timestamp>")
+				// Only the first-admin row the seed migration creates is
+				// volatile, and only in the fields that migration mints
+				// randomly. Masking every user's password hash by shape
+				// would let a different valid hash (a different admin
+				// password) compare equal; any other user row compares
+				// byte for byte, and the admin row's hash is verified
+				// against the judge password before it is masked.
+				if isSeedAdminRow(next) {
+					if err := verifySeedAdminPassword(next); err != nil {
+						return nil, err
+					}
+					normalizeVolatile(next, "id", isUUIDShape, "<uuid>")
+					next["password_hash"] = "<bcrypt:verified>"
+					normalizeVolatile(next, "created_at", isTimestampShape, "<timestamp>")
+					normalizeVolatile(next, "updated_at", isTimestampShape, "<timestamp>")
+					normalizeVolatile(next, "last_connected_at", isTimestampShape, "<timestamp>")
+				}
 			case "river_leader", "river_migration", "river_queue", "river_job", "river_notification":
 				// Job-queue bookkeeping a boot creates: election and
 				// migration timestamps and the leader identity (hostname +
@@ -724,26 +777,68 @@ func isBcryptShape(value string) bool {
 			strings.HasPrefix(value, "$2y$"))
 }
 
-// isLeaderIDShape matches "<hostname>_<boot timestamp>" leader identities.
+// isSeedAdminRow identifies the one users row the first-admin seed
+// migration creates: the ADMIN_EMAIL account with the admin flag. Every
+// other user row is compared exactly.
+func isSeedAdminRow(row map[string]any) bool {
+	email, _ := row["email"].(string)
+	adminEmail := os.Getenv("ADMIN_EMAIL")
+	if adminEmail == "" {
+		adminEmail = "judge-admin@example.com"
+	}
+	isAdmin, _ := row["is_admin"].(bool)
+	return isAdmin && strings.EqualFold(email, adminEmail)
+}
+
+// verifySeedAdminPassword proves the seeded admin's stored hash is a
+// bcrypt of the judge admin password before normalization masks it: a
+// different valid bcrypt hash (different password) is an error, not a
+// marker.
+func verifySeedAdminPassword(row map[string]any) error {
+	hash, _ := row["password_hash"].(string)
+	if !isBcryptShape(hash) {
+		return fmt.Errorf("seed admin password_hash is not a bcrypt hash: %q", hash)
+	}
+	password := os.Getenv("ADMIN_PASSWORD")
+	if password == "" {
+		password = "Judge-Admin-Password-1!"
+	}
+	if !crypto.VerifyPassword(hash, password) {
+		return fmt.Errorf("seed admin password_hash does not verify against the judge admin password")
+	}
+	return nil
+}
+
+// isLeaderIDShape matches "<hostname>_<boot timestamp>_<digits>" leader
+// identities. The timestamp is located by scanning candidate "_20"
+// separators left to right and requiring the WHOLE suffix to parse: a
+// LastIndex search picks the minute/second "20" inside the timestamp
+// itself (e.g. ...T15_20_05) and then fails or mis-slices.
 func isLeaderIDShape(value string) bool {
-	at := strings.LastIndex(value, "_20")
-	if at <= 0 || len(value) < at+1+19 {
-		return false
-	}
-	stamp := value[at+1:]
-	if _, err := time.Parse("2006_01_02T15_04_05", stamp[:19]); err != nil {
-		return false
-	}
-	rest := stamp[19:]
-	if len(rest) < 2 || rest[0] != '_' {
-		return false
-	}
-	for _, r := range rest[1:] {
-		if r < '0' || r > '9' {
-			return false
+	for at := 1; at+1+19 <= len(value); at++ {
+		if value[at] != '_' || !strings.HasPrefix(value[at+1:], "20") {
+			continue
+		}
+		stamp := value[at+1:]
+		if _, err := time.Parse("2006_01_02T15_04_05", stamp[:19]); err != nil {
+			continue
+		}
+		rest := stamp[19:]
+		if len(rest) < 2 || rest[0] != '_' {
+			continue
+		}
+		digits := true
+		for _, r := range rest[1:] {
+			if r < '0' || r > '9' {
+				digits = false
+				break
+			}
+		}
+		if digits {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func isTimestampShape(value string) bool {
@@ -832,30 +927,62 @@ func DiffBucketSnapshots(before, after BucketSnapshot) []string {
 	return diffs
 }
 
-// EnsureDatabase creates the named database when missing, connecting to the
-// maintenance database named by adminURL. It is for the stateful judge's
-// dedicated TEST_DATABASE_URL only; the live judge uses the owned-database
-// pair below so it can never seed into or drop a database it did not
-// create in this run.
-func EnsureDatabase(ctx context.Context, adminURL, name string) error {
-	if !validDBName(name) {
-		return fmt.Errorf("invalid database name %q", name)
-	}
-	pool, err := OpenPool(ctx, adminURL)
+// ValidateAdminURL rejects admin URLs whose query string can redirect
+// the connection to a different database than the path names. pgx
+// applies query settings after the path, so ?dbname=other (or
+// ?database=other) would create the disposable database in one place
+// while migrations/seed writes land in another. The judge never needs
+// those parameters; ambiguity is refused, not resolved.
+func ValidateAdminURL(adminURL string) error {
+	parsed, err := url.Parse(adminURL)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse admin URL: %w", err)
 	}
-	defer pool.Close()
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)`, name).Scan(&exists); err != nil {
-		return err
+	if parsed.Scheme != "postgres" && parsed.Scheme != "postgresql" {
+		return fmt.Errorf("admin URL scheme %q is not postgres", parsed.Scheme)
 	}
-	if exists {
-		return nil
+	for key := range parsed.Query() {
+		if strings.EqualFold(key, "dbname") || strings.EqualFold(key, "database") {
+			return fmt.Errorf(
+				"admin URL carries a %s query parameter, which would override the path database; refusing ambiguous target", key)
+		}
 	}
-	_, err = pool.Exec(ctx, fmt.Sprintf(`CREATE DATABASE %q`, name))
-	return err
+	return nil
+}
+
+// DatabaseURLFor derives the connection URL for database name from a
+// validated admin URL (path replaced, query preserved minus the
+// rejected override parameters).
+func DatabaseURLFor(adminURL, name string) (string, error) {
+	if err := ValidateAdminURL(adminURL); err != nil {
+		return "", err
+	}
+	if !validDBName(name) {
+		return "", fmt.Errorf("invalid database name %q", name)
+	}
+	parsed, err := url.Parse(adminURL)
+	if err != nil {
+		return "", err
+	}
+	parsed.Path = "/" + name
+	return parsed.String(), nil
+}
+
+// VerifyConnectedDatabase proves a pool is actually connected to the
+// named database (current_database()), not merely configured for it.
+// Callers check this before mutating, so a redirected connection fails
+// before any write.
+func VerifyConnectedDatabase(ctx context.Context, pool *pgxpool.Pool, name string) error {
+	var current string
+	if err := pool.QueryRow(ctx, `SELECT current_database()`).Scan(&current); err != nil {
+		return fmt.Errorf("read connected database identity: %w", err)
+	}
+	if current != name {
+		return fmt.Errorf(
+			"connected database is %q, expected %q; refusing to mutate a redirected target",
+			current, name)
+	}
+	return nil
 }
 
 // ownedMarkerPrefix prefixes the database comment that records ownership.
@@ -864,16 +991,28 @@ const ownedMarkerPrefix = "xprem-judge-owned:"
 // CreateOwnedDatabase creates the named database exclusively -- it fails
 // if the database already exists, whoever created it -- and stamps it
 // with a random ownership token in its database comment. The returned
-// token is the only credential DropOwnedDatabase accepts.
+// token is the only credential DropOwnedDatabase accepts. The admin
+// connection's own database identity is verified before the CREATE, so
+// a redirected admin URL cannot create (or later drop) elsewhere.
 func CreateOwnedDatabase(ctx context.Context, adminURL, name string) (string, error) {
+	if err := ValidateAdminURL(adminURL); err != nil {
+		return "", err
+	}
 	if !validDBName(name) {
 		return "", fmt.Errorf("invalid database name %q", name)
+	}
+	adminName, err := adminDatabaseName(adminURL)
+	if err != nil {
+		return "", err
 	}
 	pool, err := OpenPool(ctx, adminURL)
 	if err != nil {
 		return "", err
 	}
 	defer pool.Close()
+	if err := VerifyConnectedDatabase(ctx, pool, adminName); err != nil {
+		return "", err
+	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`CREATE DATABASE %q`, name)); err != nil {
 		return "", fmt.Errorf("create owned database %s (refusing to reuse an existing one): %w", name, err)
 	}
@@ -887,41 +1026,91 @@ func CreateOwnedDatabase(ctx context.Context, adminURL, name string) (string, er
 		fmt.Sprintf(`COMMENT ON DATABASE %q IS '%s%s'`, name, ownedMarkerPrefix, token)); err != nil {
 		return "", fmt.Errorf("stamp ownership on %s: %w", name, err)
 	}
+	// Prove the derived per-database URL really lands in the database
+	// just created before any caller seeds into it.
+	derived, err := DatabaseURLFor(adminURL, name)
+	if err != nil {
+		return "", err
+	}
+	probe, err := OpenPool(ctx, derived)
+	if err != nil {
+		return "", fmt.Errorf("connect to created database %s: %w", name, err)
+	}
+	defer probe.Close()
+	if err := VerifyConnectedDatabase(ctx, probe, name); err != nil {
+		return "", err
+	}
 	return token, nil
 }
 
 // DropOwnedDatabase drops the named database only when its ownership
-// comment carries exactly the token CreateOwnedDatabase returned for it.
-// A database created by anyone else -- or by an earlier judge run whose
-// token is gone -- is refused, never terminated or dropped.
+// comment carries exactly the token CreateOwnedDatabase returned for it,
+// re-read immediately before the destructive statements. A database
+// created by anyone else -- or replaced under an owned name since
+// creation -- is refused, never terminated or dropped.
 func DropOwnedDatabase(ctx context.Context, adminURL, name, token string) error {
+	if err := ValidateAdminURL(adminURL); err != nil {
+		return err
+	}
 	if !validDBName(name) {
 		return fmt.Errorf("invalid database name %q", name)
 	}
 	if token == "" {
 		return fmt.Errorf("refusing to drop %s without an ownership token", name)
 	}
+	adminName, err := adminDatabaseName(adminURL)
+	if err != nil {
+		return err
+	}
 	pool, err := OpenPool(ctx, adminURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	var comment *string
-	if err := pool.QueryRow(ctx,
-		`SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname=$1`,
-		name).Scan(&comment); err != nil {
-		return fmt.Errorf("read ownership of %s: %w", name, err)
+	if err := VerifyConnectedDatabase(ctx, pool, adminName); err != nil {
+		return err
 	}
-	if comment == nil || *comment != ownedMarkerPrefix+token {
-		return fmt.Errorf("refusing to drop %s: ownership token does not match", name)
+	verifyOwnership := func() error {
+		var comment *string
+		if err := pool.QueryRow(ctx,
+			`SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname=$1`,
+			name).Scan(&comment); err != nil {
+			return fmt.Errorf("read ownership of %s: %w", name, err)
+		}
+		if comment == nil || *comment != ownedMarkerPrefix+token {
+			return fmt.Errorf("refusing to drop %s: ownership token does not match", name)
+		}
+		return nil
+	}
+	if err := verifyOwnership(); err != nil {
+		return err
 	}
 	if _, err := pool.Exec(ctx,
 		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid <> pg_backend_pid()`,
 		name); err != nil {
 		return err
 	}
+	// Revalidate after terminating backends, immediately before DROP: the
+	// database under this name must still be the one we own.
+	if err := verifyOwnership(); err != nil {
+		return err
+	}
 	_, err = pool.Exec(ctx, fmt.Sprintf(`DROP DATABASE %q`, name))
 	return err
+}
+
+// adminDatabaseName is the maintenance database an admin URL names in
+// its path (the identity VerifyConnectedDatabase checks against).
+func adminDatabaseName(adminURL string) (string, error) {
+	parsed, err := url.Parse(adminURL)
+	if err != nil {
+		return "", fmt.Errorf("parse admin URL: %w", err)
+	}
+	name := strings.TrimPrefix(parsed.Path, "/")
+	if name == "" || strings.Contains(name, "/") {
+		return "", fmt.Errorf("admin URL must name a maintenance database in its path")
+	}
+	return name, nil
 }
 
 func validDBName(name string) bool {

@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import {
   compareResponses,
   loadCases,
+  normalizeHeaderValue,
   responseFingerprint,
   runBlackbox,
 } from "./blackbox.mjs";
@@ -325,7 +326,7 @@ try {
     timeoutMs: 2000,
     // Explicit partial run for the unreachable probe only; the CLI always
     // requires the complete fixture.
-    requireCompleteCases: false,
+    testOnlyMutatedCases: true,
   });
   expect(
     "unreachable target is distinct from diff/pass",
@@ -528,6 +529,99 @@ try {
     "case without absolute expectations rejected",
     validateBlackboxFixture(noExpect).length > 0,
   );
+
+  // Execution-boundary contract: the exported runner itself must reject
+  // programmatic coverage loss, not only the raw-file validator. The
+  // health-check swap below once passed 24/24 through runBlackbox.
+  const hcLoaded = cases.find((testCase) => testCase.id === "hc");
+  const allHealthChecks = cases.map((testCase) => ({
+    ...structuredClone(hcLoaded), id: testCase.id,
+  }));
+  const swappedOutcome = await runBlackbox({
+    aUrl: a.url, bUrl: b.url, cases: allHealthChecks, keyRegistry: registry,
+  });
+  expect(
+    "programmatic health-check swap under original IDs is NOT RUN at the runner",
+    swappedOutcome.status === "not-run",
+    swappedOutcome.reason ?? JSON.stringify(swappedOutcome.summary),
+  );
+  const reversedOutcome = await runBlackbox({
+    aUrl: a.url, bUrl: b.url, cases: [...cases].reverse(), keyRegistry: registry,
+  });
+  expect(
+    "reversed frozen sequence is NOT RUN at the runner (order pinned)",
+    reversedOutcome.status === "not-run",
+    reversedOutcome.reason ?? JSON.stringify(reversedOutcome.summary),
+  );
+  const reversedRaw = structuredClone(blackboxRaw);
+  reversedRaw.cases.reverse();
+  expect(
+    "reversed fixture order rejected by the raw-file validator",
+    validateBlackboxFixture(reversedRaw).length > 0,
+    validateBlackboxFixture(reversedRaw)[0] ?? "",
+  );
+  // The explicit test-only path still runs intentional mutations (and the
+  // mutated expectation must go red, proving the escape is not a pass).
+  const mutatedExpectation = structuredClone(cases.filter((c) => c.id === "hc"));
+  mutatedExpectation[0].expectStatus = 201;
+  mutatedExpectation[0].expect.status = 201;
+  const mutatedOutcome = await runBlackbox({
+    aUrl: a.url, bUrl: b.url, cases: mutatedExpectation,
+    keyRegistry: registry, testOnlyMutatedCases: true,
+  });
+  expect(
+    "test-only mutated expectation runs and goes red",
+    mutatedOutcome.status === "diff" && categories(mutatedOutcome).protocol > 0,
+    JSON.stringify(mutatedOutcome.summary),
+  );
+
+  // Header trimming is HTTP OWS (SP/HTAB) only: a trailing NBSP is part
+  // of the value and must not compare identical to its absence.
+  expect(
+    "header trim strips SP/HTAB but not NBSP",
+    normalizeHeaderValue("x-d4", " \tvalue\t ") === "value" &&
+      normalizeHeaderValue("x-d4", "value\u00a0") === "value\u00a0",
+    JSON.stringify(normalizeHeaderValue("x-d4", "value\u00a0")),
+  );
+  const nbspDiffs = compareResponses(
+    manifestCase,
+    fakeResponse({ ...baseHeaders, "x-d4": "value\u00a0" },
+      multipartBody("AAA", manifestJson)),
+    fakeResponse({ ...baseHeaders, "x-d4": "value" },
+      multipartBody("AAA", manifestJson)),
+    registryMap,
+  );
+  expect(
+    "trailing NBSP in a header value is a differential diff",
+    nbspDiffs.some((diff) => diff.category === "differential" &&
+      diff.message.includes("x-d4")),
+    JSON.stringify(nbspDiffs),
+  );
+
+  // Absolute request deadline: a trickling response (one byte every
+  // 50ms, socket never idle) must still be cut at the deadline, not
+  // held open by inactivity-timeout resets.
+  const trickle = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    const timer = setInterval(() => res.write("x"), 50);
+    res.on("close", () => clearInterval(timer));
+  });
+  servers.push(trickle);
+  await new Promise((resolve) => trickle.listen(0, "127.0.0.1", resolve));
+  const trickleStarted = Date.now();
+  const trickleOutcome = await runBlackbox({
+    aUrl: "http://127.0.0.1:" + trickle.address().port,
+    bUrl: b.url,
+    cases: structuredClone(cases.filter((c) => c.id === "hc")),
+    keyRegistry: registry,
+    timeoutMs: 300,
+    testOnlyMutatedCases: true,
+  });
+  const trickleElapsed = Date.now() - trickleStarted;
+  expect(
+    "trickling response is cut by the absolute deadline",
+    trickleOutcome.status === "unreachable" && trickleElapsed < 2000,
+    "status " + trickleOutcome.status + ", elapsed " + trickleElapsed + "ms");
 } finally {
   for (const server of servers) server.close();
 }

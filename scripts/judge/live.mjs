@@ -22,19 +22,26 @@
 //
 // Usage:
 //   JUDGE_PG_ADMIN_URL=postgres://postgres:postgres@localhost:5432/judge_admin \
+//   JUDGE_ORACLE_BIN=/path/to/reference-api \
 //     node scripts/judge/live.mjs [--gate1] [--seq3]
-//   JUDGE_SERVER_BIN=/path/api JUDGE_SEED_BIN=/path/seed node scripts/judge/live.mjs
+//
+// Clean-room oracle contract: the reference server is supplied as a
+// prebuilt binary (JUDGE_ORACLE_BIN, or its alias JUDGE_SERVER_BIN),
+// built by a separate job/step from the pinned upstream commit and
+// handed over as an artifact. This harness never checks out, reads, or
+// compiles upstream (or local-tree) server source: without an oracle
+// binary it is NOT RUN. JUDGE_UPSTREAM_DIR is accepted only as the
+// explicit name of a directory containing a prebuilt `api` binary --
+// it is never built from. The seed tool is this repo's own fixture code
+// and may be built here (JUDGE_SEED_BIN or ./scripts/judge/seed).
 //
 // Unknown options are NOT RUN (exit 2), never a pass with no gate run.
-// Without prebuilt binaries it builds the reference oracle from
-// $JUDGE_UPSTREAM_DIR (pinned upstream checkout; clean-room, see README)
-// or, announced, from this tree, plus ./scripts/judge/seed, with the Go
-// toolchain on PATH (or $JUDGE_GO). Exit codes: 0 pass, 1 failures,
-// 2 NOT RUN (missing configuration; never a pass).
+// Exit codes: 0 pass, 1 failures, 2 NOT RUN (missing configuration;
+// never a pass).
 
 import { spawn, execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, createWriteStream } from "node:fs";
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,10 +107,51 @@ async function seedTool(seedBin, args) {
   return JSON.parse(stdout);
 }
 
+// The admin URL must not carry a database override: pgx applies query
+// settings after the path, so ?dbname=other / ?database=other would
+// create the owned database in one place while seed writes land in
+// another. Ambiguity is refused before anything connects.
+function validateAdminURL(adminURL) {
+  let url;
+  try {
+    url = new URL(adminURL);
+  } catch {
+    return "JUDGE_PG_ADMIN_URL is not a valid URL";
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
+    return "JUDGE_PG_ADMIN_URL scheme must be postgres";
+  }
+  for (const key of url.searchParams.keys()) {
+    if (/^(dbname|database)$/i.test(key)) {
+      return "JUDGE_PG_ADMIN_URL carries a " + key +
+        " query parameter, which would override the path database; refusing ambiguous target";
+    }
+  }
+  if (!url.pathname || url.pathname === "/") {
+    return "JUDGE_PG_ADMIN_URL must name a maintenance database in its path";
+  }
+  return null;
+}
+
 function dbURL(adminURL, name) {
+  const problem = validateAdminURL(adminURL);
+  if (problem) throw new Error(problem);
   const url = new URL(adminURL);
   url.pathname = "/" + name;
   return url.toString();
+}
+
+// Bounded fetch with manual redirect handling: a redirect is a response
+// to judge, never something to follow into a different route's verdict
+// (a 302 to a 401 endpoint must not satisfy a 401 assertion), and every
+// request carries an absolute timeout.
+const FETCH_TIMEOUT_MS = 15000;
+function judgeFetch(url, options = {}) {
+  return fetch(url, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    ...options,
+  });
 }
 
 async function freePort() {
@@ -118,15 +166,17 @@ async function freePort() {
 }
 
 async function startServer(serverBin, { port, databaseURL, bucketDir, workDir, label }) {
-  const env = { ...process.env, ...SERVER_ENV };
-  // Nothing inherited may leak a second configuration into the judge:
-  // no legacy app fallback, no shared cache, no telemetry backend.
+  // Strip inherited configuration FIRST, then apply the judge's own:
+  // applying SERVER_ENV first and stripping CACHE_* after deleted the
+  // judge's own CACHE_MODE=local, leaving cache isolation to a server
+  // default. The forced values below are what the process actually gets.
+  const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (/^(EXPO_|REDIS_|CACHE_|CLICKHOUSE_|PROMETHEUS_|AWS_|GCS_|AZURE_|S3_|CDN_|CLOUDFRONT_)/.test(key)) {
       delete env[key];
     }
   }
-  Object.assign(env, {
+  Object.assign(env, SERVER_ENV, {
     PORT: String(port),
     DB_URL: databaseURL,
     LOCAL_BUCKET_BASE_PATH: bucketDir,
@@ -145,7 +195,7 @@ async function startServer(serverBin, { port, databaseURL, bucketDir, workDir, l
       throw new Error(`server ${label} exited during boot (${JSON.stringify(exited)}); log tail:\n${tail(logPath)}`);
     }
     try {
-      const response = await fetch(base + "/ready", { signal: AbortSignal.timeout(2000) });
+      const response = await judgeFetch(base + "/ready", { signal: AbortSignal.timeout(2000) });
       if (response.status === 200) {
         return { proc, base, logPath, label };
       }
@@ -232,36 +282,96 @@ function diffDetails(before, after) {
   return details;
 }
 
-// The only state change an authenticated-but-denied attempt may make:
-// exactly one api_keys row, the presented key's own row, and within it
-// only last_used_at moving to a fresh timestamp. Any other row or field
-// change (e.g. another key's revoked_at cleared) fails.
-function authTouchOnly(before, after, keyName) {
-  const dbDetails = diffDetails(before.db, after.db);
-  const bucketDetails = diffDetails(before.bucket, after.bucket);
-  if (bucketDetails.length) return "bucket changed: " + bucketDetails.map((d) => d.key).join(",");
-  if (dbDetails.length !== 1 || dbDetails[0].key !== "api_keys") {
-    return "tables changed: " + (dbDetails.map((d) => d.key).join(",") || "none");
-  }
-  const { removed, added } = dbDetails[0];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUUID(value) {
+  return typeof value === "string" && UUID_RE.test(value) &&
+    value !== "00000000-0000-0000-0000-000000000000";
+}
+
+// A fresh timestamp: finite, parseable, not before the old value, not in
+// the future beyond clock slack. Postgres spells infinity as the string
+// "infinity", which naive string comparison accepts as fresh.
+function parseFiniteTs(value) {
+  if (typeof value !== "string") return null;
+  if (/^[+-]?infinity$/i.test(value.trim())) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function isFreshTs(newValue, oldValue) {
+  const newTs = parseFiniteTs(newValue);
+  if (newTs === null || newTs > Date.now() + 60_000) return false;
+  if (oldValue === null || oldValue === undefined) return true;
+  const oldTs = parseFiniteTs(oldValue);
+  return oldTs !== null && newTs >= oldTs;
+}
+
+// The api_keys part of a phase diff: either no change at all, or exactly
+// the named key's own row with only last_used_at moving fresh. Returns a
+// problem string or null. Every authorized phase is constrained by this
+// -- an unconstrained api_keys diff once let unrelated key changes ride
+// along with a publish.
+function apiKeysTouchProblem(beforeDb, afterDb, keyName) {
+  const details = diffDetails(
+    { api_keys: beforeDb.api_keys }, { api_keys: afterDb.api_keys });
+  if (details.length === 0) return null;
+  const { removed, added } = details[0];
   if (removed.length !== 1 || added.length !== 1) {
     return `api_keys rows removed=${removed.length} added=${added.length}`;
   }
   const [oldRow] = removed;
   const [newRow] = added;
   if (oldRow.name !== keyName || newRow.name !== keyName) {
-    return `auth touch on wrong key row: ${oldRow.name} -> ${newRow.name}`;
+    return `api_keys touch on wrong key row: ${oldRow.name} -> ${newRow.name}`;
   }
   const changedFields = Object.keys({ ...oldRow, ...newRow })
     .filter((field) => canonical(oldRow[field]) !== canonical(newRow[field]));
   if (changedFields.length !== 1 || changedFields[0] !== "last_used_at") {
     return "api_keys fields changed: " + changedFields.join(",");
   }
-  if (typeof newRow.last_used_at !== "string" ||
-      (oldRow.last_used_at !== null && newRow.last_used_at < oldRow.last_used_at)) {
-    return `last_used_at ${oldRow.last_used_at} -> ${newRow.last_used_at}`;
+  if (!isFreshTs(newRow.last_used_at, oldRow.last_used_at)) {
+    return `last_used_at ${oldRow.last_used_at} -> ${newRow.last_used_at} (not a fresh finite timestamp)`;
   }
   return null;
+}
+
+// Authorized-publish identity: the DB row, the mark response, and the
+// served manifest must all carry the same non-null UUID, the manifest
+// part must be named "manifest", and the launch asset must be the new
+// content. Null UUIDs once satisfied every equality here (null === null).
+function authorizedIdentityProblem({ markedRow, updateUUID, partName, served, launchHash, bundleContent }) {
+  if (!isUUID(updateUUID)) return `mark updateUUID is not a non-null UUID: ${JSON.stringify(updateUUID)}`;
+  if (!markedRow) return "marked update row missing";
+  if (!isUUID(markedRow.update_uuid)) {
+    return `DB update_uuid is not a non-null UUID: ${JSON.stringify(markedRow.update_uuid)}`;
+  }
+  if (markedRow.update_uuid !== updateUUID) {
+    return `DB update_uuid ${markedRow.update_uuid} != mark updateUUID ${updateUUID}`;
+  }
+  if (!isFreshTs(markedRow.checked_at, null)) {
+    return `checked_at is not a fresh finite timestamp: ${JSON.stringify(markedRow.checked_at)}`;
+  }
+  if (partName !== "manifest") return `manifest part name is ${JSON.stringify(partName)}, expected "manifest"`;
+  if (!served || typeof served !== "object") return "served manifest is not a JSON object";
+  if (!isUUID(served.id)) return `served manifest id is not a non-null UUID: ${JSON.stringify(served.id)}`;
+  if (served.id !== updateUUID) return `served id ${served.id} != updateUUID ${updateUUID}`;
+  if (served.launchAsset?.hash !== launchHash) return "served launchAsset hash mismatch";
+  if (served.launchAsset?.key !== manifestKey(bundleContent)) return "served launchAsset key mismatch";
+  if (served.extra?.branch !== "main") return "served extra.branch mismatch";
+  return null;
+}
+
+// The only state change an authenticated-but-denied attempt may make:
+// exactly one api_keys row, the presented key's own row, and within it
+// only last_used_at moving to a fresh timestamp. Any other row or field
+// change (e.g. another key's revoked_at cleared) fails.
+function authTouchOnly(before, after, keyName) {
+  const bucketDetails = diffDetails(before.bucket, after.bucket);
+  if (bucketDetails.length) return "bucket changed: " + bucketDetails.map((d) => d.key).join(",");
+  const dbDetails = diffDetails(before.db, after.db);
+  if (dbDetails.length !== 1 || dbDetails[0].key !== "api_keys") {
+    return "tables changed: " + (dbDetails.map((d) => d.key).join(",") || "none");
+  }
+  return apiKeysTouchProblem(before.db, after.db, keyName);
 }
 
 function keyRegistry() {
@@ -294,7 +404,7 @@ async function gate1Cycle(ctx, runIndex, { negativeControls = false } = {}) {
       side.dbToken = created.token;
       side.dbURL = dbURL(ctx.adminURL, side.dbName);
       side.summary = await seedTool(ctx.seedBin,
-        ["seed", "--db-url", side.dbURL, "--bucket", side.bucketDir]);
+        ["seed", "--db-url", side.dbURL, "--expect-db", side.dbName, "--bucket", side.bucketDir]);
     }
     check(`gate1 run${runIndex}: seed summaries identical`,
       canonical(sides[0].summary) === canonical(sides[1].summary),
@@ -419,7 +529,7 @@ async function blackboxNegativeControls(servers, cases) {
     mutate(mutated);
     const outcome = await runBlackbox({
       aUrl: servers[0].base, bUrl: servers[1].base, cases: mutated,
-      keyRegistry: keyRegistry(), requireCompleteCases: false,
+      keyRegistry: keyRegistry(), testOnlyMutatedCases: true,
     });
     check(`negative control: ${label} goes red (${category})`,
       outcome.status === "diff" && outcome.summary.diffCounts[category] > 0,
@@ -432,7 +542,7 @@ async function blackboxNegativeControls(servers, cases) {
   const swappedOutcome = await runBlackbox({
     aUrl: servers[0].base, bUrl: servers[1].base,
     cases: pick("manifest-v1-expect-signature"),
-    keyRegistry: swapped, requireCompleteCases: false,
+    keyRegistry: swapped, testOnlyMutatedCases: true,
   });
   check("negative control: swapped signing keys go red (invariant)",
     swappedOutcome.status === "diff" && swappedOutcome.summary.diffCounts.invariant > 0,
@@ -502,7 +612,7 @@ function requestUploadBody(files) {
 async function publishAttempt(base, { appId = APP_ID, apiKey = null, files }) {
   const headers = { "content-type": "application/json" };
   if (apiKey) headers.authorization = `Bearer ${apiKey}`;
-  const response = await fetch(
+  const response = await judgeFetch(
     `${base}/${appId}/requestUploadUrl/main?platform=ios&runtimeVersion=1.0.0&commitHash=judgelive`,
     { method: "POST", headers, body: JSON.stringify(requestUploadBody(files)) });
   return { status: response.status, body: await response.text() };
@@ -518,7 +628,7 @@ async function seq3(ctx) {
       ["create-db", "--admin-url", ctx.adminURL, "--name", dbName]);
     dbToken = created.token;
     const databaseURL = dbURL(ctx.adminURL, dbName);
-    await seedTool(ctx.seedBin, ["seed", "--db-url", databaseURL, "--bucket", bucketDir]);
+    await seedTool(ctx.seedBin, ["seed", "--db-url", databaseURL, "--expect-db", dbName, "--bucket", bucketDir]);
     server = await startServer(ctx.serverBin, {
       port: await freePort(), databaseURL, bucketDir,
       workDir: ctx.workDir, label: "seq3",
@@ -540,19 +650,19 @@ async function seq3(ctx) {
       ["requestUploadUrl", (appId, apiKey) =>
         publishAttempt(server.base, { appId, apiKey, files })],
       ["markUpdateAsUploaded", async (appId, apiKey) => {
-        const r = await fetch(`${server.base}/${appId}/markUpdateAsUploaded/main` +
+        const r = await judgeFetch(`${server.base}/${appId}/markUpdateAsUploaded/main` +
           `?platform=ios&runtimeVersion=1.0.0&updateId=${SEEDED_IOS_UPDATE_ID}`,
           { method: "POST", headers: authHeaders(apiKey) });
         return { status: r.status, body: await r.text() };
       }],
       ["rollback", async (appId, apiKey) => {
-        const r = await fetch(`${server.base}/${appId}/rollback/main` +
+        const r = await judgeFetch(`${server.base}/${appId}/rollback/main` +
           `?platform=ios&runtimeVersion=1.0.0&commitHash=judgelive`,
           { method: "POST", headers: authHeaders(apiKey) });
         return { status: r.status, body: await r.text() };
       }],
       ["republish", async (appId, apiKey) => {
-        const r = await fetch(`${server.base}/${appId}/republish/main` +
+        const r = await judgeFetch(`${server.base}/${appId}/republish/main` +
           `?platform=ios&runtimeVersion=1.0.0&updateId=${SEEDED_IOS_UPDATE_ID}`,
           { method: "POST", headers: authHeaders(apiKey) });
         return { status: r.status, body: await r.text() };
@@ -560,7 +670,7 @@ async function seq3(ctx) {
       ["uploadLocalFile (garbage token)", async (appId, apiKey) => {
         const form = new FormData();
         form.append("file", new Blob(["judge unauthorized bytes"]), "bundle.js");
-        const r = await fetch(`${server.base}/${appId}/uploadLocalFile`, {
+        const r = await judgeFetch(`${server.base}/${appId}/uploadLocalFile`, {
           method: "PUT", body: form,
           headers: { ...authHeaders(apiKey), "local-upload-token": "garbage" },
         });
@@ -596,7 +706,7 @@ async function seq3(ctx) {
     // checked field by field.
     const form = new FormData();
     form.append("file", new Blob(["judge unauthorized bytes"]), "bundle.js");
-    const tokenAttempt = await fetch(`${server.base}/${APP_ID}/uploadLocalFile`, {
+    const tokenAttempt = await judgeFetch(`${server.base}/${APP_ID}/uploadLocalFile`, {
       method: "PUT", body: form,
       headers: {
         authorization: `Bearer ${API_KEYS.valid}`,
@@ -631,6 +741,12 @@ async function seq3(ctx) {
     check("negative control: mutated bucket object is detected",
       diffAll(current, mutatedBucket).length > 0 &&
         authTouchOnly(current, mutatedBucket, "judge-valid") !== null);
+    const infinityTouch = structuredClone(current);
+    infinityTouch.db.api_keys.find((row) => row.name === "judge-valid")
+      .last_used_at = "infinity";
+    check("negative control: last_used_at \"infinity\" is rejected as auth touch",
+      authTouchOnly(current, infinityTouch, "judge-valid") !== null,
+      authTouchOnly(current, infinityTouch, "judge-valid") ?? "");
 
     // Authorized control: the same publish with the valid key MUST change
     // exactly the expected state, complete, and become the served
@@ -651,13 +767,17 @@ async function seq3(ctx) {
     const grantBucket = diffDetails(current.bucket, afterGrant.bucket);
     const grantUpdates = grantDb.find((d) => d.key === "updates");
     const grantOthers = grantDb.filter((d) => d.key !== "updates" && d.key !== "api_keys");
+    const grantKeysProblem = apiKeysTouchProblem(current.db, afterGrant.db, "judge-valid");
     check("negative control: authorized publish creates exactly the new unchecked update row",
       grantBucket.length === 0 && grantOthers.length === 0 &&
+        grantKeysProblem === null &&
         grantUpdates?.removed.length === 0 && grantUpdates?.added.length === 1 &&
         grantUpdates.added[0].id === grantedBody.updateId &&
         grantUpdates.added[0].platform === "ios" &&
-        grantUpdates.added[0].checked_at === null,
+        grantUpdates.added[0].checked_at === null &&
+        grantUpdates.added[0].update_uuid === null,
       JSON.stringify(grantDb.map((d) => d.key)) +
+        (grantKeysProblem ? "; " + grantKeysProblem : "") +
         (grantBucket.length ? "; bucket: " + grantBucket.map((d) => d.key).join(",") : ""));
     current = afterGrant;
 
@@ -671,7 +791,7 @@ async function seq3(ctx) {
       // server listens on loopback, so only the origin is rewritten.
       const url = new URL(request.requestUploadUrl);
       const target = server.base + url.pathname + url.search;
-      const upload = await fetch(target, {
+      const upload = await judgeFetch(target, {
         method: "PUT", body: uploadForm,
         headers: { authorization: `Bearer ${API_KEYS.valid}`, ...request.headers },
       });
@@ -679,6 +799,12 @@ async function seq3(ctx) {
         upload.status === 200, `got ${upload.status} ${(await upload.text()).slice(0, 120)}`);
     }
     const afterUploads = await snapshot();
+    const uploadDb = diffDetails(current.db, afterUploads.db);
+    const uploadKeysProblem = apiKeysTouchProblem(current.db, afterUploads.db, "judge-valid");
+    check("seq3 authorized control: uploads change no DB state beyond the key touch",
+      uploadDb.every((d) => d.key === "api_keys") && uploadKeysProblem === null,
+      JSON.stringify(uploadDb.map((d) => d.key)) +
+        (uploadKeysProblem ? "; " + uploadKeysProblem : ""));
     const uploadBucket = diffDetails(current.bucket, afterUploads.bucket);
     // Exactly: the launch blob promoted into CAS under its content hash
     // (the asset blob already exists from the seed), and the two config
@@ -697,7 +823,7 @@ async function seq3(ctx) {
       uploadBucket.map((d) => d.key).join(", "));
     current = afterUploads;
 
-    const mark = await fetch(`${server.base}/${APP_ID}/markUpdateAsUploaded/main` +
+    const mark = await judgeFetch(`${server.base}/${APP_ID}/markUpdateAsUploaded/main` +
       `?platform=ios&runtimeVersion=1.0.0&updateId=${grantedBody.updateId}`, {
       method: "POST", headers: { authorization: `Bearer ${API_KEYS.valid}` },
     });
@@ -707,25 +833,59 @@ async function seq3(ctx) {
     const updateUUID = JSON.parse(markBody).updateUUID;
     const afterMark = await snapshot();
     const markedRow = afterMark.db.updates.find((row) => row.id === grantedBody.updateId);
-    check("seq3 authorized control: update row checked with the returned UUID",
-      markedRow?.checked_at !== null && markedRow?.checked_at !== undefined &&
-        markedRow?.update_uuid === updateUUID &&
-        updateUUID !== "11111111-1111-4111-8111-111111111111",
-      JSON.stringify(markedRow ?? null).slice(0, 200));
     const updatePrefix = `${APP_ID}/main/1.0.0/${grantedBody.updateId}/`;
-    const finalObjects = Object.keys(afterMark.bucket)
-      .filter((key) => key.startsWith(updatePrefix));
     const launchHash = blobHash(bundleContent);
-    check("seq3 authorized control: final config + CAS blob present, staged objects discarded",
-      finalObjects.includes(updatePrefix + "metadata.json") &&
-        finalObjects.includes(updatePrefix + "expoConfig.json") &&
-        !finalObjects.some((key) => key.includes("/.uploads/")) &&
+    // Mark phase DB diff, exactly: the one update row gains checked_at +
+    // update_uuid and nothing else anywhere changes (runtime upsert may
+    // touch only updated_at; api_keys only the key's own last_used_at).
+    const markDb = diffDetails(current.db, afterMark.db);
+    const markUpdates = markDb.find((d) => d.key === "updates");
+    const markOthers = markDb.filter((d) =>
+      d.key !== "updates" && d.key !== "api_keys" && d.key !== "runtime_versions");
+    const markKeysProblem = apiKeysTouchProblem(current.db, afterMark.db, "judge-valid");
+    const runtimeTouchOnly = (() => {
+      const detail = markDb.find((d) => d.key === "runtime_versions");
+      if (!detail) return true;
+      if (detail.removed.length !== detail.added.length) return false;
+      return detail.removed.every((oldRow, i) =>
+        Object.keys({ ...oldRow, ...detail.added[i] }).every((field) =>
+          field === "updated_at" ||
+          canonical(oldRow[field]) === canonical(detail.added[i][field])));
+    })();
+    const markedFields = markUpdates?.removed.length === 1 && markUpdates?.added.length === 1
+      ? Object.keys({ ...markUpdates.removed[0], ...markUpdates.added[0] })
+          .filter((field) => canonical(markUpdates.removed[0][field]) !==
+            canonical(markUpdates.added[0][field])).sort()
+      : null;
+    check("seq3 authorized control: mark changes exactly checked_at + update_uuid on the new row",
+      markOthers.length === 0 && markKeysProblem === null && runtimeTouchOnly &&
+        canonical(markedFields) === canonical(["checked_at", "update_uuid"]) &&
+        markUpdates.added[0].id === grantedBody.updateId &&
+        isUUID(updateUUID) &&
+        updateUUID !== "11111111-1111-4111-8111-111111111111",
+      JSON.stringify(markDb.map((d) => d.key)) +
+        " fields=" + JSON.stringify(markedFields) +
+        (markKeysProblem ? "; " + markKeysProblem : ""));
+    // Mark phase bucket diff, exactly: final config pair created, staged
+    // config pair discarded, nothing else created/deleted/changed.
+    const markBucket = diffDetails(current.bucket, afterMark.bucket);
+    const markCreated = markBucket.filter((d) => d.before === null).map((d) => d.key).sort();
+    const markDeleted = markBucket.filter((d) => d.after === null).map((d) => d.key).sort();
+    const markChanged = markBucket.filter((d) => d.before !== null && d.after !== null);
+    check("seq3 authorized control: mark creates final config, discards staged, touches nothing else",
+      canonical(markCreated) === canonical([
+        updatePrefix + "expoConfig.json", updatePrefix + "metadata.json"]) &&
+        canonical(markDeleted) === canonical([
+          updatePrefix + ".uploads/expoConfig.json",
+          updatePrefix + ".uploads/metadata.json"]) &&
+        markChanged.length === 0 &&
         afterMark.bucket[`${APP_ID}/cas/${launchHash}`]?.sha256 ===
           createHash("sha256").update(bundleContent).digest("hex"),
-      finalObjects.join(", "));
+      "created=" + markCreated.join(",") + " deleted=" + markDeleted.join(",") +
+        " changed=" + markChanged.map((d) => d.key).join(","));
     current = afterMark;
 
-    const manifest = await fetch(server.base + "/manifest", {
+    const manifest = await judgeFetch(server.base + "/manifest", {
       headers: {
         "expo-app-id": APP_ID, "expo-channel-name": "production",
         "expo-platform": "ios", "expo-protocol-version": "1",
@@ -739,13 +899,38 @@ async function seq3(ctx) {
     try {
       served = parts?.length === 1 ? JSON.parse(parts[0].body.toString("utf8")) : null;
     } catch { served = null; }
+    const identityProblem = authorizedIdentityProblem({
+      markedRow, updateUUID, partName: parts?.[0]?.name ?? null,
+      served, launchHash, bundleContent,
+    });
     check("seq3 authorized control: manifest serves exactly the new update identity",
-      manifest.status === 200 && errors.length === 0 && served !== null &&
-        served.id === updateUUID &&
-        served.launchAsset?.hash === launchHash &&
-        served.launchAsset?.key === manifestKey(bundleContent) &&
-        served.extra?.branch === "main",
-      `status ${manifest.status}, served id ${served?.id}, updateUUID ${updateUUID}`);
+      manifest.status === 200 && errors.length === 0 &&
+        (manifest.headers.get("content-type") ?? "").includes("multipart/") &&
+        identityProblem === null,
+      `status ${manifest.status}, served id ${served?.id}, updateUUID ${updateUUID}` +
+        (identityProblem ? "; " + identityProblem : ""));
+    // Null-identity mutations: every equality above held for null ===
+    // null before; each must now be rejected by the same predicate.
+    for (const [label, mutated] of [
+      ["null DB update_uuid + null mark UUID + null served id", {
+        markedRow: { ...markedRow, update_uuid: null },
+        updateUUID: null, partName: "manifest",
+        served: { ...served, id: null }, launchHash, bundleContent,
+      }],
+      ["manifest part named directive", {
+        markedRow, updateUUID, partName: "directive",
+        served, launchHash, bundleContent,
+      }],
+      ["served id is a different UUID", {
+        markedRow, updateUUID, partName: "manifest",
+        served: { ...served, id: "99999999-9999-4999-8999-999999999999" },
+        launchHash, bundleContent,
+      }],
+    ]) {
+      check("negative control: " + label + " is rejected",
+        authorizedIdentityProblem(mutated) !== null,
+        authorizedIdentityProblem(mutated) ?? "");
+    }
   } finally {
     await stopServer(server);
     if (dbToken) {
@@ -760,31 +945,45 @@ function authHeaders(apiKey) {
   return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
 }
 
-async function buildBinaries(workDir) {
+// Resolve the reference oracle binary. Clean-room contract: the oracle
+// is a prebuilt binary handed to this harness (CI builds it in a
+// separate job from the pinned upstream commit and passes it as an
+// artifact). This harness never builds server source -- not from an
+// upstream checkout, not from this tree. JUDGE_UPSTREAM_DIR, when set,
+// names a directory that must already contain a prebuilt `api` binary.
+function resolveOracleBin() {
+  const candidates = [
+    ["JUDGE_ORACLE_BIN", process.env.JUDGE_ORACLE_BIN],
+    ["JUDGE_SERVER_BIN", process.env.JUDGE_SERVER_BIN],
+    ["JUDGE_UPSTREAM_DIR/api",
+      process.env.JUDGE_UPSTREAM_DIR
+        ? join(process.env.JUDGE_UPSTREAM_DIR, "api") : null],
+  ].filter(([, path]) => path);
+  if (candidates.length === 0) return { problem:
+    "no reference oracle binary configured: set JUDGE_ORACLE_BIN to a " +
+    "prebuilt reference server binary (built separately from the pinned " +
+    "upstream commit; this harness does not build server source)" };
+  const [source, path] = candidates[0];
+  try {
+    accessSync(path, constants.X_OK);
+  } catch {
+    return { problem:
+      source + "=" + path + " is not an executable file; the oracle must " +
+      "be a prebuilt binary (this harness does not build server source)" };
+  }
+  console.log(`live-judge: reference oracle binary ${path} (via ${source})`);
+  return { serverBin: path };
+}
+
+async function buildSeedBin(workDir) {
+  // The seed tool is this repo's own test-fixture code; building it here
+  // is fine and does not touch server source.
+  if (process.env.JUDGE_SEED_BIN) return process.env.JUDGE_SEED_BIN;
   const go = process.env.JUDGE_GO ?? "go";
-  const serverBin = process.env.JUDGE_SERVER_BIN ?? join(workDir, "api");
-  const seedBin = process.env.JUDGE_SEED_BIN ?? join(workDir, "seed");
-  if (!process.env.JUDGE_SERVER_BIN) {
-    // Clean-room oracle: the reference Go server is the unmodified
-    // upstream pin, built from a separate checkout when
-    // JUDGE_UPSTREAM_DIR names one (CI does this; see judge.yml). It is
-    // a test oracle only, never a distribution artifact. Building from
-    // this tree is a local-development fallback and is announced as such.
-    const upstreamDir = process.env.JUDGE_UPSTREAM_DIR;
-    if (upstreamDir) {
-      console.log(`live-judge: building reference oracle ./cmd/api from upstream checkout ${upstreamDir}`);
-      await execFileP(go, ["build", "-o", serverBin, "./cmd/api"], { cwd: upstreamDir });
-    } else {
-      console.log("live-judge: WARNING building ./cmd/api from this tree " +
-        "(set JUDGE_UPSTREAM_DIR to a pinned upstream checkout for the clean-room oracle)");
-      await execFileP(go, ["build", "-o", serverBin, "./cmd/api"]);
-    }
-  }
-  if (!process.env.JUDGE_SEED_BIN) {
-    console.log("live-judge: building ./scripts/judge/seed");
-    await execFileP(go, ["build", "-o", seedBin, "./scripts/judge/seed"]);
-  }
-  return { serverBin, seedBin };
+  const seedBin = join(workDir, "seed");
+  console.log("live-judge: building ./scripts/judge/seed (own fixture code)");
+  await execFileP(go, ["build", "-o", seedBin, "./scripts/judge/seed"]);
+  return seedBin;
 }
 
 async function main() {
@@ -810,10 +1009,21 @@ async function main() {
       "postgres://postgres:postgres@localhost:5432/judge_admin?sslmode=disable)");
     process.exit(2);
   }
+  const adminProblem = validateAdminURL(adminURL);
+  if (adminProblem) {
+    console.log("live-judge: NOT RUN - " + adminProblem);
+    process.exit(2);
+  }
+  const oracle = resolveOracleBin();
+  if (oracle.problem) {
+    console.log("live-judge: NOT RUN - " + oracle.problem);
+    process.exit(2);
+  }
   const workDir = mkdtempSync(join(tmpdir(), "judge-live-"));
   console.log(`live-judge: work dir ${workDir}`);
   try {
-    const { serverBin, seedBin } = await buildBinaries(workDir);
+    const serverBin = oracle.serverBin;
+    const seedBin = await buildSeedBin(workDir);
     const ctx = { adminURL, serverBin, seedBin, workDir };
     if (runGate1) {
       const first = await gate1Cycle(ctx, 1, { negativeControls: true });
