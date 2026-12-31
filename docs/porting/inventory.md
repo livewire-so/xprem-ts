@@ -21,14 +21,14 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 87070 |
 | ee | 266 | 0 |
-| mit | 712 | 108739 |
+| mit | 712 | 108764 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 106892 |
-| D1 | 403 | 52712 |
+| D0 | 505 | 106867 |
+| D1 | 403 | 52762 |
 | D2 | 113 | 22249 |
 | D3 | 71 | 13956 |
 
@@ -39,12 +39,12 @@ repository root.
 | .cursor | 3 | 209 |
 | .cursor-plugin | 1 | 23 |
 | .dockerignore | 1 | 9 |
-| .github | 23 | 5918 |
+| .github | 23 | 5885 |
 | .gitignore | 1 | 58 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
 | CONTRIBUTING.md | 1 | 39 |
-| Dockerfile | 1 | 45 |
+| Dockerfile | 1 | 95 |
 | Dockerfile-dev | 1 | 37 |
 | LICENSE.md | 1 | 32 |
 | Makefile | 1 | 130 |
@@ -58,7 +58,7 @@ repository root.
 | go.mod | 1 | 124 |
 | go.sum | 1 | 402 |
 | grafana | 1 | 1196 |
-| helm | 13 | 1664 |
+| helm | 13 | 1672 |
 | internal | 398 | 69525 |
 | keys | 1 | 0 |
 | mcp.json | 1 | 12 |
@@ -73,10 +73,11 @@ repository root.
 
 | Status | Files | LOC |
 | --- | --- | --- |
-| excluded | 271 | 1224 |
+| excluded | 69 | 13048 |
 | generated | 4 | 7728 |
-| pending | 617 | 156595 |
-| ported | 200 | 30262 |
+| pending | 395 | 78876 |
+| ported | 358 | 96182 |
+| stub | 266 | 0 |
 
 ## Apps
 

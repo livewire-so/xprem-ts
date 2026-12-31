@@ -16,7 +16,6 @@
 // keys.
 
 import { getBindAddress, getPort } from "../../config/config.ts";
-import { getDashboardPath } from "../../internal/router/routes_dashboard_assets.ts";
 import { systemClock } from "../../internal/types/clock.ts";
 import {
   nodeDashboardAssets,
@@ -33,7 +32,12 @@ import { connectRedisSocket } from "../../platform/bun/redisSocket.ts";
 import { runNodeDbMigrations } from "../../platform/node/migrations.ts";
 import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
-import { composeApp, initConfigPhase } from "./compose.ts";
+import {
+  composeApp,
+  dashboardDistPath,
+  initConfigPhase,
+  versionFromEnv,
+} from "./compose.ts";
 import type { ComposeDeps } from "./compose.ts";
 
 // Minimal local declarations of the Bun and process globals this
@@ -83,6 +87,8 @@ function bunComposeDeps(): ComposeDeps {
     loadDotenv: () => true,
     exit: (code) => process.exit(code),
     clock: systemClock,
+    // XPREM_VERSION build stamp; absent keeps "development".
+    version: versionFromEnv((key) => process.env[key] ?? ""),
     redisConnect: connectRedisSocket,
     redisSentinelAllowed: true,
     postgresDriverFactory: createBunPostgresDriverFactory(),
@@ -98,9 +104,7 @@ function bunComposeDeps(): ComposeDeps {
     readFile: nodeReadFile,
     readFileOrNull: nodeReadFileOrNull,
     cwd: () => process.cwd(),
-    dashboardAssets: nodeDashboardAssets(
-      getDashboardPath(process.execPath, process.cwd()),
-    ),
+    dashboardAssets: nodeDashboardAssets(dashboardDistPath(import.meta.url)),
   };
 }
 

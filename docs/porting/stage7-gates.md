@@ -65,14 +65,18 @@ Results: `eoas-e2e` 8/8, `eoas-publish` 14/14.
 
 Evidence level: full CLI against the TS server with a real Expo
 export — the strongest form of this gate short of a hosted
-deployment and a real device. Remaining: CI wiring. The fixture
-install is heavy, so `eoas-publish.mjs` is not in the default
-seeded CI job; adding it as a separate (possibly nightly) job is
-a coordinator decision. The gate criterion itself (publish /
+deployment and a real device. CI wiring (stage-8 decision): the
+fixture install is heavy, so it stays out of the default seeded
+CI job and runs as a separate manual/weekly job,
+`.github/workflows/eoas-e2e.yml` (`workflow_dispatch` + weekly
+`schedule`), driving `eoas-e2e.mjs` and the heavy-fixture
+`eoas-publish.mjs` against the seeded TS server. That workflow
+has not yet run on a CI runner; its first dispatch/scheduled run
+is the confirmation. The gate criterion itself (publish /
 rollback / republish / publish-group / runtimeVersions, error
 semantics, no eoas patch) is met locally.
 
-## Gate 4 — Go<->TS mixed operation: sequential CLOSED, concurrency invariants CLOSED, no-5xx OPEN (upstream defect)
+## Gate 4 — Go<->TS mixed operation: sequential CLOSED, concurrency invariants CLOSED, no-5xx criterion narrowed to upstream-defect parity (stage-8 decision)
 
 Sequential: `mixed.mjs` 13/13 re-run green (Go publish -> TS join
 -> TS publish/rollback -> Go return without restore -> Go
@@ -108,13 +112,47 @@ DB/bucket, 7 Go+TS runs:
 Verdict: the invariant half of the criterion is evidenced;
 "concurrent publish/rollback keep invariants" holds, but
 concurrent same-branch publish/republish is not 5xx-free in
-either implementation. Closing that needs an upstream fix to
-update-id generation (a DB-contract-visible change, out of shard
-scope) or an explicit criterion narrowing by the coordinator.
-The harness keeps the no-5xx checks red on purpose so the defect
-stays visible. Periodic-jobs concurrency was not re-run here
-(stage-6 gate 5 closed development; mixed ownership rule
+either implementation. Periodic-jobs concurrency was not re-run
+here (stage-6 gate 5 closed development; mixed ownership rule
 unchanged).
+
+Stage-8 decision (coordinator-confirmed): the DB contract is not
+changed to fix update-id generation. Instead the no-5xx
+criterion is explicitly narrowed to **upstream-defect parity**,
+on the evidence above -- the collision reproduces Go-vs-Go (the
+control run was worse than Go+TS), occurs on both sides, and
+never broke a state invariant in 7 runs. `mixed-race.mjs` now
+fixes that narrowed criterion as its expectation:
+
+- Tolerated, in the concurrent sections R1-R5 only: a failure
+  that is exactly HTTP 500 with one of the three known collision
+  handler bodies -- publish at the `requestUploadUrl` stage
+  ("Internal server error processing payload URLs"), rollback
+  ("Error creating rollback"), republish ("An unexpected error
+  occurred during republish") -- i.e. the `pk_updates` 23505
+  insert collision surfacing through that handler.
+- Success floors still apply (R1 >=4/8 publishes, R2 >=1/2,
+  R3 >=1/2 rollbacks and >=2/4 publishes, R4 >=1/2 valid
+  publishes, R5 >=2/4 republishes), so a run where most writes
+  collide fails as breakage, not parity.
+- Everything else still fails: any other 5xx (different body,
+  stage, or status), the tolerated signature outside a
+  concurrent section (sequential known-good republish stays
+  strict 200), invalid keys succeeding, and every invariant
+  check (manifest serves a real update with its own launch hash,
+  updates list grows by exactly the successful publishes, UUIDs
+  unique, no torn state).
+- Tolerated collisions are counted and logged per section, so
+  the defect stays visible in harness output; zero collisions
+  remains the expected norm.
+
+This closes gate 4 under the narrowed criterion; it does not
+claim concurrent publish is 5xx-free. If upstream fixes
+update-id generation, the allowance should be removed and the
+original no-5xx criterion restored. The narrowed harness has
+not been re-run against a live seeded stack in the stage-8
+shard that recorded this decision (syntax and signature-matcher
+checks only); the next seeded CI/local run is the confirmation.
 
 ## Gate 11 — load / latency sanity: local sanity DONE, hosted gate OPEN
 
@@ -235,9 +273,13 @@ TS DB-mode results (all as section 7 states, with two findings):
   dashboard login 200.
 - Finding 1: admin-only signing-key add/retire also refuse 403
   in DB mode (same visibility seam). Section 7's "admin-only
-  signing-key add/retire [works]" does not hold in DB mode; the
-  hosting doc needs that correction or the seam needs an
-  admin-only exemption — coordinator decision, not changed here.
+  signing-key add/retire [works]" does not hold in DB mode.
+  **Resolved (stage-8 decision):** no seam exemption is added;
+  `stage6-hosting.md` section 7 was corrected to match the
+  actual behaviour (admin-only signing-key add/retire refuse
+  403 in DB mode like every other app-scoped dashboard route).
+  Signing-key provisioning in DB mode therefore happens outside
+  the dashboard (seed/provisioning path), not through it.
 - Finding 2 (stateless mode): boot and dashboard login work,
   but the AnyViewer branches read did not answer within 12s
   (probe: `/api/apps` completed in 8.0s after an aborted Expo
@@ -272,19 +314,19 @@ is not evidenced in code or tests. Implementing the cleanup job
 remains stage-7 work outside this shard's harness scope.
 
 Gate 15 verdict: operations surface behaves as section 7
-documents (findings 1-2 aside); the gate stays in progress
-until the emergency-block equivalence is recorded as intentional
-in operator docs, finding 1 is resolved one way or the other,
-and gate 16 lands.
+documents (finding 2 aside; finding 1 resolved by the stage-8
+doc correction above); the gate stays in progress until the
+emergency-block equivalence is recorded as intentional in
+operator docs and gate 16 lands.
 
 ## Summary
 
 | Gate | Local result | State after shard A |
 |---|---|---|
-| 3 eoas | publish/republish/rollback/group/runtimeVersions driven unmodified, 14/14 + 8/8 | closed (development); CI wiring pending |
-| 4 mixed | sequential 13/13; race invariants held 7/7 runs; intermittent `pk_updates` 500 both sides, Go-vs-Go control reproduces | invariants closed; no-5xx open (upstream defect) |
+| 3 eoas | publish/republish/rollback/group/runtimeVersions driven unmodified, 14/14 + 8/8 | closed (development); separate manual/weekly CI job added stage 8, first CI run pending |
+| 4 mixed | sequential 13/13; race invariants held 7/7 runs; intermittent `pk_updates` 500 both sides, Go-vs-Go control reproduces | closed under stage-8 narrowed criterion (upstream-defect parity); DB contract unchanged |
 | 11 load | 20/50 RPS, 0 errors, TS p99 within ~1.4x Go worst phase | local sanity done; hosted open |
 | 12 recovery | backup/restore/outage/emergency rehearsed, 13/13, emergency 75-81ms | local procedure done; hosted open |
 | 14 shadow | diff 0 over 21 comparisons; 60.3s local-cache convergence lag | local done; production shadow open |
-| 15 ops / D-17 | 36 rows as documented; signing-key DB-mode and stateless-read findings | in progress (doc/decision items) |
+| 15 ops / D-17 | 36 rows as documented; finding 1 resolved by section-7 doc correction (stage 8), stateless-read finding remains | in progress |
 | 16 retention | no cleanup job evidenced | open |

@@ -1,67 +1,24 @@
-// Copyright (c) 2026 Axel Marciano (Mercure Technologies). All rights reserved.
-// This file is governed by the Mercure Technologies Enterprise Edition License
-// (see ee/LICENSE at the repository root); it is NOT covered by the MIT
-// license of this repository.
+// clean-room stub: written from the MIT import points and the community
+// fallback semantics in docs/porting/compatibility.md and
+// docs/porting/stage7-distribution.md section 5. No ee original was read.
+// Community behavior is fail-closed: the enterprise feature stays inactive
+// or hidden; it is never silently allowed.
 
-import {
-  Braces,
-  Bug,
-  Fingerprint,
-  KeyRound,
-  Lock,
-  LucideIcon,
-  ScrollText,
-  ShieldCheck,
-} from 'lucide-react';
-
-// What the dashboard says about an enterprise feature wherever it is locked.
-export type EnterpriseFeature = { name: string; description: string; icon: LucideIcon };
-
-export const auditLogFeature: EnterpriseFeature = {
-  name: 'Audit log',
-  description:
-    'Record every state-changing action on this server, with who performed it, on what, and with which outcome.',
-  icon: ScrollText,
+export type EnterpriseFeature = {
+  id: string;
+  title: string;
+  description: string;
 };
 
-export const rolesFeature: EnterpriseFeature = {
-  name: 'Roles',
-  description:
-    'Create roles with granular permissions, like Release manager, and assign them to users per app.',
-  icon: ShieldCheck,
-};
+export const cleanRoomStub = 'clean-room stub: enterpriseFeatures';
 
-export const ssoFeature: EnterpriseFeature = {
-  name: 'Single sign-on',
-  description:
-    'Sign in through an OIDC identity provider such as Okta, Entra, Google, Auth0 or Keycloak. Accounts are provisioned on first sign-in.',
-  icon: Fingerprint,
-};
-
-export const identityAttributesFeature: EnterpriseFeature = {
-  name: 'Identity attributes',
-  description:
-    'Declare custom attributes such as user_id, plan or tenant, and use them as cohorts across Observe.',
-  icon: Braces,
-};
-
-export const tokenAccessFeature: EnterpriseFeature = {
-  name: 'Token access',
-  description:
-    'Restrict each API token to a set of branches and actions, and to an IP allowlist in CIDR notation.',
-  icon: KeyRound,
-};
-
-export const errorTrackingFeature: EnterpriseFeature = {
-  name: 'Error tracking',
-  description:
-    "Resolves each stack frame to its original file, line and function from the update's source map, and groups the same error across updates.",
-  icon: Bug,
-};
-
+// Branch protection cannot be created or changed in the community edition;
+// the MIT toggle opens the explainer instead of calling the API.
 export const branchProtectionFeature: EnterpriseFeature = {
-  name: 'Branch protection',
+  id: 'branch-protection',
+  title: 'Branch protection',
   description:
-    'Protect critical branches like production so they cannot be deleted, by anyone, until the protection is lifted. Restricting who may publish on a branch is a separate feature: it is decided per API token, on the API tokens page.',
-  icon: Lock,
+    'Branch protection is not available in the community edition. ' +
+    'Protected-branch rules cannot be created or changed here, and ' +
+    'publishing keeps the community admin/member rules.',
 };

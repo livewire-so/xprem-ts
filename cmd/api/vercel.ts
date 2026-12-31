@@ -37,7 +37,7 @@ import { connectRedisSocket } from "../../platform/node/redisSocket.ts";
 import { createVercelPostgresDriverFactory } from "../../platform/vercel/postgres.ts";
 import { createApp } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
-import { composeApp } from "./compose.ts";
+import { composeApp, versionFromEnv } from "./compose.ts";
 
 export const config = { runtime: "nodejs" };
 
@@ -54,6 +54,8 @@ function ensureApp(): App {
       env: (key) => process.env[key] ?? "",
       loadDotenv: () => true,
       clock: systemClock,
+      // XPREM_VERSION build stamp; absent keeps "development".
+      version: versionFromEnv((key) => process.env[key] ?? ""),
       redisConnect: connectRedisSocket,
       redisSentinelAllowed: false,
       postgresDriverFactory: createVercelPostgresDriverFactory(),

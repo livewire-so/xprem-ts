@@ -1,61 +1,20 @@
-// Copyright (c) 2026 Axel Marciano (Mercure Technologies). All rights reserved.
-// This file is governed by the Mercure Technologies Enterprise Edition License
-// (see ee/LICENSE at the repository root); it is NOT covered by the MIT
-// license of this repository.
+// clean-room stub: written from the MIT import points and the community
+// fallback semantics in docs/porting/compatibility.md and
+// docs/porting/stage7-distribution.md section 5. No ee original was read.
+// Community behavior is fail-closed: the enterprise feature stays inactive
+// or hidden; it is never silently allowed.
 
-import { useSettings } from '@/lib/SettingsContext';
-import { useCurrentUser } from '@/lib/CurrentUserContext';
-import { PageHeader } from '@/components/PageHeader';
-import { EnterpriseFeatureGate } from '@/ee/components/EnterpriseFeatureGate';
-import { ssoFeature } from '@/ee/lib/enterpriseFeatures';
-import { SsoConfigCard } from '@/ee/components/SsoConfigCard';
-
-// The SSO page of the Access & Security sidebar group. Without a valid
-// license the configuration card stays visible behind the frosted enterprise
-// gate, following the same convention as the other enterprise blocks.
-export const Sso = () => {
-  const { CONTROL_PLANE_ENABLED } = useSettings();
-  const { isAdmin } = useCurrentUser();
-
-  if (!CONTROL_PLANE_ENABLED) {
-    return (
-      <div className="w-full">
-        <PageHeader
-          title="Single sign-on"
-          description="Let your team sign in with your identity provider."
-        />
-        <div className="rounded-xl border border-dashed bg-muted/30 p-8 text-center text-sm text-muted-foreground">
-          Single sign-on stores its configuration and its user accounts in the database, so it
-          requires control-plane (DB) mode. Stateless deployments sign in with ADMIN_EMAIL and
-          ADMIN_PASSWORD.
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="w-full">
-        <PageHeader
-          title="Single sign-on"
-          description="Let your team sign in with your identity provider."
-        />
-        <div className="rounded-xl border border-dashed bg-muted/30 p-8 text-center text-sm text-muted-foreground">
-          Only admins can configure single sign-on. Ask an admin if you need access.
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="w-full">
-      <PageHeader
-        title="Single sign-on"
-        description="Let your team sign in through your identity provider. Accounts are created automatically as members on their first sign-in, and admins keep their password as a break-glass access."
-      />
-      <EnterpriseFeatureGate feature={ssoFeature}>
-        <SsoConfigCard />
-      </EnterpriseFeatureGate>
+export const Sso = () => (
+  <div
+    data-stub="clean-room stub"
+    className="flex min-h-[60vh] w-full items-center justify-center">
+    <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed bg-muted/20 px-10 py-12 text-center">
+      <h2 className="text-base font-semibold">SSO</h2>
+      <p className="text-sm text-muted-foreground">
+        SSO is not available in the community edition.
+      </p>
     </div>
-  );
-};
+  </div>
+);
+
+Sso.displayName = 'Sso (clean-room stub)';

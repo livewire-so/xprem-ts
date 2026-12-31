@@ -23,7 +23,6 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { getBindAddress, getPort } from "../../config/config.ts";
-import { getDashboardPath } from "../../internal/router/routes_dashboard_assets.ts";
 import { systemClock } from "../../internal/types/clock.ts";
 import type { Clock } from "../../internal/types/clock.ts";
 import {
@@ -38,7 +37,12 @@ import { createNodePostgresDriverFactory } from "../../platform/node/postgres.ts
 import { connectRedisSocket } from "../../platform/node/redisSocket.ts";
 import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
 import type { App, CompositionRoot, RequestContext } from "./boot.ts";
-import { composeApp, initConfigPhase } from "./compose.ts";
+import {
+  composeApp,
+  dashboardDistPath,
+  initConfigPhase,
+  versionFromEnv,
+} from "./compose.ts";
 import type { ComposeDeps } from "./compose.ts";
 
 // Go log default flags: local date/time prefix on every line.
@@ -81,6 +85,11 @@ function nodeComposeDeps(env: LoadedEnv, clock: Clock): ComposeDeps {
     loadDotenv: env.loadDotenv ?? (() => true),
     exit: (code) => process.exit(code),
     clock,
+    // XPREM_VERSION build stamp (Dockerfile ARG VERSION -> ENV);
+    // absent keeps "development". Read live so a .env-only value
+    // is picked up when composeApp rebuilds these deps after
+    // loadEnv has run the dotenv step.
+    version: versionFromEnv((key) => process.env[key] ?? ""),
     redisConnect: connectRedisSocket,
     redisSentinelAllowed: true,
     postgresDriverFactory: createNodePostgresDriverFactory(),
@@ -96,9 +105,7 @@ function nodeComposeDeps(env: LoadedEnv, clock: Clock): ComposeDeps {
     readFile: nodeReadFile,
     readFileOrNull: nodeReadFileOrNull,
     cwd: () => process.cwd(),
-    dashboardAssets: nodeDashboardAssets(
-      getDashboardPath(process.execPath, process.cwd()),
-    ),
+    dashboardAssets: nodeDashboardAssets(dashboardDistPath(import.meta.url)),
   };
 }
 
