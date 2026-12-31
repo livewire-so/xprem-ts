@@ -8,10 +8,14 @@ import {
   resetConfigForTest,
 } from "../../../config/config.ts";
 import { neverAbortingSignal } from "../expo/expo.ts";
+import { generateKeyPairSync } from "node:crypto";
+import { FakeClock } from "../../types/clock.ts";
+import { initGcpProvider } from "./gcp.ts";
 import {
   accessSecretVersion,
   fetchSecret,
   initSecretManager,
+  readSecretWithoutRecordingFailure,
   secretReadIsTransient,
   type FetchLike,
   type SecretManagerService,
@@ -184,4 +188,235 @@ test("secretReadIsTransient only for an outage", async () => {
     caught = err;
   }
   assert.equal(secretReadIsTransient(caught), true, "timeout is transient");
+});
+
+test("accessSecretVersion rejects a non-string payload data", async () => {
+  const service = setup(
+    async () =>
+      new Response(JSON.stringify({ payload: { data: 42 } }), {
+        status: 200,
+      }),
+  );
+  await assert.rejects(
+    accessSecretVersion(neverAbortingSignal(), service, testVersionName),
+    /payload data is not a string/,
+  );
+  const second = setup(
+    async () =>
+      new Response(JSON.stringify({ payload: "nope" }), { status: 200 }),
+  );
+  await assert.rejects(
+    accessSecretVersion(neverAbortingSignal(), second, testVersionName),
+    /payload is not an object/,
+  );
+});
+
+test("body read failures classify like request failures", async () => {
+  const cases: [string, unknown, boolean][] = [
+    ["timeout", new DOMException("timed out", "TimeoutError"), true],
+    ["connection break", new TypeError("fetch failed"), true],
+    ["seam bug", new Error("programming error"), false],
+  ];
+  for (const [name, failure, transient] of cases) {
+    const service = setup(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(failure);
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    let caught: unknown = null;
+    try {
+      await accessSecretVersion(
+        neverAbortingSignal(),
+        service,
+        testVersionName,
+      );
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught !== null, name);
+    assert.equal(secretReadIsTransient(caught), transient, name);
+  }
+});
+
+function serviceAccountCredsB64(): string {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return btoa(
+    JSON.stringify({
+      type: "service_account",
+      client_email: "svc@proj.iam.gserviceaccount.com",
+      private_key: privateKey.export({ type: "pkcs8", format: "pem" }),
+      private_key_id: "key-1",
+      token_uri: "https://oauth2.example.com/token",
+    }),
+  );
+}
+
+test("token exchange honors token_uri/kid, shares the deadline, singleflights", async () => {
+  resetConfigForTest();
+  const credsB64 = serviceAccountCredsB64();
+  initConfigDefaults((key) =>
+    key === "GOOGLE_APPLICATION_CREDENTIALS_B64" ? credsB64 : "",
+  );
+  initGcpProvider({
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+  });
+  let tokenCalls = 0;
+  let tokenSignal: AbortSignal | undefined;
+  let assertion = "";
+  const secretAuth: string[] = [];
+  initSecretManager({
+    logPrintf: () => {},
+    fetch: async (input, init) => {
+      if (input === "https://oauth2.example.com/token") {
+        tokenCalls++;
+        tokenSignal = init?.signal;
+        assertion = new URLSearchParams(init?.body ?? "").get("assertion") ?? "";
+        return new Response(
+          JSON.stringify({ access_token: "tok", expires_in: 3600 }),
+          { status: 200 },
+        );
+      }
+      secretAuth.push(init?.headers?.["Authorization"] ?? "");
+      return writeSecretPayload("key");
+    },
+  });
+  const [a, b] = await Promise.all([
+    fetchSecret(testVersionName),
+    fetchSecret("projects/p/secrets/other/versions/1"),
+  ]);
+  assert.equal(a, "key");
+  assert.equal(b, "key");
+  assert.equal(tokenCalls, 1, "concurrent lookups share one token fetch");
+  assert.ok(tokenSignal instanceof AbortSignal, "deadline signal reaches token fetch");
+  assert.deepEqual(secretAuth, ["Bearer tok", "Bearer tok"]);
+  const [headerB64, claimsB64] = assertion.split(".");
+  const header = JSON.parse(
+    Buffer.from(headerB64, "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+  const claims = JSON.parse(
+    Buffer.from(claimsB64, "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+  assert.equal(header["kid"], "key-1");
+  assert.equal(claims["aud"], "https://oauth2.example.com/token");
+});
+
+test("metadata token failure classifies and logs through the default cache", async () => {
+  resetConfigForTest();
+  initConfigDefaults(() => "");
+  initGcpProvider({
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+  });
+  const logs: string[] = [];
+  let calls = 0;
+  initSecretManager({
+    logPrintf: (message) => logs.push(message),
+    fetch: async () => {
+      calls++;
+      throw new DOMException("timed out", "TimeoutError");
+    },
+  });
+  let caught: unknown = null;
+  try {
+    await readSecretWithoutRecordingFailure(testVersionName);
+  } catch (err) {
+    caught = err;
+  }
+  assert.equal(secretReadIsTransient(caught), true, "token timeout is transient");
+  assert.equal(await fetchSecret(testVersionName), "");
+  assert.ok(
+    logs.some((line) => line.startsWith("Failed to read secret ")),
+    logs.join("\n"),
+  );
+  assert.ok(calls >= 1);
+});
+
+test("default cache memoizes and a replaced composition drops the token", async () => {
+  resetConfigForTest();
+  initConfigDefaults(() => "");
+  initGcpProvider({
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+  });
+  let tokenCalls = 0;
+  let secretCalls = 0;
+  const handler: FetchLike = async (input) => {
+    if (input.includes("metadata.google.internal")) {
+      tokenCalls++;
+      return new Response(
+        JSON.stringify({ access_token: "tok", expires_in: 3600 }),
+        { status: 200 },
+      );
+    }
+    secretCalls++;
+    return writeSecretPayload("key");
+  };
+  initSecretManager({ fetch: handler, logPrintf: () => {} });
+  assert.equal(await fetchSecret(testVersionName), "key");
+  assert.equal(await fetchSecret(testVersionName), "key");
+  assert.equal(secretCalls, 1, "second read must come from the memo");
+  assert.equal(tokenCalls, 1);
+
+  // Re-init is a new process: memo and token are gone.
+  initSecretManager({ fetch: handler, logPrintf: () => {} });
+  assert.equal(await fetchSecret(testVersionName), "key");
+  assert.equal(secretCalls, 2);
+  assert.equal(tokenCalls, 2);
+});
+
+test("in-flight token fetch from a replaced composition cannot repopulate", async () => {
+  resetConfigForTest();
+  initConfigDefaults(() => "");
+  initGcpProvider({
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+  });
+  let releaseToken!: (resp: Response) => void;
+  const pendingToken = new Promise<Response>((resolve) => {
+    releaseToken = resolve;
+  });
+  initSecretManager({
+    logPrintf: () => {},
+    fetch: async (input, init) => {
+      if (input.includes("metadata.google.internal")) {
+        return pendingToken;
+      }
+      return writeSecretPayload(
+        init?.headers?.["Authorization"] === "Bearer old-tok" ? "old" : "new",
+      );
+    },
+  });
+  const first = fetchSecret(testVersionName);
+  // Let the token fetch start, then replace the composition.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  let newTokenCalls = 0;
+  initSecretManager({
+    logPrintf: () => {},
+    fetch: async (input, init) => {
+      if (input.includes("metadata.google.internal")) {
+        newTokenCalls++;
+        return new Response(
+          JSON.stringify({ access_token: "new-tok", expires_in: 3600 }),
+          { status: 200 },
+        );
+      }
+      return writeSecretPayload(
+        init?.headers?.["Authorization"] === "Bearer old-tok" ? "old" : "new",
+      );
+    },
+  });
+  releaseToken(
+    new Response(
+      JSON.stringify({ access_token: "old-tok", expires_in: 3600 }),
+      { status: 200 },
+    ),
+  );
+  assert.equal(await first, "old");
+  // The old token must not be cached in the new composition: the next
+  // read mints a fresh one through the new fetch.
+  assert.equal(await fetchSecret(testVersionName), "new");
+  assert.equal(newTokenCalls, 1);
 });

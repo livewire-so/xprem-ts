@@ -9,7 +9,15 @@ import {
   resetConfigForTest,
 } from "../../../config/config.ts";
 import { FakeClock } from "../../types/clock.ts";
-import { initGcpProvider, loadGoogleCreds, signedUrl } from "./gcp.ts";
+import { generateKeyPairSync } from "node:crypto";
+import {
+  GcsClient,
+  getClient,
+  initGcpProvider,
+  loadGoogleCreds,
+  pathEncodeV4,
+  signedUrl,
+} from "./gcp.ts";
 
 const env = new Map<string, string>();
 
@@ -79,4 +87,96 @@ test("loadGoogleCreds failures", () => {
     () => loadGoogleCreds(),
     /credentials missing client_email or private_key/,
   );
+});
+
+test("signedUrl pathEncodeV4 escapes sub-delims per segment", async () => {
+  assert.equal(pathEncodeV4("a+b.png"), "a%2Bb.png");
+  assert.equal(pathEncodeV4("a b/c!d'e(f)g*h,i;j=k@l"), "a%20b/c%21d%27e%28f%29g%2Ah%2Ci%3Bj%3Dk%40l");
+  setup({ GOOGLE_APPLICATION_CREDENTIALS_B64: testCredsB64 });
+  const url = await signedUrl(
+    "my-bucket",
+    "dir/a+b.png",
+    "get",
+    "",
+    15n * 60n * 1_000_000_000n,
+  );
+  assert.ok(url.includes("/my-bucket/dir/a%2Bb.png?"), url);
+});
+
+test("signedUrl rejects unsupported methods and expiry past 7 days", async () => {
+  setup({ GOOGLE_APPLICATION_CREDENTIALS_B64: testCredsB64 });
+  await assert.rejects(
+    signedUrl("b", "k", "PATCH", "", 60n * 1_000_000_000n),
+    /not supported for signed URLs/,
+  );
+  await assert.rejects(
+    signedUrl("b", "k", "GET", "", 7n * 24n * 60n * 60n * 1_000_000_000n + 1n),
+    /no more than 7 days/,
+  );
+  const week = await signedUrl(
+    "b",
+    "k",
+    "GET",
+    "",
+    7n * 24n * 60n * 60n * 1_000_000_000n,
+  );
+  assert.ok(week.includes("X-Goog-Expires=604800"), week);
+});
+
+test("signedUrl collapses content-type whitespace before signing", async () => {
+  setup({ GOOGLE_APPLICATION_CREDENTIALS_B64: testCredsB64 });
+  const messy = await signedUrl(
+    "b",
+    "k",
+    "PUT",
+    "  text/plain;   charset=utf-8 ",
+    60n * 1_000_000_000n,
+  );
+  const clean = await signedUrl(
+    "b",
+    "k",
+    "PUT",
+    "text/plain; charset=utf-8",
+    60n * 1_000_000_000n,
+  );
+  assert.equal(messy, clean);
+  const blank = await signedUrl("b", "k", "PUT", "   ", 60n * 1_000_000_000n);
+  assert.ok(blank.includes("X-Goog-SignedHeaders=host"), blank);
+});
+
+test("signedUrl accepts a PKCS#1 RSA PRIVATE KEY block", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs1", format: "pem" }) as string;
+  assert.ok(pem.includes("BEGIN RSA PRIVATE KEY"));
+  setup({
+    GOOGLE_APPLICATION_CREDENTIALS_B64: btoa(
+      JSON.stringify({
+        type: "service_account",
+        client_email: "svc@proj.iam.gserviceaccount.com",
+        private_key: pem,
+        private_key_id: "key-1",
+        token_uri: "https://oauth2.example.com/token",
+      }),
+    ),
+  });
+  const creds = loadGoogleCreds();
+  assert.equal(creds.privateKeyId, "key-1");
+  assert.equal(creds.tokenUri, "https://oauth2.example.com/token");
+  const url = await signedUrl("b", "k", "GET", "", 60n * 1_000_000_000n);
+  assert.ok(url.includes("X-Goog-Signature="), url);
+});
+
+test("getClient fails closed without an injected client, key stays private", () => {
+  setup({ GOOGLE_APPLICATION_CREDENTIALS_B64: testCredsB64 });
+  assert.throws(() => getClient(), /TODO\(port\).*not implemented/);
+
+  initGcpProvider({
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+    newClient: (credentialsJson) => new GcsClient(credentialsJson),
+  });
+  const client = getClient();
+  assert.equal(client.hasCredentials, true);
+  const exposed = client as unknown as Record<string, unknown>;
+  assert.equal(exposed["credentialsJson"], undefined);
+  assert.ok(!JSON.stringify(client).includes("PRIVATE KEY"));
 });

@@ -10,8 +10,10 @@ import {
 import { FakeClock } from "../../types/clock.ts";
 import {
   BlobPermissions,
+  getClient,
   initAzureProvider,
   resolveServiceUrl,
+  SharedKeyCredential,
   signBlobSas,
 } from "./azure.ts";
 
@@ -162,4 +164,84 @@ test("resolveServiceUrl trims endpoint slash and derives default", () => {
   assert.equal(resolveServiceUrl(), "https://acct.blob.core.windows.net");
   setup({});
   assert.equal(resolveServiceUrl(), "");
+});
+
+test("signBlobSas rejects empty permissions and signs container SAS", () => {
+  setAzuriteEnv();
+  assert.throws(
+    () =>
+      signBlobSas(
+        "updates",
+        "a/b",
+        new BlobPermissions(),
+        60n * 1_000_000_000n,
+      ),
+    /permissions must not be empty/,
+  );
+  const containerSas = signBlobSas(
+    "updates",
+    "",
+    new BlobPermissions({ read: true, list: true }),
+    15n * 60n * 1_000_000_000n,
+  );
+  assert.equal(new URL(containerSas).searchParams.get("sr"), "c");
+  assert.ok(
+    containerSas.startsWith(
+      "http://127.0.0.1:10000/devstoreaccount1/updates/?",
+    ),
+    containerSas,
+  );
+});
+
+test("account key is encapsulated and base64 errors use the SDK wording", () => {
+  const cred = new SharedKeyCredential(azuriteAccountName, azuriteAccountKey);
+  const exposed = cred as unknown as Record<string, unknown>;
+  assert.equal(exposed["accountKey"], undefined);
+  assert.ok(!JSON.stringify(cred).includes(azuriteAccountKey));
+  assert.throws(
+    () => new SharedKeyCredential("acct", "!!!not-base64!!!"),
+    /failed to decode account key/,
+  );
+  setup({
+    AZURE_STORAGE_ACCOUNT_NAME: "acct",
+    AZURE_STORAGE_ACCOUNT_KEY: "!!!not-base64!!!",
+  });
+  assert.throws(
+    () =>
+      signBlobSas(
+        "updates",
+        "a/b",
+        new BlobPermissions({ read: true }),
+        60n * 1_000_000_000n,
+      ),
+    /failed to decode account key/,
+  );
+});
+
+test("getClient rejects a malformed service URL and fails closed by default", () => {
+  setup({
+    AZURE_STORAGE_ACCOUNT_NAME: azuriteAccountName,
+    AZURE_STORAGE_ACCOUNT_KEY: azuriteAccountKey,
+    AZURE_BLOB_ENDPOINT: "not a url",
+  });
+  assert.throws(() => getClient(), /failed to parse service URL/);
+
+  setup({
+    AZURE_STORAGE_ACCOUNT_NAME: azuriteAccountName,
+    AZURE_STORAGE_ACCOUNT_KEY: azuriteAccountKey,
+    AZURE_BLOB_ENDPOINT: "ftp://example.com",
+  });
+  assert.throws(() => getClient(), /invalid service URL/);
+
+  setAzuriteEnv();
+  assert.throws(() => getClient(), /TODO\(port\).*not implemented/);
+
+  initAzureProvider({
+    clock: new FakeClock({ wallNs: 1767323345n * 1_000_000_000n }),
+    newClient: (serviceUrl, credential) => ({ serviceUrl, credential }),
+  });
+  assert.equal(
+    getClient().serviceUrl,
+    "http://127.0.0.1:10000/devstoreaccount1",
+  );
 });

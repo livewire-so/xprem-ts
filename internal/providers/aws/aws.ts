@@ -11,13 +11,16 @@
 // resolveConfig seam (stage-5 integration)
 // TODO(port): S3 object operations behind the S3Client seam (SigV4-signed
 // REST), or a recorded dependency decision for an AWS SDK
+// TODO(port): SDK retry with backoff for Secrets Manager reads; this
+// port makes a single attempt and only classifies failures the way the
+// Go standard retryer would (secretReadIsTransient)
 
 import { getEnv } from "../../../config/config.ts";
 import { Sha256, sha256Hex } from "../../gostd/crypto_sha256.ts";
 import { jsonUnmarshal } from "../../gostd/encoding_json.ts";
 import { bytesToHex } from "../../gostd/crypto_sha256.ts";
 import { sprintf } from "../../gostd/fmt.ts";
-import { stringFromUtf8, utf8Bytes } from "../../gostd/strings.ts";
+import { fields, stringFromUtf8, utf8Bytes } from "../../gostd/strings.ts";
 import { formatRFC3339Nano } from "../../gostd/time.ts";
 import { systemClock, type Clock } from "../../types/clock.ts";
 import { errorsIs, PortError } from "../../types/errors.ts";
@@ -56,10 +59,12 @@ export type FetchLike = (
 ) => Promise<Response>;
 
 // SecretCacheLike mirrors internal/secretcache.Cache (that shard has not
-// landed in this base). The composition root injects the real cache via
-// initAwsProvider's newSecretCache factory; the default reads through
-// without memoization, so secret values are never served stale, only
-// re-read (recorded divergence until secretcache lands).
+// landed in this base). The composition root may inject the real cache
+// via initAwsProvider's newSecretCache factory; the default is a local
+// implementation of the secretcache contract (memo, failure pause,
+// stale-on-transient, failure logs), never a silent direct read.
+// TODO(port): replace the local default with internal/secretcache once
+// that shard lands (stage-5 integration)
 export interface SecretCacheLike {
   get(name: string): Promise<string>;
   getWithoutRecordingFailure(name: string): Promise<string>;
@@ -109,9 +114,10 @@ export function initAwsProvider(next: AwsProviderDeps): void {
     resolveConfig: next.resolveConfig ?? null,
     newSecretCache: next.newSecretCache ?? null,
   };
-  if (next.secretAccessTimeoutNs !== undefined) {
-    secretAccessTimeoutNs = next.secretAccessTimeoutNs;
-  }
+  // Restore the Go default when the seam does not override it: a test
+  // that shortened the timeout must not leak into the next composition.
+  secretAccessTimeoutNs =
+    next.secretAccessTimeoutNs ?? 10n * 1_000_000_000n;
   s3Client = null;
   s3ClientErr = null;
   s3ClientInitialized = false;
@@ -152,9 +158,23 @@ export function getS3Client(): S3Client {
       // Go: LoadDefaultConfig with WithRegion(AWS_REGION) and, when both
       // static keys are set, a static credentials provider.
       const cfg = resolveConfig();
+      // Go's static credentials provider for S3 carries only the access
+      // key pair: a session token in the environment is dropped, not
+      // signed with. (Secrets Manager reads resolve config separately
+      // and keep the token, as LoadDefaultConfig does.)
+      const staticAccessKey = getEnv("AWS_ACCESS_KEY_ID");
+      const staticSecretKey = getEnv("AWS_SECRET_ACCESS_KEY");
+      const credentials =
+        staticAccessKey !== "" && staticSecretKey !== ""
+          ? {
+              accessKeyId: staticAccessKey,
+              secretAccessKey: staticSecretKey,
+              sessionToken: "",
+            }
+          : cfg.credentials;
       const client: S3Client = {
         region: getEnv("AWS_REGION") || cfg.region,
-        credentials: cfg.credentials,
+        credentials,
         baseEndpoint: null,
         usePathStyle: false,
       };
@@ -194,16 +214,198 @@ function makeSecretCache(): SecretCacheLike {
       secretReadIsTransient,
     );
   }
-  // Direct-read default (see SecretCacheLike note): no memo, no failure
-  // recording; every call reads.
+  return newDefaultSecretCache(
+    secretCacheTTLNs,
+    readSecretInternal,
+    secretReadIsTransient,
+    () => deps.clock.nowWallNs(),
+    (message) => deps.logPrintf(message),
+  );
+}
+
+// newDefaultSecretCache is a local implementation of the
+// internal/secretcache contract (that shard has not landed in this
+// base), so the default composition memoizes exactly like Go instead
+// of silently reading through on every call:
+// - a known value is served for the TTL, then served at once while one
+//   background refresh runs;
+// - a transient refresh failure keeps the last value (retry after the
+//   pause), a non-transient one drops it;
+// - an unknown secret is read once for all concurrent callers
+//   (singleflight), and its failure is answered to every caller until
+//   the retry pause ends;
+// - reads of one secret never overlap (per-name lock);
+// - every failed settle logs, as secretcache does.
+// TODO(port): delete this stand-in and inject internal/secretcache
+// once that shard lands (stage-5 integration)
+const secretCacheRetryPauseNs = 10n * 1_000_000_000n;
+
+function newDefaultSecretCache(
+  ttlNs: bigint,
+  read: (name: string) => Promise<string>,
+  transient: (err: unknown) => boolean,
+  nowNs: () => bigint,
+  logPrintf: (message: string) => void,
+): SecretCacheLike {
+  interface Entry {
+    value: string;
+    refreshAtNs: bigint;
+    refreshing: boolean;
+  }
+  const entries = new Map<string, Entry>();
+  const failures = new Map<string, { err: unknown; retryAtNs: bigint }>();
+  const flights = new Map<string, Promise<string>>();
+  const readLocks = new Map<string, Promise<void>>();
+
+  async function withReadLock<T>(
+    name: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const previous = readLocks.get(name) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => current);
+    readLocks.set(name, chained);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (readLocks.get(name) === chained) {
+        readLocks.delete(name);
+      }
+    }
+  }
+
+  // settle makes one read and records its outcome; the caller holds
+  // the secret's read lock.
+  async function settle(name: string): Promise<string> {
+    const known = entries.get(name);
+    let value: string;
+    try {
+      value = await read(name);
+    } catch (err) {
+      if (known === undefined) {
+        logPrintf(
+          sprintf(
+            "Failed to read secret %s: %v",
+            name,
+            err instanceof Error ? err.message : String(err),
+          ),
+        );
+      } else if (transient(err)) {
+        logPrintf(
+          sprintf(
+            "Failed to read secret %s, its last value stays in use: %v",
+            name,
+            err instanceof Error ? err.message : String(err),
+          ),
+        );
+        entries.set(name, {
+          value: known.value,
+          refreshAtNs: nowNs() + secretCacheRetryPauseNs,
+          refreshing: false,
+        });
+      } else {
+        logPrintf(
+          sprintf(
+            "Failed to read secret %s, its last value is dropped: %v",
+            name,
+            err instanceof Error ? err.message : String(err),
+          ),
+        );
+        entries.delete(name);
+      }
+      throw err;
+    }
+    entries.set(name, {
+      value,
+      refreshAtNs: nowNs() + ttlNs,
+      refreshing: false,
+    });
+    failures.delete(name);
+    return value;
+  }
+
   return {
-    get: (name) => readSecretInternal(name),
-    getWithoutRecordingFailure: (name) => readSecretInternal(name),
-    fresh: (name) => readSecretInternal(name),
-    reread: (name) => readSecretInternal(name),
-    clear: () => {},
+    async get(name: string): Promise<string> {
+      const known = entries.get(name);
+      if (known !== undefined) {
+        if (nowNs() >= known.refreshAtNs && !known.refreshing) {
+          known.refreshing = true;
+          void withReadLock(name, async () => {
+            // Refresh only if no other read settled it meanwhile.
+            if (entries.get(name) === known) {
+              await settle(name).catch(() => "");
+            }
+          });
+        }
+        return known.value;
+      }
+      const existing = flights.get(name);
+      if (existing !== undefined) {
+        return existing;
+      }
+      const flight = withReadLock(name, async () => {
+        const settled = entries.get(name);
+        if (settled !== undefined) {
+          return settled.value;
+        }
+        const failure = failures.get(name);
+        if (failure !== undefined && nowNs() < failure.retryAtNs) {
+          throw failure.err;
+        }
+        // Counted from the start of the read: one that timed out has
+        // already made its callers wait.
+        const retryAtNs = nowNs() + secretCacheRetryPauseNs;
+        try {
+          return await settle(name);
+        } catch (err) {
+          failures.set(name, { err, retryAtNs });
+          throw err;
+        }
+      });
+      flights.set(name, flight);
+      try {
+        return await flight;
+      } finally {
+        if (flights.get(name) === flight) {
+          flights.delete(name);
+        }
+      }
+    },
+    async getWithoutRecordingFailure(name: string): Promise<string> {
+      const known = entries.get(name);
+      if (known !== undefined) {
+        return known.value;
+      }
+      return withReadLock(name, async () => {
+        const settled = entries.get(name);
+        if (settled !== undefined) {
+          return settled.value;
+        }
+        return settle(name);
+      });
+    },
+    fresh(name: string): Promise<string> {
+      return withReadLock(name, () => settle(name));
+    },
+    reread(name: string): Promise<string> {
+      return withReadLock(name, async () => {
+        const value = await read(name);
+        failures.delete(name);
+        return value;
+      });
+    },
+    clear(): void {
+      entries.clear();
+      failures.clear();
+    },
   };
 }
+
 
 let secretCache: SecretCacheLike = makeSecretCache();
 
@@ -222,6 +424,8 @@ export async function fetchSecret(secretName: string): Promise<string> {
 
 // checkSecret fails when Secrets Manager answers that the secret is not
 // readable. An outage is not a failure: a later fetchSecret reads again.
+// A secret with a known value passes without a read (the cache's
+// getWithoutRecordingFailure), exactly as in Go.
 export async function checkSecret(secretName: string): Promise<void> {
   try {
     await readSecretWithoutRecordingFailure(secretName);
@@ -323,6 +527,22 @@ function formatAmzDate(unixNanos: bigint): { amzDate: string; dateStamp: string 
   return { amzDate, dateStamp: amzDate.slice(0, 8) };
 }
 
+// uriEncode is the SigV4 UriEncode: only the unreserved set
+// (A-Za-z0-9-_.~) stays literal. encodeURIComponent would also leave
+// ! ' ( ) * unescaped, which signs a different canonical query.
+export function uriEncode(value: string): string {
+  let out = "";
+  for (const byte of utf8Bytes(value)) {
+    const ch = String.fromCharCode(byte);
+    if (/[A-Za-z0-9\-_.~]/.test(ch)) {
+      out += ch;
+    } else {
+      out += "%" + byte.toString(16).toUpperCase().padStart(2, "0");
+    }
+  }
+  return out;
+}
+
 // signSigV4 signs one request the way the AWS SDK v4 signer does and
 // returns the headers to set (Authorization, X-Amz-Date, and
 // X-Amz-Security-Token when the credentials carry one). Header names in
@@ -338,17 +558,44 @@ export function signSigV4(input: {
   credentials: AwsCredentials;
   nowNs: bigint;
 }): Record<string, string> {
+  if (
+    input.credentials.accessKeyId === "" ||
+    input.credentials.secretAccessKey === "" ||
+    input.region === "" ||
+    input.service === ""
+  ) {
+    // Signing with an empty key or scope produces a request AWS always
+    // refuses; fail closed instead, as the SDK credential chain does.
+    throw new PortError(
+      "signSigV4: empty credentials, region, or service",
+    );
+  }
   const { amzDate, dateStamp } = formatAmzDate(input.nowNs);
   const parsed = new URL(input.url);
-  const canonicalHeadersMap = new Map<string, string>();
+  // Header names canonicalize to lowercase; names that differ only in
+  // case are one header with several values, sorted and comma-joined
+  // as the SDK signer does. Values trim and collapse whitespace runs
+  // to one space (strings.Fields + join).
+  const headerValues = new Map<string, string[]>();
   for (const [name, value] of Object.entries(input.headers)) {
-    canonicalHeadersMap.set(name.toLowerCase(), value.trim());
+    const key = name.toLowerCase();
+    const values = headerValues.get(key) ?? [];
+    values.push(fields(value).join(" "));
+    headerValues.set(key, values);
+  }
+  const canonicalHeadersMap = new Map<string, string>();
+  for (const [name, values] of headerValues) {
+    canonicalHeadersMap.set(name, [...values].sort().join(","));
   }
   canonicalHeadersMap.set("host", parsed.host);
-  canonicalHeadersMap.set(
-    "content-length",
-    String(utf8Bytes(input.body).length),
-  );
+  const bodyLength = utf8Bytes(input.body).length;
+  if (bodyLength > 0) {
+    canonicalHeadersMap.set("content-length", String(bodyLength));
+  } else {
+    // An empty body signs no content-length, even if the caller set
+    // one: the SDK does not send the header for a zero-length body.
+    canonicalHeadersMap.delete("content-length");
+  }
   canonicalHeadersMap.set("x-amz-date", amzDate);
   if (input.credentials.sessionToken !== "") {
     canonicalHeadersMap.set(
@@ -362,9 +609,12 @@ export function signSigV4(input: {
     .join("");
   const signedHeaders = signedHeaderNames.join(";");
   const canonicalUri = parsed.pathname === "" ? "/" : parsed.pathname;
+  // Duplicate keys sort by value within the key, as the SDK does.
   const canonicalQuery = [...parsed.searchParams.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .sort((a, b) =>
+      a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0,
+    )
+    .map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`)
     .join("&");
   const payloadHash = sha256Hex(utf8Bytes(input.body));
   const canonicalRequest = [
@@ -402,6 +652,26 @@ export function signSigV4(input: {
     out["X-Amz-Security-Token"] = input.credentials.sessionToken;
   }
   return out;
+}
+
+// classifyTransportError maps a fetch/body-read rejection onto the Go
+// error classes secretReadIsTransient distinguishes. The criteria are
+// explicit, never "any rejection is an outage":
+// - TimeoutError (the deadline signal fired): context.DeadlineExceeded.
+// - TypeError: fetch's network-failure rejection (no connection, or
+//   one closed before the answer; the SDK-retryable connection class).
+// Anything else (caller cancellation, a programming error in a seam)
+// propagates unchanged and is not transient.
+function classifyTransportError(err: unknown): unknown {
+  if (err instanceof Error && err.name === "TimeoutError") {
+    return new PortError(errContextDeadlineExceeded.message, {
+      causes: [errContextDeadlineExceeded],
+    });
+  }
+  if (err instanceof TypeError) {
+    return new AwsNetworkError(err.message, { causes: [err] });
+  }
+  return err;
 }
 
 async function readSecretInternal(secretName: string): Promise<string> {
@@ -460,20 +730,16 @@ async function readSecretInternal(secretName: string): Promise<string> {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    if (
-      err instanceof Error &&
-      (err.name === "TimeoutError" || err.name === "AbortError")
-    ) {
-      throw new PortError(errContextDeadlineExceeded.message, {
-        causes: [errContextDeadlineExceeded],
-      });
-    }
-    throw new AwsNetworkError(
-      err instanceof Error ? err.message : String(err),
-      { causes: [err] },
-    );
+    throw classifyTransportError(err);
   }
-  const responseBytes = new Uint8Array(await resp.arrayBuffer());
+  // A body that stalls past the deadline or breaks mid-read classifies
+  // like the request failure itself (transient); it is not an answer.
+  let responseBytes: Uint8Array;
+  try {
+    responseBytes = new Uint8Array(await resp.arrayBuffer());
+  } catch (err) {
+    throw classifyTransportError(err);
+  }
   if (resp.status !== 200) {
     let errorCode = "";
     let message = stringFromUtf8(responseBytes);
@@ -500,28 +766,32 @@ async function readSecretInternal(secretName: string): Promise<string> {
   return secretString;
 }
 
-// Error codes the AWS SDK standard retryer treats as throttling/transient
-// (the Secrets Manager relevant subset of retry.IsErrorRetryable).
+// The Go SDK standard retryer's default sets (aws/retry
+// IsErrorRetryable): these HTTP statuses, the throttling error codes,
+// and the transient error codes. InternalServiceError / InternalError /
+// ServiceUnavailable are NOT in the code set; they classify only via
+// their 500/503 status. A 501 or 505 answer is not retryable.
+const retryableHttpStatusCodes = new Set([500, 502, 503, 504]);
 const retryableErrorCodes = new Set([
+  // Throttling codes.
   "Throttling",
   "ThrottlingException",
   "ThrottledException",
-  "RequestThrottled",
   "RequestThrottledException",
   "TooManyRequestsException",
   "ProvisionedThroughputExceededException",
+  "TransactionInProgressException",
   "RequestLimitExceeded",
   "BandwidthLimitExceeded",
   "LimitExceededException",
+  "RequestThrottled",
   "SlowDown",
   "PriorRequestNotComplete",
   "EC2ThrottledException",
-  "TransactionInProgressException",
-  "InternalServiceError",
-  "InternalError",
-  "ServiceUnavailable",
+  // Transient codes.
   "RequestTimeout",
   "RequestTimeoutException",
+  "ConnectionError",
 ]);
 
 // secretReadIsTransient reports a failure known to be an outage: a read
@@ -536,7 +806,10 @@ export function secretReadIsTransient(err: unknown): boolean {
     return true;
   }
   if (err instanceof AwsApiError) {
-    return err.status >= 500 || retryableErrorCodes.has(err.errorCode);
+    return (
+      retryableHttpStatusCodes.has(err.status) ||
+      retryableErrorCodes.has(err.errorCode)
+    );
   }
   return false;
 }

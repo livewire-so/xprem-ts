@@ -10,6 +10,7 @@ import {
 import type { Cache } from "../../cache/cache.ts";
 import { errorsIs } from "../../types/errors.ts";
 import {
+  canonicalHeaderName,
   createBranch,
   errNoExpoUser,
   fetchAppName,
@@ -19,11 +20,17 @@ import {
   fetchChannels,
   fetchSelfUsername,
   fetchUserAccountInformations,
+  goJsonMarshal,
   makeGraphQLRequest,
   neverAbortingSignal,
+  statusText,
   validateAuth,
 } from "./expo.ts";
-import { initExpoProvider, type FetchLike } from "./expo_cache.ts";
+import {
+  initExpoProvider,
+  invalidateChannelMapping,
+  type FetchLike,
+} from "./expo_cache.ts";
 
 interface RecordedRequest {
   url: string;
@@ -116,7 +123,7 @@ test("fetchBranches returns branch names and sends operationName in test mode", 
   setup(fetch);
   assert.deepEqual(await fetchBranches("app-1"), ["main", "staging"]);
   assert.equal(requests[0].url, "https://api.expo.dev/graphql");
-  assert.equal(requests[0].headers["operationName"], "FetchExpoBranches");
+  assert.equal(requests[0].headers["Operationname"], "FetchExpoBranches");
   assert.equal(requests[0].headers["Authorization"], "Bearer server-token");
   const body = JSON.parse(requests[0].body) as {
     query: string;
@@ -130,7 +137,7 @@ test("createBranch posts the mutation", async () => {
   const { fetch, requests } = fakeFetch(() => jsonResponse({ data: {} }));
   setup(fetch);
   await createBranch("app-1", "feature");
-  assert.equal(requests[0].headers["operationName"], "CreateBranch");
+  assert.equal(requests[0].headers["Operationname"], "CreateBranch");
   const body = JSON.parse(requests[0].body) as {
     variables: Record<string, unknown>;
   };
@@ -362,4 +369,151 @@ test("fetchBranchesMapping fans out channels per branch", async () => {
       ["orphan", null],
     ],
   );
+});
+
+test("GraphQL errors fail closed in branches and createBranch", async () => {
+  const { fetch } = fakeFetch(() =>
+    jsonResponse({ errors: [{ message: "denied" }], data: null }),
+  );
+  setup(fetch);
+  await assert.rejects(fetchBranches("app-1"), /the Expo API answered: denied/);
+  await assert.rejects(
+    createBranch("app-1", "feature"),
+    /the Expo API answered: denied/,
+  );
+
+  const malformed = fakeFetch(() =>
+    jsonResponse({ errors: [{ message: 42 }] }),
+  );
+  setup(malformed.fetch);
+  await assert.rejects(createBranch("app-1", "feature"), /cannot unmarshal/);
+});
+
+test("header overrides canonicalize and replace case variants", async () => {
+  assert.equal(canonicalHeaderName("expo-session"), "Expo-Session");
+  assert.equal(canonicalHeaderName("operationName"), "Operationname");
+  const { fetch, requests } = fakeFetch(() => jsonResponse({ data: {} }));
+  setup(fetch);
+  await makeGraphQLRequest(
+    neverAbortingSignal(),
+    "query {}",
+    { appId: "a<b>&c" },
+    { token: "original", sessionSecret: "sess" },
+    { authorization: "Bearer override", "X-Custom-Header": "1" },
+  );
+  const headers = requests[0].headers;
+  assert.equal(headers["Authorization"], "Bearer override");
+  assert.equal(headers["authorization"], undefined);
+  assert.equal(headers["Expo-Session"], "sess");
+  assert.equal(headers["X-Custom-Header"], "1");
+  // Go json.Marshal bytes: sorted keys, <>& HTML-escaped.
+  assert.ok(requests[0].body.includes("a\\u003cb\\u003e\\u0026c"), requests[0].body);
+  assert.equal(
+    goJsonMarshal({ b: 1, a: "<x>" }),
+    '{"a":"\\u003cx\\u003e","b":1}',
+  );
+});
+
+test("statusText synthesizes the Go reason phrase when fetch omits it", () => {
+  assert.equal(
+    statusText({ status: 503, statusText: "" } as Response),
+    "503 Service Unavailable",
+  );
+  assert.equal(
+    statusText({ status: 599, statusText: "" } as Response),
+    "599",
+  );
+});
+
+test("fetchAppName does not negative-cache a caller abort", async () => {
+  const cache = new FakeCache();
+  let calls = 0;
+  const { fetch } = fakeFetch(() => {
+    calls++;
+    if (calls === 1) {
+      throw new DOMException("aborted", "AbortError");
+    }
+    return jsonResponse({
+      data: { app: { byId: { id: "app-1", name: "My App" } } },
+    });
+  });
+  setup(fetch, cache);
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal(await fetchAppName(controller.signal, "app-1"), "");
+  assert.equal(
+    await fetchAppName(neverAbortingSignal(), "app-1"),
+    "My App",
+    "aborted lookup must not poison the negative cache",
+  );
+  assert.equal(calls, 2);
+});
+
+test("empty-token account lookups never share a cache entry", async () => {
+  const cache = new FakeCache();
+  let calls = 0;
+  const { fetch } = fakeFetch(() => {
+    calls++;
+    return jsonResponse({
+      data: { me: { id: "u1", username: "alice", email: "" } },
+    });
+  });
+  setup(fetch, cache);
+  await fetchUserAccountInformations({ token: "", sessionSecret: null });
+  await fetchUserAccountInformations({ token: "", sessionSecret: null });
+  assert.equal(calls, 2);
+  assert.equal(cache.store.size, 0);
+});
+
+test("invalidation is ordered before later reads and writes", async () => {
+  class SlowDeleteCache extends FakeCache {
+    override async delete(key: string): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      this.store.delete(key);
+    }
+  }
+  const cache = new SlowDeleteCache();
+  const mappingFor = (branchId: string, branchName: string) =>
+    jsonResponse({
+      data: {
+        app: {
+          byId: {
+            id: "app-1",
+            updateBranches: [{ id: branchId, name: branchName }],
+            updateChannelByName: {
+              id: "c1",
+              name: "production",
+              branchMapping: JSON.stringify({
+                version: 0,
+                data: [{ branchId, branchMappingLogic: "true" }],
+              }),
+            },
+          },
+        },
+      },
+    });
+  let calls = 0;
+  const { fetch } = fakeFetch(() => {
+    calls++;
+    return calls === 1 ? mappingFor("b1", "main") : mappingFor("b2", "next");
+  });
+  setup(fetch, cache);
+  assert.equal(
+    (await fetchChannelMapping("app-1", "production"))?.branchName,
+    "main",
+  );
+  // Fire-and-forget invalidation, then an immediate read: the delete
+  // must land before the read (no stale hit) and before the read's
+  // write (the fresh value must survive).
+  void invalidateChannelMapping("app-1", "production");
+  assert.equal(
+    (await fetchChannelMapping("app-1", "production"))?.branchName,
+    "next",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(
+    (await fetchChannelMapping("app-1", "production"))?.branchName,
+    "next",
+  );
+  assert.equal(calls, 2, "fresh value must still be cached after the delete lands");
 });

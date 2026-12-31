@@ -10,11 +10,14 @@ import {
 import { neverAbortingSignal } from "./expo.ts";
 import { initExpoProvider, type FetchLike } from "./expo_cache.ts";
 import {
+  decodeAssetRequestHeaders,
   downloadAsset,
   fetchServedManifest,
   fetchUpdateGroups,
   HistoryManifest,
   historyManifestExpoClientConfig,
+  readBodyCapped,
+  splitMultipart,
 } from "./history.ts";
 import { APIError } from "./import.ts";
 
@@ -228,6 +231,143 @@ test("fetchUpdateGroups maps GraphQL errors and missing project to APIError", as
   setup(async () => {
     throw new TypeError("fetch failed");
   });
+  await assert.rejects(
+    fetchUpdateGroups(
+      neverAbortingSignal(),
+      { token: "t", sessionSecret: null },
+      "app-1",
+      10,
+    ),
+    (err: unknown) =>
+      err instanceof APIError &&
+      err.statusHint === 502 &&
+      err.message.startsWith("could not reach the Expo API:"),
+  );
+});
+
+test("splitMultipart is line-oriented and rejects an empty boundary", () => {
+  const boundary = "bnd";
+  // The boundary string inside part content (not on its own line) must
+  // not split the part.
+  const body = new TextEncoder().encode(
+    `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="manifest"\r\n\r\n` +
+      `{"note":"--${boundary} inside"}\r\n` +
+      `--${boundary}--\r\n`,
+  );
+  const parts = splitMultipart(body, boundary);
+  assert.equal(parts.length, 1);
+  assert.equal(
+    new TextDecoder().decode(parts[0].body),
+    `{"note":"--${boundary} inside"}`,
+  );
+  assert.throws(() => splitMultipart(body, ""), /multipart: boundary is empty/);
+});
+
+test("fetchServedManifest wraps empty boundary and body read failures", async () => {
+  setup(
+    async () =>
+      new Response("whatever", {
+        status: 200,
+        headers: { "Content-Type": "multipart/mixed" },
+      }),
+  );
+  await assert.rejects(
+    fetchServedManifest(neverAbortingSignal(), "https://u.expo.dev/x"),
+    /malformed multipart manifest response: multipart: boundary is empty/,
+  );
+
+  setup(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new DOMException("timed out", "TimeoutError"));
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  );
+  await assert.rejects(
+    fetchServedManifest(neverAbortingSignal(), "https://u.expo.dev/x"),
+    /could not fetch the update manifest:/,
+  );
+});
+
+test("assetRequestHeaders values must be strings", async () => {
+  assert.equal(decodeAssetRequestHeaders(null), null);
+  assert.deepEqual(decodeAssetRequestHeaders({ a: { h: "v" } }), {
+    a: { h: "v" },
+  });
+  assert.throws(
+    () => decodeAssetRequestHeaders({ a: { h: 42 } }),
+    /not a string/,
+  );
+  assert.throws(() => decodeAssetRequestHeaders({ a: "nope" }), /not an object/);
+
+  const boundary = "bnd";
+  const body =
+    `--${boundary}\r\nContent-Disposition: form-data; name="manifest"\r\n\r\n` +
+    manifestJson +
+    `\r\n--${boundary}\r\nContent-Disposition: form-data; name="extensions"\r\n\r\n` +
+    JSON.stringify({ assetRequestHeaders: { bundle: { "x-token": 42 } } }) +
+    `\r\n--${boundary}--\r\n`;
+  setup(
+    async () =>
+      new Response(body, {
+        status: 200,
+        headers: { "Content-Type": `multipart/mixed; boundary=${boundary}` },
+      }),
+  );
+  await assert.rejects(
+    fetchServedManifest(neverAbortingSignal(), "https://u.expo.dev/x"),
+    /malformed update manifest extensions:/,
+  );
+});
+
+test("readBodyCapped stops at the cap without draining the body", async () => {
+  let pulled = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled++;
+      controller.enqueue(new Uint8Array(1024).fill(65));
+      if (pulled > 1000) {
+        controller.close();
+      }
+    },
+  });
+  const data = await readBodyCapped(new Response(stream), 4096);
+  assert.equal(data.length, 4096);
+  assert.ok(pulled <= 6, `reader must stop at the cap, pulled ${pulled} chunks`);
+});
+
+test("fetchUpdateGroups rejects a non-integer limit and bad error message", async () => {
+  setup(async () => new Response("{}", { status: 200 }));
+  await assert.rejects(
+    fetchUpdateGroups(
+      neverAbortingSignal(),
+      { token: "t", sessionSecret: null },
+      "app-1",
+      2.5,
+    ),
+    (err: unknown) => err instanceof APIError && err.statusHint === 400,
+  );
+  await assert.rejects(
+    fetchUpdateGroups(
+      neverAbortingSignal(),
+      { token: "t", sessionSecret: null },
+      "app-1",
+      Number.NaN,
+    ),
+    (err: unknown) => err instanceof APIError && err.statusHint === 400,
+  );
+
+  setup(
+    async () =>
+      new Response(JSON.stringify({ errors: [{ message: 42 }] }), {
+        status: 200,
+      }),
+  );
   await assert.rejects(
     fetchUpdateGroups(
       neverAbortingSignal(),

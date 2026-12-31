@@ -14,7 +14,12 @@
 // fetch and the clock to systemClock.
 // TODO(port): replace the injected version/cache with the ported
 // internal/version and internal/cache.GetCache() once those shards land
-// (stage-5 integration)
+// (stage-5 integration). Until then the composition root MUST call
+// initExpoProvider with the real version and cache: without it the
+// defaults below are the Go zero-build version ("development") and no
+// cache, so lookups still work but nothing is memoized and
+// invalidations have nothing to drop. That is a composition bug, not a
+// supported mode; expoProviderInitialized lets the root assert it.
 
 import type { Cache } from "../../cache/cache.ts";
 import { sha256HexOfString } from "../../gostd/crypto_sha256.ts";
@@ -32,6 +37,11 @@ export interface Auth {
 // fetch by default, a fixture in tests. Redirects follow fetch defaults
 // (follow, up to 20); Go's http.Client follows up to 10 with method
 // rewriting — recorded divergence, see expo.ts makeGraphQLRequest.
+// TODO(port): redirect header handling — fetch strips Authorization on
+// a cross-origin redirect but custom headers (expo-session) may ride
+// along, where Go's client drops sensitive headers outside the
+// original domain tree; record/verify against the runtime fetch
+// before relying on redirects from api.expo.dev
 export type FetchLike = (
   input: string,
   init?: {
@@ -66,6 +76,12 @@ export interface ResolvedExpoProviderDeps {
   getAccessToken: ((appId: string) => string) | null;
 }
 
+let initialized = false;
+
+export function expoProviderInitialized(): boolean {
+  return initialized;
+}
+
 let deps: ResolvedExpoProviderDeps = {
   version: "development",
   cache: null,
@@ -78,9 +94,15 @@ let deps: ResolvedExpoProviderDeps = {
 // initExpoProvider is the composition-root seam; call once at startup
 // (tests may call again to swap fixtures).
 export function initExpoProvider(next: ExpoProviderDeps): void {
+  initialized = true;
   deps = {
     version: next.version ?? "development",
-    cache: next.cache ?? null,
+    // Wrap the cache so this provider's reads/writes/deletes for one
+    // key run in issue order (see SerializingCache).
+    cache:
+      next.cache === null || next.cache === undefined
+        ? null
+        : new SerializingCache(next.cache),
     fetch: next.fetch ?? ((input, init) => fetch(input, init)),
     clock: next.clock ?? systemClock,
     logPrintf: next.logPrintf ?? ((message) => console.error(message)),
@@ -90,6 +112,73 @@ export function initExpoProvider(next: ExpoProviderDeps): void {
 
 export function expoProviderDeps(): ResolvedExpoProviderDeps {
   return deps;
+}
+
+// SerializingCache orders this provider's get/set/delete operations
+// per key in issue order. Go's cache Delete is synchronous, so an
+// invalidation issued before a later fetch can never land after that
+// fetch's Set and drop the fresh value; the async Cache interface
+// would allow exactly that race when a caller does not await the
+// invalidation. Chaining every operation for a key onto the previous
+// one restores the Go ordering without requiring callers to await.
+// Other Cache methods pass through unserialized (this provider does
+// not use them).
+// TODO(port): drop this wrapper if internal/cache grows ordered
+// per-key operations (stage-5 integration)
+class SerializingCache implements Cache {
+  #inner: Cache;
+  #chains = new Map<string, Promise<unknown>>();
+
+  constructor(inner: Cache) {
+    this.#inner = inner;
+  }
+
+  #enqueue<T>(key: string, op: () => Promise<T>): Promise<T> {
+    const previous = this.#chains.get(key) ?? Promise.resolve();
+    const result = previous.then(op, op);
+    this.#chains.set(key, result);
+    void result.then(
+      () => {
+        if (this.#chains.get(key) === result) this.#chains.delete(key);
+      },
+      () => {
+        if (this.#chains.get(key) === result) this.#chains.delete(key);
+      },
+    );
+    return result;
+  }
+
+  get(key: string): Promise<string> {
+    return this.#enqueue(key, () => this.#inner.get(key));
+  }
+
+  set(key: string, value: string, ttl: number | null): Promise<void> {
+    return this.#enqueue(key, () => this.#inner.set(key, value, ttl));
+  }
+
+  delete(key: string): Promise<void> {
+    return this.#enqueue(key, () => this.#inner.delete(key));
+  }
+
+  clear(): Promise<void> {
+    return this.#inner.clear();
+  }
+
+  tryLock(key: string, ttl: number): Promise<boolean> {
+    return this.#inner.tryLock(key, ttl);
+  }
+
+  sadd(key: string, members: string[], ttl: number | null): Promise<void> {
+    return this.#inner.sadd(key, members, ttl);
+  }
+
+  scard(key: string): Promise<bigint> {
+    return this.#inner.scard(key);
+  }
+
+  incr(key: string, ttl: number): Promise<bigint> {
+    return this.#inner.incr(key, ttl);
+  }
 }
 
 export const userAccountCacheTTLSeconds = 300;
@@ -112,6 +201,9 @@ export function selfUsernameCacheKey(token: string): string {
   return `expo-provider:self-username:${deps.version}:${sha256HexOfString(token)}`;
 }
 
+// appNameCacheKey embeds the appId, so an empty token cannot collide
+// across apps; same-app tokenless lookups share the entry exactly as
+// in Go.
 export function appNameCacheKey(appId: string, token: string): string {
   return `expo-provider:app-name:${deps.version}:${appId}:${sha256HexOfString(token)}`;
 }
@@ -123,7 +215,9 @@ export function channelMappingCacheKey(appId: string, channelName: string): stri
 // invalidateChannelMapping drops this provider's cached mapping; callers
 // ask for the behavior, the key format stays private. Go's cache Delete
 // is fire-and-forget here (the local implementation cannot fail); the
-// async Cache interface makes this return a promise callers may ignore.
+// async Cache interface makes this return a promise callers may ignore
+// — per-key ordering against later provider reads/writes is guaranteed
+// by SerializingCache even when they do.
 export async function invalidateChannelMapping(
   appId: string,
   channelName: string,

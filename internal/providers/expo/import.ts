@@ -42,9 +42,32 @@ export class APIError extends PortError {
 export type GraphQLErrors = { message: string }[];
 
 export function decodeGraphQLErrors(resp: unknown): GraphQLErrors {
-  return asArray(asRecord(resp)["errors"]).map((entry) => ({
-    message: asString(asRecord(entry)["message"]),
-  }));
+  const errors = asRecord(resp)["errors"];
+  if (errors === undefined || errors === null) {
+    return [];
+  }
+  // Go decodes errors into []struct{ Message string }: a non-array
+  // errors field or a non-string message fails the whole decode, which
+  // the callers wrap as a 502 "could not reach the Expo API". It must
+  // never degrade to an empty message or an empty error list.
+  if (!Array.isArray(errors)) {
+    throw new APIError({
+      statusHint: 502,
+      messageText:
+        "could not reach the Expo API: json: cannot unmarshal into GraphQL errors: errors is not an array",
+    });
+  }
+  return errors.map((entry) => {
+    const message = asRecord(entry)["message"];
+    if (typeof message !== "string") {
+      throw new APIError({
+        statusHint: 502,
+        messageText:
+          "could not reach the Expo API: json: cannot unmarshal into GraphQL errors: message is not a string",
+      });
+    }
+    return { message };
+  });
 }
 
 export function apiErrorFromGraphQLErrors(

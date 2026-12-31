@@ -16,6 +16,7 @@ import {
   asArray,
   asRecord,
   asString,
+  canonicalHeaderName,
   dataAppById,
   makeGraphQLRequest,
   statusText,
@@ -171,57 +172,93 @@ interface MultipartPart {
 }
 
 // splitMultipart splits a multipart body on its boundary the way Go's
-// multipart.Reader does for well-formed bodies: parts are separated by
-// CRLF--boundary, the final delimiter carries a trailing --. A body with
-// no boundary at all yields no parts (Go: NextPart returns io.EOF).
+// multipart.Reader does: a delimiter is a whole line "--boundary"
+// (optionally "--boundary--" for the closing delimiter, with optional
+// transport padding), never a boundary string occurring inside a
+// part's content. Part bodies are byte slices of the input, so binary
+// content survives. A body with no delimiter line yields no parts
+// (Go: NextPart returns io.EOF); an empty boundary is Go's error.
 export function splitMultipart(
   body: Uint8Array,
   boundary: string,
 ): MultipartPart[] {
-  const text = stringFromUtf8(body);
+  if (boundary === "") {
+    throw new PortError("multipart: boundary is empty");
+  }
   const delimiter = "--" + boundary;
-  const segments = text.split(delimiter);
+  // Line index: [start, end) byte ranges excluding the line ending,
+  // plus the offset just past the ending.
+  interface Line {
+    start: number;
+    end: number;
+    next: number;
+  }
+  const lines: Line[] = [];
+  let lineStart = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === 0x0a) {
+      let end = i;
+      if (end > lineStart && body[end - 1] === 0x0d) {
+        end--;
+      }
+      lines.push({ start: lineStart, end, next: i + 1 });
+      lineStart = i + 1;
+    }
+  }
+  if (lineStart < body.length) {
+    lines.push({ start: lineStart, end: body.length, next: body.length });
+  }
+  const lineText = (line: Line): string =>
+    stringFromUtf8(body.slice(line.start, line.end));
+  // A delimiter line is exactly the delimiter, the delimiter plus
+  // "--", either with trailing spaces/tabs (transport padding).
+  const delimiterKind = (line: Line): "part" | "close" | null => {
+    const text = lineText(line).replace(/[ \t]+$/, "");
+    if (text === delimiter) return "part";
+    if (text === delimiter + "--") return "close";
+    return null;
+  };
+
   const parts: MultipartPart[] = [];
-  // segments[0] is the preamble; a segment starting with "--" is the
-  // closing delimiter and ends the body.
-  for (const segment of segments.slice(1)) {
-    if (segment.startsWith("--")) {
-      break;
-    }
-    let rest = segment;
-    if (rest.startsWith("\r\n")) {
-      rest = rest.slice(2);
-    } else if (rest.startsWith("\n")) {
-      rest = rest.slice(1);
-    }
-    const headerEnd = rest.indexOf("\r\n\r\n");
-    const headerEndLf = rest.indexOf("\n\n");
-    let headerText: string;
-    let partBody: string;
-    if (headerEnd >= 0 && (headerEndLf < 0 || headerEnd <= headerEndLf)) {
-      headerText = rest.slice(0, headerEnd);
-      partBody = rest.slice(headerEnd + 4);
-    } else if (headerEndLf >= 0) {
-      headerText = rest.slice(0, headerEndLf);
-      partBody = rest.slice(headerEndLf + 2);
-    } else {
-      continue;
-    }
-    if (partBody.endsWith("\r\n")) {
-      partBody = partBody.slice(0, -2);
-    } else if (partBody.endsWith("\n")) {
-      partBody = partBody.slice(0, -1);
-    }
+  let i = 0;
+  // Skip the preamble up to the first delimiter line.
+  while (i < lines.length && delimiterKind(lines[i]) === null) {
+    i++;
+  }
+  while (i < lines.length && delimiterKind(lines[i]) === "part") {
+    i++; // consume the delimiter line
     const headers: Record<string, string> = {};
-    for (const line of headerText.split(/\r\n|\n/)) {
-      const colon = line.indexOf(":");
+    // Header lines until the blank line.
+    while (i < lines.length) {
+      const text = lineText(lines[i]);
+      i++;
+      if (text === "") {
+        break;
+      }
+      const colon = text.indexOf(":");
       if (colon > 0) {
-        headers[trimSpace(line.slice(0, colon)).toLowerCase()] = trimSpace(
-          line.slice(colon + 1),
+        headers[trimSpace(text.slice(0, colon)).toLowerCase()] = trimSpace(
+          text.slice(colon + 1),
         );
       }
     }
-    parts.push({ headers, body: new TextEncoder().encode(partBody) });
+    const bodyStart = i < lines.length ? lines[i].start : body.length;
+    // Content runs to the line before the next delimiter; the CRLF
+    // preceding the delimiter belongs to the delimiter, not the part.
+    let bodyEnd = body.length;
+    while (i < lines.length && delimiterKind(lines[i]) === null) {
+      i++;
+    }
+    if (i < lines.length) {
+      bodyEnd = lines[i].start;
+      // Strip the single line ending immediately before the delimiter.
+      if (bodyEnd >= 2 && body[bodyEnd - 2] === 0x0d && body[bodyEnd - 1] === 0x0a) {
+        bodyEnd -= 2;
+      } else if (bodyEnd >= 1 && body[bodyEnd - 1] === 0x0a) {
+        bodyEnd -= 1;
+      }
+    }
+    parts.push({ headers, body: body.slice(bodyStart, bodyEnd) });
   }
   return parts;
 }
@@ -235,6 +272,51 @@ const maxUpdateGroupsPage = 50;
 // 5-minute timeout (Go: http.Client{Timeout: 5 * time.Minute}).
 function assetSignal(signal: AbortSignal): AbortSignal {
   return AbortSignal.any([signal, AbortSignal.timeout(5 * 60 * 1000)]);
+}
+
+// readBodyCapped streams a response body up to cap bytes and stops
+// there (cancelling the reader), the way Go's io.LimitReader bounds
+// the read: an oversized body is never fully materialized first.
+// A body-read failure (timeout, connection break) propagates for the
+// caller to wrap.
+export async function readBodyCapped(
+  resp: Response,
+  cap: number,
+): Promise<Uint8Array> {
+  if (resp.body === null) {
+    return new Uint8Array(0);
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value === undefined || value.length === 0) {
+        continue;
+      }
+      if (total + value.length > cap) {
+        chunks.push(value.slice(0, cap - total));
+        total = cap;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
 }
 
 function wrapError(message: string, err: unknown): PortError {
@@ -283,9 +365,19 @@ export async function fetchServedManifest(
       ),
     );
   }
-  const fullBody = new Uint8Array(await resp.arrayBuffer());
-  // Go reads through io.LimitReader(body, maxHistoryAssetBytes).
-  const body = fullBody.slice(0, maxHistoryAssetBytes);
+  // Go reads through io.LimitReader(body, maxHistoryAssetBytes):
+  // stream up to the cap, never materialize past it. A read failure
+  // (including the asset client's timeout) wraps like the fetch
+  // failure above.
+  let body: Uint8Array;
+  try {
+    body = await readBodyCapped(resp, maxHistoryAssetBytes);
+  } catch (err) {
+    throw wrapError(
+      sprintf("could not fetch the update manifest: %v", errorMessage(err)),
+      err,
+    );
+  }
   const served = new ServedManifest();
   if (!parsed.mediaType.startsWith("multipart/")) {
     try {
@@ -300,7 +392,21 @@ export async function fetchServedManifest(
   }
   const boundary = parsed.params["boundary"] ?? "";
   let seenManifest = false;
-  for (const part of splitMultipart(body, boundary)) {
+  let parts: MultipartPart[];
+  try {
+    parts = splitMultipart(body, boundary);
+  } catch (err) {
+    // Go: NextPart fails (e.g. "multipart: boundary is empty") and the
+    // caller wraps it as a malformed multipart response.
+    throw wrapError(
+      sprintf(
+        "malformed multipart manifest response: %v",
+        errorMessage(err),
+      ),
+      err,
+    );
+  }
+  for (const part of parts) {
     const disposition = parseMediaType(part.headers["content-disposition"] ?? "");
     if (disposition === null) {
       continue;
@@ -321,11 +427,9 @@ export async function fetchServedManifest(
       case "extensions": {
         try {
           const extensions = asRecord(jsonUnmarshal(part.body));
-          const headers = extensions["assetRequestHeaders"];
-          served.assetRequestHeaders =
-            typeof headers === "object" && headers !== null
-              ? (headers as Record<string, Record<string, string>>)
-              : null;
+          served.assetRequestHeaders = decodeAssetRequestHeaders(
+            extensions["assetRequestHeaders"],
+          );
         } catch (err) {
           throw wrapError(
             sprintf(
@@ -347,17 +451,70 @@ export async function fetchServedManifest(
   return served;
 }
 
+// decodeAssetRequestHeaders validates map[string]map[string]string:
+// every value must be an object whose values are all strings. Go's
+// struct decode rejects anything else; a wrong-typed header value
+// must not ride into a later request. Absent/null stays null (Go nil
+// map).
+export function decodeAssetRequestHeaders(
+  value: unknown,
+): Record<string, Record<string, string>> | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new PortError(
+      "json: cannot unmarshal assetRequestHeaders: not an object",
+    );
+  }
+  const out: Record<string, Record<string, string>> = {};
+  for (const [key, inner] of Object.entries(
+    value as Record<string, unknown>,
+  )) {
+    if (typeof inner !== "object" || inner === null || Array.isArray(inner)) {
+      throw new PortError(
+        sprintf(
+          "json: cannot unmarshal assetRequestHeaders[%q]: not an object",
+          key,
+        ),
+      );
+    }
+    const headers: Record<string, string> = {};
+    for (const [name, headerValue] of Object.entries(
+      inner as Record<string, unknown>,
+    )) {
+      if (typeof headerValue !== "string") {
+        throw new PortError(
+          sprintf(
+            "json: cannot unmarshal assetRequestHeaders[%q][%q]: not a string",
+            key,
+            name,
+          ),
+        );
+      }
+      headers[name] = headerValue;
+    }
+    out[key] = headers;
+  }
+  return out;
+}
+
 export async function downloadAsset(
   signal: AbortSignal,
   url: string,
   headers: Record<string, string>,
 ): Promise<Uint8Array> {
   const deps = expoProviderDeps();
+  // Header.Set semantics: case-variant names replace, never duplicate.
+  const requestHeaders: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    requestHeaders[canonicalHeaderName(name)] = value;
+  }
   let resp: Response;
   try {
     resp = await deps.fetch(url, {
       method: "GET",
-      headers,
+      headers: requestHeaders,
       signal: assetSignal(signal),
     });
   } catch (err) {
@@ -377,7 +534,10 @@ export async function downloadAsset(
   }
   let data: Uint8Array;
   try {
-    data = new Uint8Array(await resp.arrayBuffer());
+    // Go reads LimitReader(maxHistoryAssetBytes+1): stream to one byte
+    // past the cap so an oversized asset is rejected without ever
+    // materializing it whole.
+    data = await readBodyCapped(resp, maxHistoryAssetBytes + 1);
   } catch (err) {
     throw wrapError(
       sprintf("could not download %s: %v", url, errorMessage(err)),
@@ -435,6 +595,14 @@ export async function fetchUpdateGroups(
 			}
 		}
 	`;
+  if (!Number.isInteger(limit)) {
+    // Go's limit is an int; a fractional or non-finite value is a
+    // caller bug, never silently truncated into the GraphQL variable.
+    throw new APIError({
+      statusHint: 400,
+      messageText: "limit must be an integer",
+    });
+  }
   if (limit < 1) {
     limit = 1;
   }

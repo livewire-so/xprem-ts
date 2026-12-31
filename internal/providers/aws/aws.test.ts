@@ -11,11 +11,14 @@ import {
 import { FakeClock } from "../../types/clock.ts";
 import {
   applyS3ClientOptions,
+  AwsApiError,
   checkSecret,
   fetchSecret,
+  getS3Client,
   initAwsProvider,
   secretReadIsTransient,
   signSigV4,
+  uriEncode,
   type FetchLike,
   type S3Client,
 } from "./aws.ts";
@@ -235,4 +238,195 @@ test("signSigV4 golden matches the AWS Go SDK signer", () => {
       "SignedHeaders=content-length;content-type;host;x-amz-date;x-amz-target, " +
       "Signature=fa387e418faeb3abee140d10b28b21a306df372a33e3e6569d1bc351bc6618e6",
   );
+});
+
+test("signSigV4 canonicalizes query, headers, and empty body", () => {
+  assert.equal(uriEncode("a!'()*b c"), "a%21%27%28%29%2Ab%20c");
+  const base = {
+    method: "GET",
+    service: "s3",
+    region: "eu-west-1",
+    credentials: {
+      accessKeyId: "AKIDEXAMPLE",
+      secretAccessKey: "secret",
+      sessionToken: "",
+    },
+    nowNs: 1767323045n * 1_000_000_000n,
+  };
+  const dup = signSigV4({
+    ...base,
+    url: "https://example.com/?b=2&b=1&a=!'()*",
+    headers: { "X-Test": "  a   b ", "x-test": "c" },
+    body: "",
+  });
+  const equivalent = signSigV4({
+    ...base,
+    url: "https://example.com/?a=%21%27%28%29%2A&b=1&b=2",
+    headers: { "x-test": "a b,c" },
+    body: "",
+  });
+  assert.equal(dup["Authorization"], equivalent["Authorization"]);
+  assert.ok(
+    dup["Authorization"].includes("SignedHeaders=host;x-amz-date;x-test,"),
+    dup["Authorization"],
+  );
+  assert.ok(!dup["Authorization"].includes("content-length"));
+  assert.throws(
+    () =>
+      signSigV4({
+        ...base,
+        url: "https://example.com/",
+        headers: {},
+        body: "",
+        credentials: { accessKeyId: "", secretAccessKey: "s", sessionToken: "" },
+      }),
+    /empty credentials/,
+  );
+  assert.throws(
+    () =>
+      signSigV4({
+        ...base,
+        url: "https://example.com/",
+        headers: {},
+        body: "",
+        region: "",
+      }),
+    /empty credentials/,
+  );
+});
+
+test("secretReadIsTransient follows the Go standard retryer sets", () => {
+  const cases: [number, string, boolean][] = [
+    [500, "InternalServiceError", true],
+    [502, "Whatever", true],
+    [503, "ServiceUnavailable", true],
+    [504, "Whatever", true],
+    [501, "InternalServiceError", false],
+    [505, "InternalError", false],
+    [400, "ThrottlingException", true],
+    [400, "ConnectionError", true],
+    [400, "InternalError", false],
+    [400, "ServiceUnavailable", false],
+    [403, "AccessDeniedException", false],
+  ];
+  for (const [status, code, want] of cases) {
+    assert.equal(
+      secretReadIsTransient(new AwsApiError(status, code, code)),
+      want,
+      `${status} ${code}`,
+    );
+  }
+});
+
+test("default secret cache memoizes, pauses failures, and logs", async () => {
+  let calls = 0;
+  let fail = false;
+  const logs: string[] = [];
+  env.clear();
+  for (const [k, v] of Object.entries({
+    AWS_ENDPOINT_URL_SECRETS_MANAGER: "http://127.0.0.1:9999",
+    AWS_REGION: "eu-west-1",
+    AWS_ACCESS_KEY_ID: "test",
+    AWS_SECRET_ACCESS_KEY: "test",
+  })) env.set(k, v);
+  resetConfigForTest();
+  initConfigDefaults((key) => env.get(key) ?? "");
+  initAwsProvider({
+    fetch: async () => {
+      calls++;
+      return fail
+        ? writeSecretsManagerError(400, "AccessDeniedException")
+        : writeSecretString("key");
+    },
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+    logPrintf: (message) => logs.push(message),
+  });
+  assert.equal(await fetchSecret(testSecretName), "key");
+  assert.equal(await fetchSecret(testSecretName), "key");
+  assert.equal(calls, 1, "second read must come from the memo");
+  // checkSecret passes on the known value without a read, even though
+  // the manager would now refuse.
+  fail = true;
+  await checkSecret(testSecretName);
+  assert.equal(calls, 1);
+
+  // A fresh composition: the first failure is logged and answered from
+  // the failure pause without another read.
+  initAwsProvider({
+    fetch: async () => {
+      calls++;
+      return writeSecretsManagerError(400, "AccessDeniedException");
+    },
+    clock: new FakeClock({ wallNs: 1767323045n * 1_000_000_000n }),
+    logPrintf: (message) => logs.push(message),
+  });
+  const before = calls;
+  assert.equal(await fetchSecret(testSecretName), "");
+  assert.equal(await fetchSecret(testSecretName), "");
+  assert.equal(calls, before + 1, "failure pause must absorb the retry");
+  assert.ok(
+    logs.some((line) => line.startsWith("Failed to read secret ")),
+    logs.join("\n"),
+  );
+});
+
+test("fetch rejection classification is explicit", async () => {
+  useFakeSecretsManager(async () => {
+    throw new Error("programming error in seam");
+  });
+  await assert.rejects(checkSecret(testSecretName), /not readable/);
+
+  // Body read timeout is transient, like the request timeout.
+  useFakeSecretsManager(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(
+              new DOMException("timed out", "TimeoutError"),
+            );
+          },
+        }),
+        { status: 200 },
+      ),
+  );
+  await checkSecret(testSecretName);
+});
+
+test("getS3Client drops the session token for static env credentials", () => {
+  setup(
+    {
+      AWS_REGION: "eu-west-1",
+      AWS_ACCESS_KEY_ID: "test",
+      AWS_SECRET_ACCESS_KEY: "test",
+      AWS_SESSION_TOKEN: "session-token",
+    },
+    async () => writeSecretString("key"),
+  );
+  assert.equal(getS3Client().credentials?.sessionToken, "");
+});
+
+test("initAwsProvider restores the default secret timeout", async () => {
+  const slow: FetchLike = (_input, init) =>
+    new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(writeSecretString("key")), 120);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(init.signal?.reason);
+      });
+    });
+  setup(
+    {
+      AWS_ENDPOINT_URL_SECRETS_MANAGER: "http://127.0.0.1:9999",
+      AWS_REGION: "eu-west-1",
+      AWS_ACCESS_KEY_ID: "test",
+      AWS_SECRET_ACCESS_KEY: "test",
+    },
+    slow,
+    30n * 1_000_000n,
+  );
+  assert.equal(await fetchSecret(testSecretName), "");
+  // Re-init without the override: the 30ms test timeout must not leak.
+  useFakeSecretsManager(slow);
+  assert.equal(await fetchSecret(testSecretName), "key");
 });

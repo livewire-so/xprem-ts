@@ -7,7 +7,9 @@
 // the composition root injects.
 // TODO(port): runtime Azure blob data-plane client behind the
 // AzureBlobClient seam (shared-key signing of blob REST calls), or a
-// recorded dependency decision for an Azure SDK (stage-5 integration)
+// recorded dependency decision for an Azure SDK (stage-5 integration).
+// Until the seam is injected, getClient fails closed instead of
+// handing out a placeholder client that only fails at first use.
 
 import { getEnv } from "../../../config/config.ts";
 import { base64StdDecode, base64StdEncode } from "../../gostd/encoding_base64.ts";
@@ -65,21 +67,30 @@ export class BlobPermissions {
 // rejected by sharedKeyCredential before this point, as in Go).
 export class SharedKeyCredential {
   accountName: string;
-  accountKey: Uint8Array;
+  // The decoded account key never leaves this object: signing happens
+  // through signStringToSign, so no caller can read or log the key.
+  #accountKey: Uint8Array;
 
   constructor(accountName: string, accountKeyBase64: string) {
     this.accountName = accountName;
     try {
-      this.accountKey = base64StdDecode(accountKeyBase64);
+      this.#accountKey = base64StdDecode(accountKeyBase64);
     } catch (err) {
+      // azblob.NewSharedKeyCredential's error, returned unwrapped by
+      // both Go call sites (GetClient and SignBlobSAS).
       throw new PortError(
         sprintf(
-          "error initializing Azure blob client: %v",
+          "failed to decode account key: %v",
           err instanceof Error ? err.message : String(err),
         ),
         { causes: [err] },
       );
     }
+  }
+
+  // signStringToSign returns the base64 HMAC-SHA256 SAS signature.
+  signStringToSign(stringToSign: string): string {
+    return base64StdEncode(hmacSha256(this.#accountKey, utf8Bytes(stringToSign)));
   }
 }
 
@@ -102,17 +113,22 @@ export interface AzureProviderDeps {
   ) => AzureBlobClient;
 }
 
+function unimplementedClient(): AzureBlobClient {
+  throw new PortError(
+    "TODO(port): Azure blob data-plane client is not implemented; " +
+      "inject newClient through initAzureProvider (stage-5 integration)",
+  );
+}
+
 let deps: Required<AzureProviderDeps> = {
   clock: systemClock,
-  newClient: (serviceUrl, credential) => ({ serviceUrl, credential }),
+  newClient: unimplementedClient,
 };
 
 export function initAzureProvider(next: AzureProviderDeps): void {
   deps = {
     clock: next.clock ?? systemClock,
-    newClient:
-      next.newClient ??
-      ((serviceUrl, credential) => ({ serviceUrl, credential })),
+    newClient: next.newClient ?? unimplementedClient,
   };
   // A new composition root means a new client, as a process restart would.
   azClient = null;
@@ -158,6 +174,32 @@ export function getClient(): AzureBlobClient {
       const serviceUrl = resolveServiceUrl();
       if (serviceUrl === "") {
         throw new PortError("unable to resolve the Azure blob service URL");
+      }
+      // azblob.NewClientWithSharedKeyCredential parses the service URL
+      // at construction; a malformed endpoint fails here, not at the
+      // first blob operation.
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(serviceUrl);
+      } catch (err) {
+        throw new PortError(
+          sprintf(
+            "error initializing Azure blob client: failed to parse service URL: %v",
+            err instanceof Error ? err.message : String(err),
+          ),
+          { causes: [err] },
+        );
+      }
+      if (
+        (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") ||
+        parsedUrl.host === ""
+      ) {
+        throw new PortError(
+          sprintf(
+            "error initializing Azure blob client: invalid service URL %q",
+            serviceUrl,
+          ),
+        );
       }
       try {
         azClient = deps.newClient(serviceUrl, cred);
@@ -241,15 +283,29 @@ export function signBlobSas(
     // Azurite and other local emulators serve plain HTTP.
     protocol = "https,http";
   }
+  if (containerName === "") {
+    throw new PortError("error signing SAS: container name must not be empty");
+  }
+  const permissionString = permissions.toString();
+  if (permissionString === "") {
+    // The SDK refuses to sign a SAS that grants nothing.
+    throw new PortError("error signing SAS: permissions must not be empty");
+  }
   const nowNs = deps.clock.nowWallNs();
   const startTime = formatSasTime(nowNs - 5n * 60n * 1_000_000_000n);
   const expiryTime = formatSasTime(nowNs + expiryNs);
-  const permissionString = permissions.toString();
   // Blob SAS string-to-sign (service version >= 2020-12-06): signed
   // permissions, start, expiry, canonicalized resource, identifier, IP,
   // protocol, version, resource, snapshot time, encryption scope, then
   // the five response-header overrides — 16 newline-joined fields.
-  const canonicalizedResource = `/blob/${cred.accountName}/${containerName}/${blobPath}`;
+  // An empty blobPath signs a container SAS (sr=c): the canonicalized
+  // resource stops at the container, as the SDK does when BlobName is
+  // empty. The URL keeps the Go wrapper's fmt shape either way.
+  const signedResource = blobPath === "" ? "c" : "b";
+  const canonicalizedResource =
+    blobPath === ""
+      ? `/blob/${cred.accountName}/${containerName}`
+      : `/blob/${cred.accountName}/${containerName}/${blobPath}`;
   const stringToSign = [
     permissionString,
     startTime,
@@ -259,7 +315,7 @@ export function signBlobSas(
     "",
     protocol,
     sasVersion,
-    "b",
+    signedResource,
     "",
     "",
     "",
@@ -270,9 +326,7 @@ export function signBlobSas(
   ].join("\n");
   let signature: string;
   try {
-    signature = base64StdEncode(
-      hmacSha256(cred.accountKey, utf8Bytes(stringToSign)),
-    );
+    signature = cred.signStringToSign(stringToSign);
   } catch (err) {
     throw new PortError(
       sprintf(
@@ -288,7 +342,7 @@ export function signBlobSas(
     ["sig", signature],
     ["sp", permissionString],
     ["spr", protocol],
-    ["sr", "b"],
+    ["sr", signedResource],
     ["st", startTime],
     ["sv", sasVersion],
   ];
