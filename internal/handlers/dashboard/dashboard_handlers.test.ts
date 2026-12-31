@@ -622,8 +622,13 @@ test("dashboard rollback fans out both platforms, partial is 409", async () => {
     scope({ vars }),
   );
   assert.equal(created.status, 201);
-  const body = JSON.parse(await text(created)) as { updates: unknown[] };
+  const body = JSON.parse(await text(created)) as {
+    updates: unknown[];
+    publishGroup?: string;
+  };
   assert.equal(body.updates.length, 2);
+  // publishGroup is omitempty: a rollback mints no group.
+  assert.equal(body.publishGroup, undefined);
 
   let calls = 0;
   const partial = new UpdateHandler(
