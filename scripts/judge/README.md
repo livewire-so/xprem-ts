@@ -90,7 +90,14 @@ boots them. The seed contract is recorded in `fixtures/blackbox-cases.json`:
 same app/channel/branch, a normal update for the runtime on both
 platforms, **two signing keys** (`main` and `secondary`), branch surfing
 enabled on the channel, and no legacy app-id fallback
-(`EXPO_APP_ID` unset or `SKIP_LEGACY_APP_ID_FALLBACK=true`). Seed values are
+(`EXPO_APP_ID` unset or `SKIP_LEGACY_APP_ID_FALLBACK=true`). Two further
+channels carry the rollout/surfing cases without disturbing that plain
+channel: `rollout` (mapped to the same branch, active 50% channel rollout
+to the second branch, rollout-row UUID
+`55555555-5555-4555-8555-555555555555` fixed as the known bucketing salt,
+boundary client ids bucketing to 0.4999990280... in and 0.5000002312...
+out, surfing disabled) and `surf-blocked` (same mapping, surfing
+disabled). Seed values are
 substituted from `JUDGE_APP_ID`, `JUDGE_CHANNEL`, `JUDGE_RUNTIME`,
 `JUDGE_CLIENT_ID`, `JUDGE_BRANCH`, `JUDGE_MAIN_KEY_ID`,
 `JUDGE_SECONDARY_KEY_ID` (defaults in the fixture).
@@ -125,7 +132,7 @@ decimal strings included — boots two server processes with a fixed public
 isolated per-process caches (`CACHE_MODE=local` forced, inherited cache
 configuration stripped), telemetry and device check-in recording disabled
 (supported deployment switches; wire behaviour unchanged), proves the
-post-boot state still matches, and runs the frozen 24-case sequence. The
+post-boot state still matches, and runs the frozen 32-case sequence. The
 absolute assertions pin the seeded identity itself (per-platform update
 UUID, launch/asset hash+key+URL, branch-list membership), response
 headers are compared as raw ordered field lists (multiplicity exact, no
@@ -135,7 +142,8 @@ skipped shape check. The whole cycle then repeats from fresh state and
 per-case results (verdict, HTTP status, and a fingerprint over status +
 headers + framing-normalized body per side) must be identical across
 runs.
-First live run 2026-12-31: 24/24 both cycles, identical results; every
+First live run 2026-12-31: 24/24 both cycles (the then-current sequence),
+identical results; every
 absolute expectation derived from handler code matched the live server
 (405 empty body, 204 headers, mux 404, duplicate part `content-type`,
 signature keyids). One expectation was tightened from live evidence: the
@@ -332,12 +340,25 @@ Go side of that rule. That case is JS-reference-only.
 
 ### Black-box differential — `fixtures/blackbox-cases.json`
 
-24 cases: `/hc`, `/ready`, `/manifest` (protocol v0/v1, iOS/Android, no
+32 cases: `/hc`, `/ready`, `/manifest` (protocol v0/v1, iOS/Android, no
 client ID, expect-signature for **both** keyids, unknown signing key,
 runtime mismatch as v1 directive and as v0 204, unknown channel,
-missing/invalid headers, query-parameter fallback, wrong method),
-`/branch_lists` (valid, `all=1`, missing channel, invalid platform),
-unknown route. Header/status/body expectations follow
+missing/invalid headers, query-parameter fallback, wrong method, active
+channel-rollout boundary in/out/no-client, surf honoured, surf refused
+by echoed block token and by failed-update report, surf-blocked channel),
+`/branch_lists` (valid, `all=1`, missing channel, invalid platform,
+surf-blocked channel), unknown route. The eight rollout/surfing cases
+(fixture version 3) are derived from `branch_rules.go`,
+`branch_surf_block.go`, `header_dictionary.go` and the seeded preview
+identity, and are pinned by the self-test's flip-rollout /
+ignore-surf-block mutations. The extended seed itself is verified: two
+independently seeded Postgres databases produce identical seed
+summaries and identical normalized DB/bucket snapshots, including the
+rollout and surf-blocked channel rows and the fixed-UUID rollout row
+(2026-12-31). The HTTP expectations are **not yet live-verified** — the
+32-case sequence must pass `live.mjs` against the Go oracle before it is
+claimed live-proven, and a mismatch there is a fixture/seed bug to fix,
+not a port result. Header/status/body expectations follow
 `internal/handlers/manifest_handler.go` and `branch_list_handler.go`,
 `internal/services/expo_protocol_service.go` (`writeResponse` /
 `putRawResponse`: protocol/sfv/cache headers, `expo-manifest-filters` only

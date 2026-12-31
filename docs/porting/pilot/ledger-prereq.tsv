@@ -1,0 +1,4 @@
+task	minutes	model	tokens	artifacts	notes
+seed-extension-rollout-surf	3	Muse Spark	unknown	scripts/judge/livekit/livekit.go; scripts/judge/fixtures/blackbox-cases.json (v3, 32 cases); scripts/judge/lib/fixture-integrity.mjs; scripts/judge/blackbox-selftest.mjs; scripts/judge/README.md; docs/porting/stage3-pilot-selection.md	wall-clock share of 2026-12-31 20:53-21:00 KST shard; HTTP expectations not yet live-verified against Go oracle
+d19-difficulty-regrade	2	Muse Spark	unknown	scripts/porting/regrade-difficulty.mjs; docs/porting/difficulty-regrade.md	proposal only; MAPPING.tsv unmodified
+ledger-and-commit	1	Muse Spark	unknown	docs/porting/pilot/ledger-prereq.tsv	

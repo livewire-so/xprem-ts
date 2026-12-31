@@ -1,6 +1,6 @@
 # Porting rulebook (Go → TypeScript)
 
-Status: stage-2 final rulebook (2026-12-31), expanding the stage-1 minimal
+Status: stage-3 amended rulebook (2026-12-31), expanding the stage-1 minimal
 rulebook the judge was built against. Companion documents:
 `docs/porting/gap-inventory.md` (what these rules do not cover, with measured
 usage sites) and `docs/porting/stage3-pilot-selection.md` (the shakedown
@@ -23,6 +23,13 @@ General principle: parity is defined by what clients, operators, automation,
 and stored data observe — bytes on the wire, rows in the database, error
 text, and state transitions — not by idiomatic TypeScript. Idiomatic cleanup
 is a later stage, behind the judge.
+
+Stage-3 pilot amendments (2026-12-31) are marked *(pilot: …)* with the
+shard evidence that forced them (`docs/porting/pilot/notes-d1.md`,
+`double-d2.md`, `double-d3.md`, `probes.md`, integration tests in
+`scripts/porting/pilot/integration.test.ts`). Where a pilot finding
+could not be decided from evidence, it is a D-item, not a silent
+default.
 
 ## 1. Structure correspondence
 
@@ -81,11 +88,22 @@ is a later stage, behind the judge.
   `init()` and every registration-style package variable becomes an explicit
   registration call from the entry point / composition root, in the same
   relative order. Blank imports (`_ "xprem/internal/bucketmigrations"`) become
-  named registration imports for the same reason. *Why:* a registration that
-  silently does not run (migration never registered, content-type table
-  empty) fails far from the cause. *Verify:* `lint` (no top-level side
-  effects in mirrored modules beyond constant declarations); startup
-  `differential` (registered-migration and route inventories equal).
+  named registration imports for the same reason. The only module-level
+  initializers allowed in mirrored code are constants and pure
+  initialization: literals, and pure computation over constants/other
+  pure module values, with no environment read, no I/O, no clock/RNG, no
+  registration, and no dependence on import evaluation order. Anything
+  else a Go package-level variable initializer does — above all
+  env-default capture (§14) — becomes an explicit `init…()` call from
+  the entry point / composition root, in Go's relative order (for env
+  defaults: capture from the pre-dotenv environment, then load `.env`).
+  *Why:* a registration that silently does not run (migration never
+  registered, content-type table empty) fails far from the cause, and an
+  env read at module evaluation captures whatever the import graph
+  happened to load first. *Verify:* `lint` (no top-level side effects in
+  mirrored modules beyond constant/pure initializers; no env access
+  outside explicit init); startup `differential` (registered-migration
+  and route inventories equal; `.env`-only `BASE_URL`).
 - **Rule:** A new third-party dependency is a rulebook change, not a file
   change. It must state which Go dependency/semantics it replaces, run on
   every runtime in the matrix without a partial-compatibility layer, and be
@@ -119,6 +137,103 @@ is a later stage, behind the judge.
   *Verify:* unit test per copy-then-mutate site (redaction leaves the
   source app, including nested `Keys`, intact; shared-map mutation
   stays visible); review of by-value struct parameters.
+
+- **Rule:** Acronym renaming is a closed table, applied everywhere in
+  the name, not only leading runs *(pilot: notes-d1 defect 3, D2
+  README)*. Camelized acronyms (inside a name / leading or alone):
+  `ID`→`Id`/`id`; `URL`→`Url`/`url`; `UUID`→`Uuid`/`uuid`;
+  `IP`→`Ip`/`ip`; `DB`→`Db`/`db`; `HTTP`→`Http`/`http`;
+  `JSON`→`Json`/`json`; `API`→`Api`/`api`; `SQL`→`Sql`/`sql`;
+  `TLS`→`Tls`/`tls`; `MCP`→`Mcp`/`mcp` (`AuthenticateMCPToken`→
+  `authenticateMcpToken`). Algorithm/format acronyms stay uppercase
+  inside a name, as the pilot judge contracts fixed them: `RSA`,
+  `PEM`, `SHA256`, `TTL` (`signRSASHA256`, `parseRSAPrivateKeyPEM`,
+  `privateKeyPEM`, `immutableCacheTTLSeconds`); leading, they lowercase
+  as one word like any leading run (`PEMBlock`→`pemBlock`). One
+  recorded exception, extended beyond exported functions: a **final**
+  `UUID` stays `UUID` in function, method, and field names alike
+  (`convertSHA256HashToUUID`, `toPgUUID`, a `…UUID` method/field);
+  non-final `UUID` follows the table. A leading acronym run
+  lowercases as one word (`URLValue`→`urlValue`,
+  `HideIPAddressInLogs`→`hideIpAddressInLogs`, `GetDBURL`→`getDbUrl`,
+  `ObserveIngestLimitPerIP`→`observeIngestLimitPerIp`,
+  `IsValidURL`→`isValidUrl`, `GitURL`→`gitUrl`,
+  `NumericID`→`numericId`). Any acronym not in this table, and any
+  name not derivable from it, is a recorded rename (and a table
+  amendment), never a per-file invention.
+  *Verify:* `lint` rename-table check against the inventory.
+- **Rule:** Collision resolution has exactly four forms, recorded in
+  `MAPPING.tsv` notes *(pilot: notes-d1 defect 4, D2 jobs)*:
+  (a) exported/unexported pair colliding after renaming
+  (`NamePattern`/`namePattern`): the exported symbol keeps the
+  mechanical name, the unexported one gains the suffix `Internal`
+  (`namePatternInternal`) — merging them into an overload that leaks
+  internal parameters as public API is forbidden.
+  (b) field/method collision in one type (jobs `workers` field vs
+  `Workers()`): the method keeps the mechanical name, the field gains
+  `Internal`. (c) shadowing a JS global or an `Error` member: the type
+  gains its package prefix (`validation.Error`→`ValidationError`), and
+  a raw field colliding with `Error.message`/`name`/`stack`/`cause`
+  gains the suffix `Text` (`messageText`) while `message` keeps Go's
+  formatted `Error()` text. (d) method vs type with the same mechanical
+  name (type `Config`, method `Config()`→`config`): inside the class
+  the member namespace is separate from the module type namespace, so
+  neither is renamed; if the method is lifted out of the class
+  (nil-receiver standalone function, §1, or an interface+factory form)
+  where it would collide with the type's value-space name, the lifted
+  function gains its receiver-type prefix (`cacheConfig`-style:
+  `<receiverType><Method>` in camelCase) and the type keeps its name.
+  *Verify:* `lint` collision inventory.
+- **Rule:** Struct representation *(pilot: notes-d1 defect 2)*: a Go
+  struct with methods, or one that is copied/mutated, becomes a class
+  with zero-value field initializers and a partial-object constructor;
+  embedded structs become `extends` (promoted-field conflicts resolved
+  per §4, not by nesting). A pure data struct that is only constructed
+  and read may be an interface + factory only if the whole package
+  uses that form; mixing forms for one type across files is forbidden.
+  Value-copy sites clone to exactly Go's depth (§1 copy rule); a
+  shallow-copy accessor must say which fields stay shared. JSON
+  emission is an explicit `marshal<Name>(value): string` per struct
+  (field order, `omitempty`, nil-vs-empty, embedded flattening,
+  `json:"-"`, RawMessage compaction, bigint decimal) and decoding a
+  matching `decode<Name>` (§4); there is no generic serializer and no
+  `toJSON`. Whether marshal/decode pairs are generated from struct
+  tags instead of hand-translated is decision item D-21 — the pilot
+  measured types.go at 2.10x TS expansion from this boilerplate.
+  *Verify:* `golden` per struct; review of copy sites.
+- **Rule:** Package-level variables become module-level `let`/`const`
+  only when they are plain data with a constant or pure initializer
+  (§1 init rule); a package variable whose Go initializer reads the
+  environment, registers something, or depends on initialization order
+  is **not** a module initializer — it is explicit state set by an
+  `init…()` call from the composition root (env-default capture
+  included, §14). Registration-style and registry state (metrics vecs,
+  default registerer) likewise becomes explicit state behind the
+  stage-4 frozen interface with a test-reset hook that reproduces
+  Go's reset semantics exactly (what reset does *not* clear is part
+  of the contract) *(pilot: notes-d1 defect 6)*.
+  *Verify:* reset-semantics unit tests; `lint` initializer purity.
+- **Rule:** Nil-receiver methods *(pilot: double-d2 C-7)*: where Go
+  guards `c == nil` (cache `Delete`, jobs `Stop`/`Enqueue`/`Get`/
+  `Cancel`), the port keeps the guard reachable — a standalone
+  function taking `T | null`, or a static — never a method that
+  silently assumes non-null. Dropping the guard is a divergence.
+  *Verify:* unit test per nil-receiver site.
+- **Rule:** Declaration order vs class grouping *(pilot: D2 README)*:
+  methods stay in Go declaration order inside the class; free
+  functions that Go declares between methods (factories) move after
+  the class only when TS syntax forces it, and the move is recorded.
+  *Verify:* adversarial review.
+- **Rule:** Go stdlib emulation has one home, frozen at stage 4
+  *(pilot: notes-d1 defect 1)*: the ported encoders/formatters/parsers
+  these rules require (`url.Parse`, `strconv`, `fmt` subset, JSON
+  quoting/compaction, Go time, unicode predicates) live in a single
+  dependency-free stdlib module whose path and API surface are
+  decision item D-20, frozen before fan-out. Until then no bundle may
+  invent its own stub shape; pilot stubs
+  (`scripts/porting/pilot/src/stubs/`, 867 LOC) are throwaway evidence
+  of the required surface, not the home. Context packaging ships stub
+  *signatures*, not bodies. *Verify:* `lint` import check once frozen.
 
 ## 2. Integers and hashing
 
@@ -217,6 +332,22 @@ is a later stage, behind the judge.
   *Verify:* `golden` duration JSON-number and parse/format tables;
   config `differential`.
 
+- **Rule:** Bounded-int `number` exception, criteria *(pilot: notes-d1
+  defect 5, double-d2 C-5/R-8)*: a Go `int`/`int64` field, parameter,
+  return, or constant may be `number` only when **all** hold: (a) the
+  value is bounded by a protocol/config/check constraint far below
+  2^53 (TTL seconds, body-size limits, percentages, counts of rows in
+  one response, protocol version after range check); (b) no arithmetic
+  on it can overflow that bound or wrap in Go (no `int64` duration
+  multiplication, no timestamp-nanos); (c) it never crosses JSON/DB as
+  a 64-bit value. Otherwise `bigint`, including plain `int` counts
+  whose bound is not provable from the code. Untyped Go constants take
+  the type of their use site under the same test (`1 << 20` body limit
+  is `number`; a nanosecond constant is `bigint`). The choice is
+  recorded per symbol in the rename/type inventory; mixing both for
+  one concept across a package boundary is forbidden. *Verify:*
+  `lint` type inventory; `golden` at the stated bound.
+
 ## 3. Strings and bytes
 
 - **Rule:** Go `string` length, indexing, and slicing are byte operations;
@@ -298,6 +429,25 @@ is a later stage, behind the judge.
   known-ASCII identifier, record that assumption in a comment-free
   divergence note only if behavior could differ. *Verify:* `golden` string
   table incl. `ß`, `İ`, combining marks, invalid UTF-8 (as bytes).
+
+- **Rule:** Lone surrogates are rejected, never substituted, on every
+  hashing/signing/bucketing/encoding path *(pilot: double-d3 missing
+  3)*: a JS string containing an unpaired surrogate throws `TypeError`
+  before `TextEncoder` runs (astral pairs are valid and must pass —
+  test with a surrogate-range scan under the `u` flag, which admits
+  pairs). Where the input can be arbitrary bytes the API takes
+  `Uint8Array` instead (§9), making the case unrepresentable. Silent
+  U+FFFD substitution is permitted only where Go itself substitutes
+  (JSON marshal of invalid UTF-8, §4) and is then the ported encoder's
+  explicit behavior. *Verify:* `golden` lone-surrogate vectors per
+  entry point.
+- **Rule:** `%q` printability follows Go's `strconv.Quote` table
+  (Unicode categories as Go's `unicode.IsPrint` defines them), ported
+  in the stdlib module (D-20), not approximated per file with JS
+  category regexes *(pilot: double-d2 C-8, D2 README)*. Non-ASCII
+  printable runes stay literal; control/non-printable runes take
+  hex/unicode escape forms. *Verify:* `golden` %q table incl.
+  non-ASCII, combining, and control runes.
 
 ## 4. JSON
 
@@ -418,6 +568,17 @@ is a later stage, behind the judge.
   `Unmarshal` whole-input). *Verify:* `golden` framing cases;
   `differential` trailing-garbage payloads.
 
+- **Rule:** Decoder surface mirrors the encoder *(pilot: notes-d1
+  defect 8)*: `decode<Name>(bytes, existing?)` per struct, preserving
+  §4 decoder semantics (case-insensitive fallback, duplicate merge,
+  null no-op, slice backing reuse) including int64 precision — a
+  raw-token scan where numbers can exceed float64. `JSON.parse` +
+  property reads is forbidden for struct decoding; a last-wins helper
+  that drops duplicate-key merge is a defect, not a stub. Helpers a
+  decoder needs live in the stdlib module (D-20), not appended at the
+  end of the translated file breaking declaration order. *Verify:*
+  `golden` decode table (§4) per struct with duplicates/nulls.
+
 ## 5. Errors
 
 One convention, everywhere. Mixing conventions per file is forbidden.
@@ -512,6 +673,51 @@ must not be parsed; `error.name` equals the class name.
   Go `recover` sites (logging middleware, prewarm) recover, with Go's
   response/log outcome. *Verify:* bootstrap-failure `differential`;
   `mutation` (swallow a registration panic → red).
+
+- **Rule:** Sentinel standard form, no variants *(pilot: double-d3
+  missing 6)*: the §5 decided form is the only form — exported
+  singleton `PortError` (subclass) instance, `code` = Go sentinel
+  name, identity checked via `errorsIs`/`errorsAs` over `causes[]`.
+  Pilot editions invented `.sentinel` properties and shard-local
+  `PortError` classes; both are forbidden in fan-out. The shared
+  `internal/types/errors.ts` is created with the first translated
+  package and imported by every later one; a file that cannot import
+  it yet is not translated yet. *Verify:* `lint` (one PortError
+  definition in the tree; no `.sentinel` property).
+- **Rule:** Ad-hoc `fmt.Errorf` without a sentinel *(pilot: double-d2
+  C-8)* maps to a fresh `PortError` with `code: "Error"` and the exact
+  message — no invented per-site code, no plain `Error`. Inventing a
+  code creates a checkable identity Go does not have. *Verify:*
+  `golden` message table; review of throw sites.
+- **Rule:** Always-nil error returns *(pilot: double-d2 C-9)*: where
+  Go's signature returns `error` because an interface implementation
+  can fail (cache `Set`/`Clear`/`TryLock`/`Sadd`/`Scard`/`Incr`), the
+  TS signature keeps the throw channel even when this implementation
+  never throws — it stays throwing-shaped per the interface, never
+  narrowed to a bare value that breaks substitutability against the
+  Redis implementation. Narrowing is allowed only when the Go type is
+  concrete and no interface in the tree includes the method. The same
+  substitutability covers async coloring (§6): if the interface method
+  is `async` (returns `Promise<…>`) because some implementation touches
+  WebCrypto/I/O, **every** implementation is `async` with exactly that
+  return type, including one that never awaits and never throws — a
+  sync implementation must not narrow the return to a bare value, and
+  callers must not special-case the sync-looking implementation.
+  *Verify:* interface-conformance compile check per implementation
+  pair, including return-type (Promise) identity.
+- **Rule:** Typed struct errors *(pilot: notes-d1 defect 7)*: a Go
+  error struct with exported fields callers read (`validation.Error`)
+  becomes a `PortError` subclass carrying those fields (renamed per
+  §1 collision rule), matched by `errorsAs`; constructors that return
+  the error value in Go return it in TS — only call sites that return
+  it as `error` throw it. *Verify:* unit tests reading fields through
+  a wrap.
+- **Rule:** Stdlib error message fidelity is budgeted stub-layer work
+  *(pilot: notes-d1 defect 10)*: where Go surfaces a stdlib error text
+  (JSON syntax, time parse, URL parse), the ported parser in the
+  stdlib module (D-20) reproduces the format; a reduced message is a
+  recorded divergence per call site, never silent. *Verify:*
+  `differential` error bodies.
 
 ## 6. Concurrency
 
@@ -644,6 +850,30 @@ must not be parsed; `error.name` equals the class name.
   the dependence is a gap-inventory item. *Verify:* `conformance` with
   limit=1 and limit=large producing identical state.
 
+- **Rule:** Async coloring is explicit and propagates *(pilot:
+  double-d3 missing 4)*: a Go-sync function becomes `async` iff its
+  body (transitively) touches WebCrypto (`subtle.digest/sign/verify/
+  encrypt/decrypt/importKey/generateKey`), I/O, or an injected async
+  seam; every caller up to a request/job boundary becomes `async` in
+  the same change — no sync wrapper that blocks, caches a promise
+  without stating it, or splits one Go function into sync/async twins.
+  Cache-key and bucket checks in request paths are async for this
+  reason; their callers re-validate state after the `await` (§6 first
+  rule). The inventory of sync-to-async conversions per package is
+  part of the stage-4 interface freeze (D-22) — frozen before fan-out,
+  not recorded ad hoc at translation time; fan-out may only add
+  entries through a freeze amendment, and a function that stays sync
+  must not call an async one. *Verify:* `lint` floating-promise + async
+  inventory diff against the frozen inventory; integration composition
+  tests.
+- **Rule:** Dependency stub contract *(pilot: double-d3 missing 8)*:
+  an untranslated dependency is an injected interface whose shape is
+  taken from the Go interface/call sites and frozen at stage 4 with
+  the other interfaces; two shards inventing different shapes for one
+  dependency is a merge blocker, reconciled by the integrator, not by
+  adapters in translated files. Pilot stub shapes are evidence, not
+  contracts. *Verify:* stage-4 interface freeze checklist.
+
 ## 7. Context
 
 - **Rule:** `context.Context` → explicit first parameter carrying an
@@ -756,6 +986,30 @@ must not be parsed; `error.name` equals the class name.
   deterministic construction, not a random UUID — port the byte layout
   including version/variant bit setting exactly as Go does or does not.
   *Verify:* `golden` parse/derive tables.
+
+- **Rule:** Injected clock contract *(pilot: double-d2 C-6)*: one clock
+  interface, frozen at stage 4, with two readings and one paired
+  snapshot — `nowMonotonicNs(): bigint` (nanoseconds, monotonic, for
+  expiry/elapsed/lease logic), `nowWallNs(): bigint` (Unix-epoch
+  wall-clock nanoseconds), and `now(): { wallNs: bigint;
+  monotonicNs: bigint }`. The wall return type is decided: a single
+  `bigint` nanosecond count, not `Date` (millisecond truncation, §8)
+  and not a `{seconds, nanos}` pair (two fields every caller must
+  normalize and compare pairwise); one scalar compares, subtracts,
+  and feeds the §8 formatter and `time.Duration` arithmetic directly,
+  and conversion to `Date`/`{seconds, nanos}`/milliseconds happens
+  explicitly at timer/driver/wire boundaries. Fractional-millisecond
+  and plain-millisecond clocks are forbidden in mirrored code.
+  Consistency: code that needs wall and monotonic for the same event
+  (a log line's timestamp plus its elapsed time, a lease's wall expiry
+  derived from a monotonic deadline) must take one `now()` snapshot,
+  whose two readings come from a single underlying sample (e.g.
+  `performance.timeOrigin` + one `performance.now()` read, or the
+  platform equivalent); two separate `nowWallNs()`/`nowMonotonicNs()`
+  calls are never assumed mutually consistent, in either order. Two
+  shards must never invent incompatible clock units again. *Verify:*
+  fake-clock unit tests at nanosecond boundaries and paired-snapshot
+  consistency; `lint` clock-interface import.
 
 ## 9. RSA signing and crypto
 
@@ -893,6 +1147,16 @@ must not be parsed; `error.name` equals the class name.
   and comparing fields plus signature verification. RSA key generation
   (2048-bit) timing/CPU on edge runtimes is measured in the pilot, not
   assumed. *Verify:* cert field-comparison vectors; pilot timing.
+
+- **Rule:** Signing/hashing entry points take `Uint8Array` *(pilot:
+  double-d3 missing 1 — both editions first typed `string` and failed
+  the binary-body vector)*: Go `SignRSASHA256(data string)` carries
+  arbitrary bytes, so the TS signature is
+  `signRSASHA256(data: Uint8Array, privateKeyPEM: string)`. A `string`
+  convenience overload, if kept, UTF-8-encodes explicitly and rejects
+  lone surrogates (§3); it is never the primary signature. The same
+  applies to `createHash` and seal/unseal plaintext. *Verify:*
+  `golden` binary-body signing vector; `lint` signature check.
 
 ## 10. SQL and Postgres
 
@@ -1032,6 +1296,28 @@ and connection layer are ported.
   session use inside the dependency (gap G-07). *Verify:*
   `scripts/porting/check-db-contract.mjs --strict-session`.
 
+- **Rule:** pgtype zero values bind SQL NULL, and UUID spellings are
+  per-parser *(pilot: double-d3 missing 2 — both editions first
+  emitted the zero UUID)*: a malformed app id maps through
+  `ToPgUUID` to a `pgtype.UUID` with `Valid=false`, i.e. the bound
+  parameter is NULL, never the zero UUID. The generated layer's type
+  table pins, per pgtype, NULL-vs-zero and the accepted spellings of
+  the Go parser at that site (`uuid.Parse` accepts braced/URN/raw-hex
+  forms; `pgtype.UUID.Scan` skips separator bytes without validating
+  them). A canonical-only parser is a divergence. *Verify:*
+  `db-contract` malformed-id cases (NULL bind matches nothing);
+  `golden` UUID spelling table.
+- **Rule:** Executed-SQL constants are formatter-proof *(pilot: D2
+  README §10)*: trailing whitespace inside an executed-SQL constant is
+  part of the baseline; where a formatter would strip it, the constant
+  uses hex escapes for the trailing spaces so the runtime value stays
+  byte-equal, and the byte-equality check runs on the runtime value,
+  not the source text. Pilot-embedded SQL constants are throwaway; in
+  fan-out, executed SQL is owned by the deterministic generator (§10
+  baseline (b)) and never hand-copied into repository files.
+  *Verify:* runtime byte comparison vs pgdb constants; `lint` no
+  hand-copied SQL in repositories.
+
 ## 11. HTTP surface
 
 - **Rule:** Route patterns, methods, trailing-slash and path-cleaning
@@ -1061,7 +1347,17 @@ and connection layer are ported.
   oversized/malformed/streaming cases; `conformance` per runtime.
 
 - **Rule:** The router is gorilla/mux semantics, specifically:
-  `SkipClean(true)` (double slash / dot segment → 404, **not** a redirect),
+  `SkipClean(true)` — **corrected by the stage-3 pilot** *(pilot:
+  double-d2 R-1/R-6, rulebook wrong)*: SkipClean only disables path
+  cleaning and its redirect; matching proceeds on the **unclean** path,
+  so `.`/`..`/empty segments can fill a `{VAR}` variable, a route
+  registered with a trailing slash can match, and an unknown
+  `/api/...` path can answer 405 via the OPTIONS catch-all. The
+  earlier wording here ("double slash / dot segment → 404") and the
+  matching Go comment in `internal/router/router.go` are both wrong as
+  behavior descriptions; implementing them literally was the largest
+  idiomatic-edition divergence in the pilot. Unclean paths 404 only
+  when no route matches them.
   registration-order matching, `{VAR}` segment variables (no regex-pattern
   variables at the pin), `PathPrefix` subrouters, method mismatch → 405
   with Go's exact body/headers, and the public-path prefix strip in
@@ -1100,6 +1396,42 @@ and connection layer are ported.
   *Verify:* `differential` MCP initialize/tools-list/call sequences;
   schema snapshot comparison.
 
+- **Rule:** Exact 404/405 bytes *(pilot: double-d2 R-3/R-4)*: mux
+  method mismatch answers **405 with an empty body**; no-match answers
+  Go `net/http`'s `404 page not found` plus newline, with
+  `Content-Type: text/plain; charset=utf-8` and
+  `X-Content-Type-Options: nosniff`. HEAD body suppression is
+  server-layer behavior: the entry point / platform layer owns it, the
+  router does not. *Verify:* `differential` routing matrix incl. HEAD.
+- **Rule:** Middleware application timing *(pilot: double-d2 R-2)*:
+  gorilla/mux applies a router's `Use` chain at **match time** to all
+  its routes, including routes registered before later `Use` calls —
+  so the `/api` OPTIONS catch-all is wrapped by body-limit and auth
+  too, and only CORS short-circuiting keeps preflight unauthenticated.
+  Snapshotting the chain at registration is a divergence even when the
+  preflight outcome coincides today. *Verify:* `differential`
+  preflight + non-preflight OPTIONS cases.
+- **Rule:** Path decoding order and the raw target *(pilot: double-d2
+  R-5)*: Go matches on the decoded `URL.Path` (`%2F` becomes a segment
+  separator before matching, absent `UseEncodedPath`); malformed
+  escapes are answered 400 by the Go server before routing, not thrown
+  by the router. Fetch `Request.url` additionally normalizes dot
+  segments before dispatch, so the router takes the **raw request
+  target** as an explicit input from the entry point; matching on a
+  Fetch-normalized URL silently changes route selection. *Verify:*
+  `differential` encoded-slash/dot-segment/malformed-escape matrix.
+- **Rule:** `{VAR:regex}` guard *(pilot: double-d2 R-10)*: no
+  regex-pattern variables exist at the pin; a sync-time lint fails if
+  upstream adds one, instead of the port silently treating `VAR:regex`
+  as a variable name. *Verify:* `lint` route-pattern inventory.
+- **Rule:** Header folding, per header *(pilot: double-d3 missing 5)*:
+  Fetch `Headers` folds repeated lines with `", "`. Where Go joins
+  lines itself (`Header.Values("expo-expect-signature")` in
+  `requestedSigningKey`) the join semantics survive folding; where Go
+  reads the first line (`Header.Get`) first-line recovery does not.
+  Each multi-value header read is inventoried with which of the two it
+  is. *Verify:* `differential` duplicate-header matrix.
+
 ## 12. Forbidden APIs, budgets, and the ee clean room
 
 - **Rule:** Mirrored code uses web-standard APIs only. Forbidden there:
@@ -1114,22 +1446,33 @@ and connection layer are ported.
 - **Rule:** `TODO(port)` marks unfinished translation, format
   `TODO(port): <what is missing> (<ledger/gap reference>)`. Compiling via
   stubs is forbidden: a stub that typechecks but does not behave is worse
-  than a compile error. Interim budget, effective until the pilot replaces
-  it with measured caps (decision item D-3): **0** `TODO(port)` in any file
-  whose `MAPPING.tsv` status is `ported`; a batch may merge with
-  `TODO(port)` only in files still marked `pending`, and the repo-wide
-  count must strictly decrease batch over batch after the pilot. Pilot
-  throwaway code is exempt and must not merge as-is.
-  *Verify:* `lint` grep gate per batch; batch report.
-- **Rule:** `any`/`@ts-ignore` interim budget (same expiry): `@ts-ignore`
-  **0** everywhere (use `@ts-expect-error` with a reason, so stale
-  suppressions fail compilation); `@ts-expect-error` ≤ 1 per file and 0 in
-  P0 protocol/signing/bucketing files; explicit `any` 0 in mirrored code
-  except at JSON/driver boundaries where `unknown` + narrowing is
-  impossible, each with a justification comment and ledger/gap reference,
-  counted per batch and never growing within a batch. Generated code
-  (sqlc output) is counted separately. Implicit `any` is a compile error
-  (`strict` + `noImplicitAny`). *Verify:* `lint` count gate.
+  than a compile error. Caps decided from pilot measurements (decision
+  item D-3; pilot observed D1/D3 0, D2 3–7 per file, all seams for
+  undecided D-items): **0** `TODO(port)` in any file whose
+  `MAPPING.tsv` status is `ported` — a file with any `TODO(port)`
+  cannot move to `ported`; at most **7 per file** in files still
+  marked `pending` (the pilot maximum; needing more means the file is
+  translated before its interfaces are frozen), each referencing an
+  open D-item or gap entry — a `TODO(port)` with no decision item
+  behind it is a defect, not a budget use. Burn-down: when a D-item is
+  decided, every `TODO(port)` referencing it is removed by the batch
+  that implements the decision (or the immediately following batch),
+  and the repo-wide count strictly decreases batch over batch after
+  the stage-4 freeze. Pilot throwaway code is exempt and must not
+  merge as-is. *Verify:* `lint` grep gate per batch (per-file cap,
+  ported-file zero, D-item reference); batch report.
+- **Rule:** `any`/`@ts-ignore` caps (same D-3 decision; pilot
+  translations measured `any` **0** in every file, so 0 is the cap,
+  not an aspiration): `@ts-ignore` **0** everywhere (use
+  `@ts-expect-error` with a reason, so stale suppressions fail
+  compilation); `@ts-expect-error` ≤ 1 per file and 0 in P0
+  protocol/signing/bucketing files; explicit `any` **0** in mirrored
+  code except at JSON/driver boundaries where `unknown` + narrowing is
+  impossible, each with a justification comment and ledger/gap
+  reference, counted per batch and never growing within a batch, and
+  removed when the boundary type is frozen at stage 4. Generated code
+  (sqlc output) is counted separately. Implicit `any` is a compile
+  error (`strict` + `noImplicitAny`). *Verify:* `lint` count gate.
 - **Rule:** Forbidden APIs by location (the lint gate encodes exactly this
   table; "mirrored" = tree-mirrored code outside `platform/` and
   `cmd/api/`):
@@ -1180,6 +1523,17 @@ and connection layer are ported.
   fail-closed cases for restricted API keys and protected branches,
   including fixtures where the restriction rows were written by the Go
   side; judge layer ③ (§13).
+
+- **Rule:** Erasable TypeScript syntax only in mirrored and pilot code
+  *(pilot: double-d3 missing 7)*: no parameter properties, enums, or
+  namespaces — Node type-stripping and strip-only edge loaders reject
+  them while Bun accepts them, so the failure is runtime-dependent.
+  Imports carry explicit `.ts` extensions for the same reason.
+  *Verify:* `conformance` (same file under Node strip + Bun); `lint`.
+- **Rule:** `String.raw` with non-ASCII is forbidden in ported code
+  and tests *(pilot: D2 rework — Bun 1.4.4 escapes non-ASCII in
+  `String.raw` literally, Node does not)*. *Verify:* `conformance`
+  string-literal cases; `lint` grep.
 
 ## 13. Judge comparison rules
 
@@ -1258,6 +1612,19 @@ The judge is the gate; compilation is not evidence of parity.
   or record the difference. *Verify:* `differential` boot/probe sequence;
   kill-during-publish fault case.
 
+- **Rule:** Env-default capture timing *(pilot: D2 README §14)*: Go's
+  defaults table is a package-level variable, evaluated at package
+  initialization — `resolveDefaultBaseUrl()` reads the environment
+  **before** `godotenv.Load()` runs in `main`. The port preserves the
+  capture point through explicit init, never a module initializer
+  (§1): the composition root calls the config `init…()` first, which
+  computes the defaults Go computes at init from the pre-dotenv
+  environment; only then does bootstrap load `.env` without overriding
+  real env, and `GetEnv` reads after that. Computing a default lazily
+  after dotenv load, or capturing it at module evaluation, changes
+  `BASE_URL` behavior for `.env`-only deployments.
+  *Verify:* `differential` startup matrix with `.env`-only `BASE_URL`.
+
 ## 15. I/O, streams, filesystem, embedded assets
 
 - **Rule:** `io.Reader`/`io.Writer` map to async byte streams with explicit
@@ -1303,7 +1670,7 @@ choice later proves right.
 |---|---|---|
 | D-1 | Error convention, base class, `code` naming, sentinel home | **Decided** (§5): thrown `PortError`, code = Go sentinel name, sentinel singletons in mirroring files, helpers in `internal/types/errors.ts`. Only the physical home may move at stage-4 freeze. |
 | D-2 | 64-bit JSON on Go-compatible wires | **Decided**: byte-exact Go decimal via the ported encoder everywhere Go emits a number; string form only on TS-internal/new surfaces (§2, §4). Revisit only with client evidence. |
-| D-3 | Numeric `TODO(port)` / `any` caps | **Interim caps decided** (§12: 0 in `ported` files etc.); permanent caps from pilot measurements, stage 3. |
+| D-3 | Numeric `TODO(port)` / `any` caps | **Decided from pilot measurements** (§12: `TODO(port)` 0 in `ported` files, ≤7/file in `pending` files each referencing an open D-item, burn-down on decision; explicit `any` 0, `@ts-ignore` 0). |
 | D-4 | Per-runtime Postgres driver; `AbortSignal`/prepared-statement/type-mapping proof | **[do not decide unilaterally]** — stage-4 spike with live poolers (gap G-06). |
 | D-5 | `TryAdvisoryLock` replacement on transaction-pooler paths (xact lock vs lease row vs unlocked) | **[do not decide unilaterally]** — needs a decision before any pooled-path job relying on it is ported (gap G-05). |
 | D-6 | Router: ported gorilla/mux subset vs configured library, per runtime | **[do not decide unilaterally]** — semantics frozen in §11; implementation choice at stage 4 with the routing matrix as the gate. |
@@ -1319,4 +1686,7 @@ choice later proves right.
 | D-16 | `hash/maphash`, map-iteration dependence, reflection | **Resolved by inventory** (gap G-01/G-02/G-16): no maphash, no production reflection outside the MCP SDK's schema inference, 10 true map ranges triaged in the gap inventory. One is order-observable — stateless `config.ListApps` order reaches the `/api/apps` JSON array unsorted — and is decided there: the port emits bytewise-sorted-by-id order (inside Go's documented unspecified order, recorded as a divergence from any single Go run), and the judge compares that array as a set on the Go side. |
 | D-17 | ee fail-open exceptions | **Policy decided, verification open**: no exceptions; §12 fail-closed governs and the compatibility/license docs state refusal, not record-and-allow (corrected 2026-12-31 after adversarial review found the escape still present). Closure additionally requires the §12 differential fixtures — a restricted API key and a protected branch whose rows were written by the Go side — which the judge seed does not yet contain; until those cases exist and pass, fail-closed is decided but unproven. |
 | D-18 | Redis cache semantics vs local cache (TryLock/Incr/Sadd atomicity, Lua script) and which runtimes may use which | **[do not decide unilaterally]** for the runtime-availability half (gap G-08); semantics per §6/§15 and the gap inventory. |
-| D-19 | Difficulty regrading: D1 contains only 8 MIT production Go files (rest is tests/already-TS), so pilot/fan-out estimates by grade are skewed | Coordinator decision before fan-out; pilot selection documents the workaround (`docs/porting/stage3-pilot-selection.md`). |
+| D-19 | Difficulty regrading: D1 contains only 8 MIT production Go files (rest is tests/already-TS), so pilot/fan-out estimates by grade are skewed | **Decided and applied 2026-12-31** (stage-3 integration): deterministic regrade (`scripts/porting/regrade-difficulty.mjs`) written into the `MAPPING.tsv` difficulty column only — 71 of 203 MIT production rows changed, D1 8→60 / D2 137→72 / D3 58→71 files, existing D3 kept as floor. Criteria, transitions, and the test-support exclusion rationale are in `docs/porting/difficulty-regrade.md`. |
+| D-20 | Go stdlib emulation home and API surface (url/strconv/fmt/JSON/time/unicode predicates, marshal/decode helpers) | **[do not decide unilaterally]** — stage-4 interface freeze, single owner, before fan-out (§1). Pilot stub surface (867 LOC) is the requirements evidence. |
+| D-21 | Struct marshal/decode generation from tags vs hand translation | **[do not decide unilaterally]** — stage-4 decision with D-20; pilot measured 2.10x expansion on types.go (§1). |
+| D-22 | Async-coloring inventory: which sync callers absorb WebCrypto async at which boundary (cache-key, bucket checks) | **Stage-4 freeze item** (§6 rule decided; the per-package inventory is frozen at stage 4 before fan-out, fan-out adds entries only by freeze amendment, composition proven by integration tests). |
