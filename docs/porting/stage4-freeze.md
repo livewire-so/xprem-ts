@@ -600,12 +600,17 @@ spike §5 item 2 with the measured deadlock semantics asserted.
 **Decision.** `internal/router/` contains a ported subset of
 gorilla/mux semantics, exactly the surface §11 froze: registration-
 order matching, `SkipClean(true)` (matching on the unclean path;
-`.`/`..`/empty segments can fill a `{VAR}`), `{VAR}` segment
+`.`/`..` segments can fill a `{VAR}`; empty segments cannot —
+stage-5 routing-matrix correction), `{VAR}` segment
 variables with no regex-pattern variables (sync-time lint fails if
-upstream adds one), `PathPrefix` subrouters with vars merging,
-match-time middleware application (a `Use` chain wraps routes
-registered before the `Use` call), method mismatch → 405 with empty
-body, no-match → Go `net/http` 404 bytes, matching on the decoded
+upstream adds one), `PathPrefix` subrouters with vars merging
+(outer prefix variable wins on collision), match-time middleware
+application (a `Use` chain wraps routes registered before the
+`Use` call), the mux MatchErr state machine (a recorded method
+mismatch is cleared by any later matching matcher, including
+inherited subrouter prefixes; only a surviving mismatch answers
+405 with empty body), no-match → Go `net/http` 404 bytes,
+matching on the decoded
 path (`%2F` is a segment separator) from the raw request target
 passed explicitly by the entry point, and the public-path prefix
 strip. HEAD body suppression stays in the entry/platform layer.

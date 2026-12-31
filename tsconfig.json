@@ -51,6 +51,9 @@
     "internal/oauth/**/*.ts",
     "internal/jobs/**/*.ts",
     "internal/mcp/**/*.ts",
-    "internal/expoimport/**/*.ts"
+    "internal/expoimport/**/*.ts",
+    "internal/router/**/*.ts",
+    "internal/middleware/**/*.ts",
+    "internal/ratelimit/**/*.ts"
   ]
 }
