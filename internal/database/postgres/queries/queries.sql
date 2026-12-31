@@ -1138,30 +1138,54 @@ ORDER BY u.platform ASC;
 
 -- name: SetUpdateRolloutPercentage :execrows
 -- Dashboard progression: sets the new percentage on every active rollout row for
--- (branch, rtv). The rollout_percentage < $4 guard enforces monotonic increase inside
+-- (branch, rtv). The rollout_percentage guard enforces monotonic increase inside
 -- the UPDATE itself so concurrent progressions cannot lower the percentage; the service
--- pre-reads only to produce a friendly 400. 0 rows means the rollout ended or was
--- progressed past $4 in a concurrent edit.
+-- pre-reads only to produce a friendly 400. The expected_update_id guard binds the
+-- claim to the rollout the caller saw: when stated, that update must still be an
+-- active rollout row for (branch, rtv), so a rollout that ended and was replaced
+-- between the service's read and this write matches zero rows instead of being
+-- progressed by a stale tab. It is an EXISTS over the active rows, not id =
+-- expected, because one rollout spans one row per platform and every row moves.
+-- 0 rows means the rollout ended, was replaced, or was progressed past the new
+-- percentage in a concurrent edit.
 UPDATE updates
 SET rollout_percentage = $4
 WHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 AND branches.name = $2)
   AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)
   AND rollout_percentage IS NOT NULL
   AND rollout_percentage < $4
-  AND checked_at IS NOT NULL;
+  AND checked_at IS NOT NULL
+  AND (sqlc.narg('expected_update_id')::BIGINT IS NULL OR EXISTS (
+      SELECT 1 FROM updates expected
+      WHERE expected.id = sqlc.narg('expected_update_id')
+        AND expected.branch_id = updates.branch_id
+        AND expected.runtime_version_id = updates.runtime_version_id
+        AND expected.rollout_percentage IS NOT NULL
+        AND expected.checked_at IS NOT NULL
+  ));
 
 -- name: ClearUpdateRollout :execrows
 -- Ends the per-update rollout for (branch, rtv) by clearing the percentage on every
 -- active row. Used by both "finish" (progress to 100) and "revert". control_update_id
 -- is deliberately retained: it is the historical marker the dashboard uses to render
 -- the finished-rollout state, and serving only ever reads it together with a non-NULL
--- rollout_percentage.
+-- rollout_percentage. The expected_update_id guard binds the claim to the rollout
+-- the caller saw, as in SetUpdateRolloutPercentage: when stated, that update must
+-- still be an active rollout row for (branch, rtv) or zero rows match.
 UPDATE updates
 SET rollout_percentage = NULL
 WHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 AND branches.name = $2)
   AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)
   AND rollout_percentage IS NOT NULL
-  AND checked_at IS NOT NULL;
+  AND checked_at IS NOT NULL
+  AND (sqlc.narg('expected_update_id')::BIGINT IS NULL OR EXISTS (
+      SELECT 1 FROM updates expected
+      WHERE expected.id = sqlc.narg('expected_update_id')
+        AND expected.branch_id = updates.branch_id
+        AND expected.runtime_version_id = updates.runtime_version_id
+        AND expected.rollout_percentage IS NOT NULL
+        AND expected.checked_at IS NOT NULL
+  ));
 
 -- name: InsertUpdateWithRollout :one
 -- Publishes an update carrying a rollout percentage. The resolved_control CTE resolves

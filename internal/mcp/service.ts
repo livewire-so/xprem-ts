@@ -26,11 +26,11 @@
 import { configLogger } from "../../config/config.ts";
 import { jsonEncodeAny, jsonQuote, jsonUnmarshal } from "../gostd/encoding_json.ts";
 import { readBodyCappedBytes } from "../oauth/handler.ts";
+import type { DashboardPrincipal } from "../services/dashboard_auth_service.ts";
 import {
   principalFromContext,
-  type DashboardPrincipal,
-  type PrincipalContext,
-} from "../oauth/service.ts";
+  type ServiceContext,
+} from "../services/request_context.ts";
 import { PortError } from "../types/errors.ts";
 import { version } from "../version/version.ts";
 
@@ -70,8 +70,12 @@ export interface McpToolResult {
   isError?: boolean;
 }
 
+// The handler ctx is the request's ServiceContext (Go's
+// context.Context): signal, principal, and the audit request meta
+// travel together, so a tool's mutations audit with the caller's
+// network context instead of an empty one.
 export type McpToolHandler = (
-  ctx: AbortSignal,
+  ctx: ServiceContext,
   request: McpToolRequest,
 ) => Promise<McpToolResult | string | unknown>;
 
@@ -112,7 +116,7 @@ export class McpServer {
 // may use. TS allows it to be async (a visibility check may read the
 // database); Go's is synchronous.
 export type ConfigureServer = (
-  ctx: AbortSignal,
+  ctx: ServiceContext,
   principal: DashboardPrincipal | null,
   server: McpServer,
 ) => void | Promise<void>;
@@ -186,7 +190,7 @@ export class McpService {
   // is Bearer-authenticated and meant to be reached cross-origin).
   async streamable(
     request: Request,
-    context: PrincipalContext,
+    context: ServiceContext,
   ): Promise<Response> {
     // Mcp-Protocol-Version: when present it must be supported,
     // unless it names a future version the SDK lets through to the
@@ -274,7 +278,7 @@ export class McpService {
     // public endpoint.
     if (principal !== null) {
       for (const configure of this.configurators) {
-        await configure(context.signal, principal, server);
+        await configure(context, principal, server);
       }
     }
 
@@ -308,7 +312,7 @@ export class McpService {
   private async handleMessage(
     server: McpServer,
     principal: DashboardPrincipal | null,
-    context: PrincipalContext,
+    context: ServiceContext,
     message: RpcMessage,
   ): Promise<string | null> {
     const info = serverMethods.get(message.method) as MethodInfo;
@@ -452,7 +456,7 @@ export class McpService {
   private async callTool(
     server: McpServer,
     principal: DashboardPrincipal | null,
-    context: PrincipalContext,
+    context: ServiceContext,
     id: string | number | null,
     params: Record<string, unknown>,
   ): Promise<string> {
@@ -486,7 +490,7 @@ export class McpService {
     }
     let result: unknown;
     try {
-      result = await registered.handler(context.signal, {
+      result = await registered.handler(context, {
         params: { name, arguments: args },
         principal,
         signal: context.signal,

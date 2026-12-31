@@ -1,5 +1,5 @@
 // Judge tests adapted from service_test.go / history_test.go with
-// structural fakes for the services seams and provider deps.
+// fakes for the services and provider deps.
 
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
@@ -36,12 +36,18 @@ import {
 } from "./history.ts";
 import { buildImportPlan, Service } from "./service.ts";
 import { JobRow } from "../jobs/client.ts";
+import type { AppService } from "../services/app_service.ts";
+import type { BranchService } from "../services/branch_service.ts";
+import type { ChannelService } from "../services/channel_service.ts";
+import type { ServiceContext } from "../services/request_context.ts";
+import type { UpdateRepository } from "../services/update_service.ts";
 import { utf8Bytes } from "../gostd/strings.ts";
 
 const APP_ID = "22222222-2222-4222-8222-222222222222";
 const UPDATE_ID = "33333333-3333-4333-8333-333333333333";
 const auth = new Auth({ token: "expo-token" });
 const signal = () => new AbortController().signal;
+const ctx = (): ServiceContext => ({ signal: signal() });
 
 beforeEach(() => {
   resetConfigForTest();
@@ -92,16 +98,16 @@ function makeFakes(): Fakes {
     assetRequestHeaders: {},
   });
   const apps = {
-    getAppById: async (_ctx: AbortSignal, id: string) => {
+    getAppById: async (_ctx: ServiceContext, id: string) => {
       throw new PortError(`app ${id} not found`);
     },
-    createAppWithId: async (_ctx: AbortSignal, appId: string) => appId,
-    deleteApp: async (_ctx: AbortSignal, app: AppConfig) => {
+    createAppWithId: async (_ctx: ServiceContext, appId: string) => appId,
+    deleteApp: async (_ctx: ServiceContext, app: AppConfig) => {
       fakes.deletedApps?.push(app.id);
     },
   };
   const branches = {
-    createBranch: async (_ctx: AbortSignal, _appId: string, name: string) => {
+    createBranch: async (_ctx: ServiceContext, _appId: string, name: string) => {
       fakes.createdBranches?.push(name);
       return 1n;
     },
@@ -109,7 +115,7 @@ function makeFakes(): Fakes {
   };
   const channels = {
     createChannel: async (
-      _ctx: AbortSignal,
+      _ctx: ServiceContext,
       _appId: string,
       branchName: string | null,
       name: string,
@@ -142,10 +148,10 @@ function makeFakes(): Fakes {
     delete: async () => undefined,
   } as unknown as UpdateStore;
   fakes.service = new Service(
-    apps,
-    branches,
-    channels,
-    updateRepo,
+    apps as unknown as AppService,
+    branches as unknown as BranchService,
+    channels as unknown as ChannelService,
+    updateRepo as unknown as UpdateRepository,
     null,
     blobStore,
     updateStore,
@@ -190,7 +196,7 @@ test("plan: reserved branch skipped, orphan channel unmapped with warning", () =
 test("import executes plan; history limit validated; rollback on failure", async () => {
   const fakes = makeFakes();
   const result = await fakes.service.importApp(
-    signal(),
+    ctx(),
     auth,
     APP_ID.toUpperCase(),
     new KeysConfig(),
@@ -204,13 +210,13 @@ test("import executes plan; history limit validated; rollback on failure", async
   assert.deepEqual(fakes.createdBranches, ["main"]);
 
   await assert.rejects(
-    fakes.service.importApp(signal(), auth, APP_ID, new KeysConfig(), 51),
+    fakes.service.importApp(ctx(), auth, APP_ID, new KeysConfig(), 51),
   );
   await assert.rejects(
-    fakes.service.importApp(signal(), auth, "not-a-uuid", new KeysConfig(), 0),
+    fakes.service.importApp(ctx(), auth, "not-a-uuid", new KeysConfig(), 0),
   );
   await assert.rejects(
-    fakes.service.listImportableApps(signal(), new Auth({})),
+    fakes.service.listImportableApps(ctx(), new Auth({})),
   );
 });
 
@@ -327,7 +333,7 @@ test("history status mapping and cancel unknown", async () => {
   assert.equal(status.total, 4);
   assert.equal(status.imported, 3);
   await assert.rejects(
-    cancelHistoryJob(fakes.service, signal(), "999"),
+    cancelHistoryJob(fakes.service, ctx(), "999"),
     (err: unknown) => err === errHistoryJobNotFound,
   );
 });

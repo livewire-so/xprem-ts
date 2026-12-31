@@ -534,3 +534,33 @@ test("getAppById copies the signing-keys map and its keys", async () => {
   assert.equal(rowKeys.get("k1")?.createdAt, 5n);
   assert.equal(rowKeys.has("k2"), false);
 });
+
+test("rollout set/clear bind expectedUpdateId into the write", async () => {
+  const { engine, calls } = makeFakeEngine({
+    setUpdateRolloutPercentage: () => 2n,
+    clearUpdateRollout: () => 2n,
+  });
+  const repo = newPostgresRolloutRepository(engine);
+  assert.equal(
+    await repo.setUpdateRolloutPercentage(testCtx, testAppId, "main", "1.0", 50n, "42"),
+    2n,
+  );
+  assert.equal(
+    await repo.clearUpdateRollout(testCtx, testAppId, "main", "1.0", null),
+    2n,
+  );
+  assert.deepEqual(
+    calls.map((call) => [
+      call.method,
+      (call.arg as { expectedUpdateId: bigint | null }).expectedUpdateId,
+    ]),
+    [
+      ["setUpdateRolloutPercentage", 42n],
+      ["clearUpdateRollout", null],
+    ],
+  );
+  // A non-numeric expectation is refused, never read as no expectation.
+  await assert.rejects(
+    repo.clearUpdateRollout(testCtx, testAppId, "main", "1.0", "not-an-id"),
+  );
+});

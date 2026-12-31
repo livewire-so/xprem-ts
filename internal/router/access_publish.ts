@@ -5,12 +5,13 @@ import {
   resolveUploadTokenBranch,
 } from "../bucket/upload.ts";
 import { getAuth } from "../helpers/auth.ts";
-import type { CliAuthService } from "../middleware/auth_middleware.ts";
+import type { CliAuthService } from "../services/cli_auth_service.ts";
+import type { CliCredential } from "../services/request_context.ts";
 import { newBodyLimitMiddleware } from "../middleware/body_limit_middleware.ts";
 import {
   renderCliAuthError,
+  serviceContextOf,
   withScope,
-  type CliCredential,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
@@ -88,7 +89,7 @@ export class PublishGroup {
         let credential: CliCredential;
         try {
           credential = await this.cliAuth.authenticateCliCredential(
-            scope,
+            serviceContextOf(scope),
             scope.vars["APP_ID"] ?? "",
             getAuth(request),
           );

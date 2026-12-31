@@ -1,13 +1,10 @@
 // Port of internal/expoimport/history.go. Service methods become
 // standalone functions taking the service first (see oauth/authorize).
-//
-// Pending seams: services.ForgetLastUpdate is reproduced locally over
-// the cache package; it moves to internal/services at integration.
 
 import { configLogger, isDbMode } from "../../config/config.ts";
 import { ErrGroup } from "../bucket/bucket.ts";
 import { validateBlobHash } from "../bucket/keys.ts";
-import { getCache, key as cacheKey } from "../cache/cache.ts";
+import { getCache } from "../cache/cache.ts";
 import { createHash, getBase64UrlEncoding } from "../crypto/crypto.ts";
 import {
   computeGetBranchesCacheKey,
@@ -40,7 +37,6 @@ import type {
 } from "../providers/expo/history.ts";
 import { HistoryUpdate as HistoryUpdateClass } from "../providers/expo/history.ts";
 import { errNotSupportedInStatelessMode } from "../repository/errors.ts";
-import { newUuidString } from "../repository/pgtypes.ts";
 import { ImportUpdateParams } from "../repository/update_postgres.ts";
 import {
   Asset,
@@ -62,11 +58,12 @@ import {
   marshalMetadataObject,
   marshalUpdateStoredMetadata,
 } from "../types/types.marshal.ts";
-import { computeLastUpdateCacheKey } from "../update/updates.ts";
 import { parseUuid } from "../update/failed_ids.ts";
 import * as validation from "../validation/validation.ts";
 import { errorsAs, PortError } from "../types/errors.ts";
 import { contextError } from "../database/database.ts";
+import { forgetLastUpdate } from "../services/protocol_cache.ts";
+import type { ServiceContext } from "../services/request_context.ts";
 import { requireExpoAuth, validationMessage, type Service } from "./service.ts";
 
 export const errHistoryImportAlreadyRunning = new PortError(
@@ -329,7 +326,7 @@ export function historyJobStatus(job: JobRow): HistoryJobStatus {
 
 export async function startHistoryImport(
   service: Service,
-  ctx: AbortSignal,
+  ctx: ServiceContext,
   auth: Auth,
   expoAppId: string,
   limit: number,
@@ -362,14 +359,14 @@ export async function startHistoryImport(
     );
   }
 
-  const groups = await service.fetchUpdateGroups(ctx, auth, appId, limit);
+  const groups = await service.fetchUpdateGroups(ctx.signal, auth, appId, limit);
   let total = 0;
   for (const group of groups ?? []) total += group.length;
 
   try {
     return await jobsEnqueue(
       service.jobs,
-      ctx,
+      ctx.signal,
       new ExpoHistoryArgs({ appId, total, groups }),
     );
   } catch (err) {
@@ -382,7 +379,7 @@ export async function startHistoryImport(
 
 export async function getAppHistoryJob(
   service: Service,
-  ctx: AbortSignal,
+  ctx: ServiceContext,
   appId: string,
 ): Promise<{ jobId: string; status: HistoryJobStatus | null; found: boolean }> {
   const parsed = parseUuid(trimSpace(appId));
@@ -391,7 +388,7 @@ export async function getAppHistoryJob(
   }
   let job: JobRow | null;
   try {
-    job = await jobsLatestByArg(service.jobs, ctx, expoHistoryJobKind, "appId", parsed);
+    job = await jobsLatestByArg(service.jobs, ctx.signal, expoHistoryJobKind, "appId", parsed);
   } catch {
     return { jobId: "", status: null, found: false };
   }
@@ -401,12 +398,12 @@ export async function getAppHistoryJob(
 
 export async function getHistoryJobStatus(
   service: Service,
-  ctx: AbortSignal,
+  ctx: ServiceContext,
   jobId: string,
 ): Promise<{ status: HistoryJobStatus | null; found: boolean }> {
   let job: JobRow | null;
   try {
-    job = await jobsGet(service.jobs, ctx, jobId);
+    job = await jobsGet(service.jobs, ctx.signal, jobId);
   } catch {
     return { status: null, found: false };
   }
@@ -418,10 +415,10 @@ export async function getHistoryJobStatus(
 // already finished job is a no-op.
 export async function cancelHistoryJob(
   service: Service,
-  ctx: AbortSignal,
+  ctx: ServiceContext,
   jobId: string,
 ): Promise<void> {
-  const found = await jobsCancel(service.jobs, ctx, jobId);
+  const found = await jobsCancel(service.jobs, ctx.signal, jobId);
   if (!found) {
     throw errHistoryJobNotFound;
   }
@@ -548,7 +545,7 @@ export async function importHistoryUpdate(
 
   try {
     await service.branches.upsertBranchAndRuntimeVersion(
-      ctx,
+      { signal: ctx },
       appId,
       historyUpdate.branchName,
       historyUpdate.runtimeVersion,
@@ -957,9 +954,8 @@ export async function invalidateHistoryServingCaches(
   ];
   for (const entry of touched.values()) {
     keys.push(computeGetRuntimeVersionsCacheKey(appId, entry.branch));
-    await forgetLastUpdate(service, appId, entry.branch, entry.runtime, platformIos);
+    await forgetLastUpdate(appId, entry.branch, entry.runtime, platformIos);
     await forgetLastUpdate(
-      service,
       appId,
       entry.branch,
       entry.runtime,
@@ -974,44 +970,6 @@ export async function invalidateHistoryServingCaches(
         // Best-effort, as in Go.
       }
     }
-  }
-}
-
-// forgetLastUpdate is the pending seam for services.ForgetLastUpdate:
-// bump the generation the lastUpdate cache key carries and drop the
-// unversioned entry, both best-effort.
-export async function forgetLastUpdate(
-  service: Service,
-  appId: string,
-  branch: string,
-  runtime: string,
-  platform: Platform,
-): Promise<void> {
-  let cache;
-  try {
-    cache = await getCache();
-  } catch {
-    return;
-  }
-  if (cache === null) return;
-  const randomBytes =
-    service.deps.randomBytes ??
-    ((length: number) => crypto.getRandomValues(new Uint8Array(length)));
-  try {
-    await cache.set(
-      cacheKey("lastUpdate-generation", appId, branch, runtime, platform),
-      newUuidString(randomBytes),
-      3600,
-    );
-  } catch {
-    // Best-effort.
-  }
-  try {
-    await cache.delete(
-      computeLastUpdateCacheKey(appId, branch, runtime, platform, ""),
-    );
-  } catch {
-    // Best-effort.
   }
 }
 

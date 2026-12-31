@@ -1,9 +1,4 @@
 // Port of internal/repository/rollout_postgres.go.
-// TODO(port): internal/database/database.ts, the generated
-// internal/database/postgres/pgdb layer (database shard) and
-// internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the database shard contract.
-// Import paths are the Go signatures' paths.
 
 import {
   isNoRows,
@@ -223,13 +218,16 @@ export class PostgresRolloutRepository {
 
   // SetUpdateRolloutPercentage sets the new percentage on every active rollout row for
   // (branch, rtv). Returns the number of rows updated: 0 means the rollout ended in a
-  // concurrent edit. Monotonic-increase and stale-tab validation belong to the service.
+  // concurrent edit. Monotonic-increase validation belongs to the service; the
+  // expectedUpdateId stale-tab guard is bound into the UPDATE itself (see
+  // queries.sql), so the claim cannot land on a replacement rollout.
   async setUpdateRolloutPercentage(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
     percentage: bigint,
+    expectedUpdateId: string | null,
   ): Promise<bigint> {
     const pct = toInt32(percentage);
     return this.engine.queries.setUpdateRolloutPercentage(ctx, {
@@ -237,21 +235,25 @@ export class PostgresRolloutRepository {
       name: branchName,
       version: runtimeVersion,
       rolloutPercentage: pct,
+      expectedUpdateId: expectedUpdateIdParam(expectedUpdateId),
     });
   }
 
   // ClearUpdateRollout ends the per-update rollout for (branch, rtv) by clearing the
-  // rollout state on every active row. Returns the number of rows cleared.
+  // rollout state on every active row. Returns the number of rows cleared. The
+  // expectedUpdateId guard binds the claim as in setUpdateRolloutPercentage.
   async clearUpdateRollout(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
+    expectedUpdateId: string | null,
   ): Promise<bigint> {
     return this.engine.queries.clearUpdateRollout(ctx, {
       appId: uuidParam(appId),
       name: branchName,
       version: runtimeVersion,
+      expectedUpdateId: expectedUpdateIdParam(expectedUpdateId),
     });
   }
 }
@@ -260,4 +262,19 @@ export function newPostgresRolloutRepository(
   engine: Engine,
 ): PostgresRolloutRepository {
   return new PostgresRolloutRepository(engine);
+}
+
+// expectedUpdateIdParam parses the service's expected update id (a
+// decimal row id, as getActiveRolloutUpdates spells it) for the SQL
+// guard. A non-numeric expectation can match no row; it is refused
+// here rather than silently read as "no expectation", which would
+// drop the stale-tab guard.
+function expectedUpdateIdParam(expectedUpdateId: string | null): bigint | null {
+  if (expectedUpdateId === null) {
+    return null;
+  }
+  if (!/^-?\d+$/.test(expectedUpdateId)) {
+    throw errorf("invalid expected update id %q", expectedUpdateId);
+  }
+  return BigInt(expectedUpdateId);
 }

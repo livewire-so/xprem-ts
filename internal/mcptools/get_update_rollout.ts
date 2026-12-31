@@ -1,9 +1,5 @@
 // Port of internal/mcptools/get_update_rollout.go.
 //
-// TODO(port): internal/mcp/service.ts (oauth-jobs shard) and
-// internal/services/rollout_service.ts (services shard) are not yet merged
-// into this base; import paths are the Go signatures' home paths and this
-// file stays pending until they land.
 
 import { configLogger } from "../../config/config.ts";
 import type { McpServer, McpTool, McpToolRequest } from "../mcp/service.ts";

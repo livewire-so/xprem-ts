@@ -1,45 +1,32 @@
 // Port of internal/middleware/oauth_middleware.go.
 //
-// TODO(port): internal/oauth is not yet landed. The interface below is the
-// surface this file calls, read from the MIT call site: AuthenticateMCPToken
-// returns the principal and the token expiry, ScopeMCP is the one scope, and
-// ResourceMetadataURL is the RFC 9728 document the challenge points at. The
-// MCP SDK's RequireBearerToken is reproduced here from its observable
-// contract in the Go tests: missing/invalid token -> 401 with a
-// WWW-Authenticate Bearer challenge carrying resource_metadata; a verifier
-// error that is not ErrInvalidToken -> 500 with the bare error message and
-// no challenge. Fail-closed: no token, no principal, no pass.
+// The MCP SDK's RequireBearerToken is reproduced here from its
+// observable contract in the Go tests: missing/invalid token -> 401
+// with a WWW-Authenticate challenge carrying resource_metadata; a
+// verifier error that is not ErrInvalidToken -> 500 with the bare
+// error message and no challenge. Fail-closed: no token, no
+// principal, no pass.
 
+import { scopeMcp, type OAuthService } from "../oauth/service.ts";
+import {
+  authenticateMcpToken,
+  resourceMetadataUrl,
+} from "../oauth/token.ts";
+import {
+  errAuthUnavailable,
+  type DashboardPrincipal,
+} from "../services/dashboard_auth_service.ts";
+import { principalExtraKey } from "../services/request_context.ts";
 import { errorsIs, PortError } from "../types/errors.ts";
 import { systemClock } from "../types/clock.ts";
 import {
-  errAuthUnavailable,
   httpError,
-  principalExtraKey,
   withScope,
-  type DashboardPrincipal,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
   type TokenInfo,
 } from "./http.ts";
-
-export interface OAuthService {
-  authenticateMcpToken(
-    scope: RequestScope,
-    token: string,
-  ): Promise<{
-    principal: DashboardPrincipal;
-    expiresAtNs: bigint;
-    // Scopes the token record carries. Optional only so a service
-    // that mints exactly scopeMcp need not repeat it; when present,
-    // the middleware checks scopeMcp against this list, not against
-    // the constant.
-    scopes?: string[];
-  }>;
-  resourceMetadataUrl(): string;
-  scopeMcp: string;
-}
 
 // auth.ErrInvalidToken from the MCP SDK, as the verifier returns it.
 export const errInvalidToken = new PortError("invalid token", {
@@ -59,11 +46,10 @@ export function newOAuthMiddleware(
   ): Promise<TokenInfo> => {
     let result: {
       principal: DashboardPrincipal;
-      expiresAtNs: bigint;
-      scopes?: string[];
+      expiresAt: bigint;
     };
     try {
-      result = await oauthService.authenticateMcpToken(scope, token);
+      result = await authenticateMcpToken(oauthService, scope.signal, token);
     } catch (err) {
       // A database outage must not read as a dead token (500, not 401):
       // the client would throw away a valid credential and restart the
@@ -76,16 +62,16 @@ export function newOAuthMiddleware(
     }
     return {
       userId: result.principal.userId,
-      scopes: result.scopes ?? [oauthService.scopeMcp],
-      expirationNs: result.expiresAtNs,
+      scopes: [scopeMcp],
+      expirationNs: result.expiresAt,
       extra: new Map([[principalExtraKey, result.principal]]),
     };
   };
   return (next: Handler): Handler =>
     requireBearerToken(
       verifier,
-      oauthService.resourceMetadataUrl(),
-      oauthService.scopeMcp,
+      resourceMetadataUrl(),
+      scopeMcp,
     )(principalFromTokenInfo(next));
 }
 

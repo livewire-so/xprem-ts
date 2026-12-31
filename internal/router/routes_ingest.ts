@@ -10,7 +10,7 @@ import {
   observeIngestLimitPerApp,
   observeIngestLimitPerIp,
 } from "../../config/config.ts";
-import type { AppRepository } from "../middleware/app_middleware.ts";
+import type { AppRepository } from "../services/app_service.ts";
 import { newReadDeadlineMiddleware } from "../middleware/read_deadline_middleware.ts";
 import type { MiddlewareFunc } from "../middleware/http.ts";
 import type { MuxRouter } from "./router.ts";

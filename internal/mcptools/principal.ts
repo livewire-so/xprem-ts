@@ -1,13 +1,5 @@
 // Port of internal/mcptools/principal.go.
 //
-// TODO(port): internal/services/dashboard_auth_service.ts,
-// internal/services/request_context.ts, internal/services/deployment_service.ts
-// and internal/mcp/service.ts (services and oauth-jobs shards) are not yet
-// merged into this base; import paths are the Go signatures' home paths and
-// this file stays pending until they land. The ee-backed decision functions
-// arrive through Deps (register.ts); nothing here imports ee, and a missing
-// decision function denies rather than allows (fail closed).
-//
 // Access and Fallback are declared here, not in register.ts as in Go, so the
 // tool modules can construct their access values at module evaluation without
 // a circular-import TDZ against register.ts (which imports every register
@@ -78,12 +70,24 @@ export function principalFromRequest(
 
 // wellFormedPrincipal is the shape gate every principal crossing the seam
 // must pass, at session build (configurator) and at execution
-// (principalFromRequest): a non-empty userId and email, a boolean isAdmin,
-// and a finite integer sessionVersion (NaN and Infinity are not versions
-// a verifier stamps). This is a shape check, not authentication: the
-// transport/verifier must authenticate the caller and stamp only the
-// identity it verified. A well-formed stamp from an unauthenticated source
-// is still unauthenticated — nothing here can tell the difference, so the
+// (principalFromRequest): a non-empty email, a boolean isAdmin, a finite
+// integer sessionVersion (NaN and Infinity are not versions a verifier
+// stamps), and a non-empty userId -- with one explicit exception. The
+// stateless deployment's admin principal (services'
+// resolveStatelessPrincipal) has no users-table row, so its userId is
+// "" and its sessionVersion is 0; that exact shape -- empty userId,
+// isAdmin, sessionVersion 0, non-empty email -- is accepted, because
+// refusing it would make every tool unusable in stateless mode while
+// the dashboard session for the same account works. An empty userId in
+// any other shape (non-admin, or a nonzero sessionVersion no stateless
+// mint produces) still fails closed. Note the OAuth path never stamps
+// this shape today: authenticateMcpToken refuses a token with no user
+// id, so acceptance here only takes effect if a future verifier stamps
+// the stateless admin directly; the gate stays fail-closed either way.
+// This is a shape check, not authentication: the transport/verifier
+// must authenticate the caller and stamp only the identity it
+// verified. A well-formed stamp from an unauthenticated source is
+// still unauthenticated — nothing here can tell the difference, so the
 // seam contract puts authentication entirely on the stamping side.
 export function wellFormedPrincipal(
   principal: unknown,
@@ -94,12 +98,17 @@ export function wellFormedPrincipal(
   const candidate = principal as Record<string, unknown>;
   if (
     typeof candidate["userId"] !== "string" ||
-    candidate["userId"] === "" ||
     typeof candidate["email"] !== "string" ||
     candidate["email"] === "" ||
     typeof candidate["isAdmin"] !== "boolean" ||
     typeof candidate["sessionVersion"] !== "number" ||
     !Number.isInteger(candidate["sessionVersion"])
+  ) {
+    return null;
+  }
+  if (
+    candidate["userId"] === "" &&
+    !(candidate["isAdmin"] === true && candidate["sessionVersion"] === 0)
   ) {
     return null;
   }

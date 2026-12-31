@@ -25,6 +25,16 @@ export interface ServiceContext extends AuditContext {
   // it is registered here instead of floating past the response,
   // where an edge runtime would kill it mid-flight.
   waitUntil?: ((promise: Promise<unknown>) => void) | null;
+  // Entry-point values the composition root stamps per request
+  // (stage-4 freeze section 6): the raw request target, the peer
+  // address, the HTTP version, and the env lookup. Handlers that
+  // derive client IP or the raw query read them here, never from
+  // ambient state; absent reads as null, as Go's context assertion
+  // on a missing value does.
+  peerAddress?: string | null;
+  rawTarget?: string | null;
+  httpVersion?: string | null;
+  getenv?: ((key: string) => string) | null;
 }
 
 // withWaitUntil stamps the runtime's waitUntil seam onto a context,

@@ -1,13 +1,13 @@
-// Port of internal/router/public_path_test.go at the seam this shard
-// declares: the OAuth handler is a fake answering the discovery documents
-// the Go handler derives from BASE_URL, so the mount/strip behavior is
-// what is judged here.
+// Port of internal/router/public_path_test.go: the OAuth handler is a
+// fake answering the discovery documents the Go handler derives from
+// BASE_URL, so the mount/strip behavior is what is judged here.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mountPublicPath } from "./public_path.ts";
 import { MuxRouter } from "./router.ts";
-import { registerOAuthRoutes, type OAuthHandler } from "./routes_oauth.ts";
+import type { OAuthHandler } from "../oauth/handler.ts";
+import { registerOAuthRoutes } from "./routes_oauth.ts";
 import { makeContainer, serve, setupConfig } from "./test_helpers.ts";
 
 function fakeOAuthHandler(): OAuthHandler {
@@ -17,18 +17,18 @@ function fakeOAuthHandler(): OAuthHandler {
       headers: { "Content-Type": "application/json" },
     });
   return {
-    protectedResourceMetadataHandler: json({
+    protectedResourceMetadata: json({
       resource: "https://api.example.com/a/b/mcp",
     }),
-    authorizationServerMetadataHandler: json({
+    authorizationServerMetadata: json({
       issuer: "https://api.example.com/a/b",
       authorization_endpoint: "https://api.example.com/a/b/oauth/authorize",
     }),
-    registerHandler: json({}),
-    tokenHandler: json({}),
-    authorizeHandler: json({}),
-    consentHandler: json({}),
-  };
+    registerClient: json({}),
+    token: json({}),
+    authorize: json({}),
+    consent: json({}),
+  } as unknown as OAuthHandler;
 }
 
 test("mount public path serves inserted oauth discovery", async () => {

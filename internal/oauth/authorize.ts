@@ -16,12 +16,8 @@ import { ErrResourceNotFound } from "../repository/errors.ts";
 import { InsertOAuthAuthorizationCodeParameters } from "../repository/oauth_code_postgres.ts";
 import { parseUuid } from "../update/failed_ids.ts";
 import { errorsAs, PortError } from "../types/errors.ts";
-import {
-  Client,
-  errAuthUnavailable,
-  scopeMcp,
-  type OAuthService,
-} from "./service.ts";
+import { errAuthUnavailable } from "../services/dashboard_auth_service.ts";
+import { Client, scopeMcp, type OAuthService } from "./service.ts";
 import { resourceUrl } from "./token.ts";
 
 // authorizationCodeTtl only covers the redirect from the consent click to the

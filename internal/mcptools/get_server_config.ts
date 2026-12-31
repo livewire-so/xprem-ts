@@ -1,8 +1,5 @@
 // Port of internal/mcptools/get_server_config.go.
 //
-// TODO(port): internal/mcp/service.ts (oauth-jobs shard) is not yet merged
-// into this base; import paths are the Go signatures' home paths and this
-// file stays pending until it lands.
 
 import { getEnv, isDbMode } from "../../config/config.ts";
 import { resolvedType } from "../cdn/cdn.ts";

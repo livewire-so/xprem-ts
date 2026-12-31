@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handler } from "../middleware/http.ts";
+import type { OAuthHandler } from "../oauth/handler.ts";
 import { newRouter } from "./router.ts";
 import { makeContainer, setupConfig } from "./test_helpers.ts";
 import { newRequestScope } from "../middleware/http.ts";
@@ -56,13 +57,13 @@ test("credential endpoints refuse oversized bodies", async () => {
         refreshTokenHandler: readingHandler,
       },
       oauthHandler: {
-        protectedResourceMetadataHandler: readingHandler,
-        authorizationServerMetadataHandler: readingHandler,
-        registerHandler: readingHandler,
-        tokenHandler: readingHandler,
-        authorizeHandler: readingHandler,
-        consentHandler: readingHandler,
-      },
+        protectedResourceMetadata: readingHandler,
+        authorizationServerMetadata: readingHandler,
+        registerClient: readingHandler,
+        token: readingHandler,
+        authorize: readingHandler,
+        consent: readingHandler,
+      } as unknown as OAuthHandler,
     }),
   );
   assert.equal((await post(router, "/auth/login", 1024)).status, 200);

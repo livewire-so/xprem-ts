@@ -1,8 +1,6 @@
 // Test doubles shared by the mcptools judge tests, mirroring the fakes in
-// whoami_test.go / tools_test.go / write_tools_test.go. The principal is a
-// plain object with the DashboardPrincipal shape (the services shard owns
-// the class); the server double implements only the seam surface the
-// configurator uses.
+// whoami_test.go / tools_test.go / write_tools_test.go. The server double
+// implements only the seam surface the configurator uses.
 
 import { AppDescriptor } from "../../config/apps.ts";
 import type {
@@ -11,7 +9,7 @@ import type {
   McpToolHandler,
   McpToolRequest,
 } from "../mcp/service.ts";
-import type { DashboardPrincipal } from "../services/dashboard_auth_service.ts";
+import { DashboardPrincipal } from "../services/dashboard_auth_service.ts";
 import type { ServiceContext } from "../services/request_context.ts";
 import { PortError } from "../types/errors.ts";
 import {
@@ -37,13 +35,13 @@ import {
 export function makePrincipal(
   init?: Partial<DashboardPrincipal>,
 ): DashboardPrincipal {
-  return {
+  return new DashboardPrincipal({
     userId: "user-1",
     email: "user@example.com",
     isAdmin: false,
     sessionVersion: 0,
     ...init,
-  } as DashboardPrincipal;
+  });
 }
 
 export function callToolRequestFor(
@@ -82,7 +80,7 @@ export async function registeredTools(
 ): Promise<FakeMcpServer> {
   const server = new FakeMcpServer();
   await configurator(deps)(
-    new AbortController().signal,
+    { signal: new AbortController().signal },
     principal,
     server as unknown as McpServer,
   );

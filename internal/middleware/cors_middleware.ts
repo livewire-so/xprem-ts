@@ -1,7 +1,7 @@
 // Port of internal/middleware/cors_middleware.go.
 
 import { baseUrl } from "../../config/config.ts";
-import { parseUrl } from "../gostd/net_url.ts";
+import { parseUrl, urlHostname } from "../gostd/net_url.ts";
 import type { Handler, MiddlewareFunc, RequestScope } from "./http.ts";
 
 // NewDashboardCORSMiddleware serves the only browser that legitimately calls
@@ -66,19 +66,4 @@ export function isDashboardOrigin(origin: string): boolean {
     return false;
   }
   return parsed.scheme === base.scheme && parsed.host === base.host;
-}
-
-// url.URL.Hostname: host without port, brackets stripped for IP literals.
-// TODO(port): gostd/net_url.ts has no hostname helper yet (D-20 surface);
-// this local reduction moves there when the freeze amendment adds it.
-function urlHostname(host: string): string {
-  if (host.startsWith("[")) {
-    const close = host.indexOf("]");
-    return close >= 0 ? host.slice(1, close) : host;
-  }
-  const colon = host.lastIndexOf(":");
-  if (colon >= 0 && /^[0-9]*$/.test(host.slice(colon + 1))) {
-    return host.slice(0, colon);
-  }
-  return host;
 }

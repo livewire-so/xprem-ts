@@ -1,11 +1,11 @@
 // Port of internal/router/wire.go (AppContainer + InitDependencies).
 //
 // TODO(port): the composition root's construction graph — database/stateless
-// repository selection, bucket/cache/CDN resolution, jobs, and every
-// service/handler constructor — belongs to shards that have not landed
-// (handlers, services, oauth, mcp, expoimport, jobs). InitDependencies
-// therefore assembles the container from injected parts and refuses to
-// boot with a missing MIT part, rather than inventing constructors. The
+// repository selection, bucket/cache/CDN resolution, and the handler
+// constructors (the handlers shard has not landed) — is not built
+// here. InitDependencies therefore assembles the container from
+// injected parts and refuses to boot with a missing MIT part, rather
+// than inventing constructors. The
 // ee-backed parts (licensing, SSO, RBAC, audit, identity, observe,
 // symbolication, API-key restrictions, branch protection, GeoIP) get
 // fail-closed clean-room stubs by default (PORTING.md section 12): their
@@ -15,20 +15,22 @@
 
 import { legacyFallbackAppId } from "../../config/apps.ts";
 import { configLogger, getEnv } from "../../config/config.ts";
-import type { AppRepository } from "../middleware/app_middleware.ts";
-import type {
-  CliAuthService,
-  DashboardAuthService,
-} from "../middleware/auth_middleware.ts";
-import type { OAuthService } from "../middleware/oauth_middleware.ts";
+import type { McpHandler } from "../mcp/handler.ts";
 import {
-  errCliAccessDenied,
   httpError,
   renderError,
   type Handler,
   type MiddlewareFunc,
   type RequestScope,
 } from "../middleware/http.ts";
+import type { OAuthHandler } from "../oauth/handler.ts";
+import type { OAuthService } from "../oauth/service.ts";
+import type { AppRepository } from "../services/app_service.ts";
+import {
+  errCliAccessDenied,
+  type CliAuthService,
+} from "../services/cli_auth_service.ts";
+import type { DashboardAuthService } from "../services/dashboard_auth_service.ts";
 import { PortError } from "../types/errors.ts";
 import {
   FailClosedRbacService,
@@ -38,8 +40,6 @@ import {
 } from "./access_app.ts";
 import type { DashboardAssetsDeps } from "./routes_dashboard_assets.ts";
 import type { ObserveMiddlewareSeams } from "./routes_ingest.ts";
-import type { McpHandler } from "./routes_mcp.ts";
-import type { OAuthHandler } from "./routes_oauth.ts";
 
 // Handler groups: one interface per Go handler struct, fields are the
 // HandlerFuncs the route table registers. TODO(port): replace with the
@@ -373,10 +373,14 @@ const requiredMitParts = [
 
 export interface InitDependenciesDeps extends Partial<AppContainer> {
   cleanup?: () => Promise<void>;
-  // Evidence for the fail-closed RBAC stub's app-visibility decision
-  // (stateless/single-tenant deployments). Ignored when a real
-  // rbacService is injected. Without it, AnyViewer routes refuse
-  // dashboard principals: see FailClosedRbacService.
+  // Composition choice point for the fail-closed RBAC stub's
+  // app-visibility decision: a stateless/single-tenant deployment
+  // injects a seam vouching for its configured app(s); a deployment
+  // with per-app membership injects a real rbacService instead and
+  // this is ignored. The default is fail-closed -- without either,
+  // AnyViewer routes refuse dashboard principals (FailClosedRbacService).
+  // The composition root must make this choice explicitly; there is
+  // no permissive default to fall into.
   appVisibility?: AppVisibilitySeam;
 }
 
@@ -390,7 +394,7 @@ export function initDependencies(
   );
   if (missing.length > 0) {
     throw new PortError(
-      "router: InitDependencies missing injected parts (handlers/services " +
+      "router: InitDependencies missing injected parts (handlers shard " +
         "shards not yet landed): " + missing.join(", "),
     );
   }

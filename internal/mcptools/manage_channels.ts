@@ -1,8 +1,5 @@
 // Port of internal/mcptools/manage_channels.go.
 //
-// TODO(port): internal/mcp/service.ts (oauth-jobs shard) is not yet merged
-// into this base; import paths are the Go signatures' home paths and this
-// file stays pending until it lands.
 
 import { configLogger } from "../../config/config.ts";
 import { formatInt } from "../gostd/strconv.ts";

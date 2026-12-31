@@ -5,14 +5,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  DashboardPrincipal,
-  type PrincipalContext,
-} from "../oauth/service.ts";
+import { DashboardPrincipal } from "../services/dashboard_auth_service.ts";
+import type { ServiceContext } from "../services/request_context.ts";
 import { McpHandler } from "./handler.ts";
 import { McpService, McpTool } from "./service.ts";
 
-const ctx = (principal: DashboardPrincipal | null): PrincipalContext => ({
+const ctx = (principal: DashboardPrincipal | null): ServiceContext => ({
   principal,
   signal: new AbortController().signal,
 });

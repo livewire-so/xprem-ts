@@ -9,7 +9,8 @@ import {
   localUploadTokenHeader,
   mintUploadToken,
 } from "../bucket/upload.ts";
-import type { CliAuthService } from "../middleware/auth_middleware.ts";
+import type { CliAuthService } from "../services/cli_auth_service.ts";
+import { CliCredential } from "../services/request_context.ts";
 import { newRequestScope } from "../middleware/http.ts";
 import {
   actionPublish,
@@ -33,11 +34,11 @@ class RecordingPolicy implements CliAccessPolicy {
   }
 }
 
-const acceptingCliAuth: CliAuthService = {
-  async authenticateCliCredential(_scope, appId) {
-    return { appId, keyId: 42n, keyName: "ci" };
+const acceptingCliAuth = {
+  async authenticateCliCredential(_scope: unknown, appId: string) {
+    return new CliCredential({ appId, keyId: 42n, keyName: "ci" });
   },
-};
+} as unknown as CliAuthService;
 
 function publishRouter(policy: RecordingPolicy): {
   router: MuxRouter;

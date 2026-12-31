@@ -1,8 +1,5 @@
 // Port of internal/mcptools/publish_updates.go.
 //
-// TODO(port): internal/mcp/service.ts (oauth-jobs shard) is not yet merged
-// into this base; import paths are the Go signatures' home paths and this
-// file stays pending until it lands.
 
 import { configLogger } from "../../config/config.ts";
 import { trimSpace } from "../gostd/strings.ts";

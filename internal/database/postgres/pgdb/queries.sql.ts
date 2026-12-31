@@ -4,7 +4,7 @@
 // the sqlc-generated Go layer in this directory (executed SQL,
 // inferred types, Scan order). Runtime semantics live in runtime.ts.
 // Source body hash: internal/database/postgres/queries/queries.sql
-// sha256:ae23d6f6b08cb5073ae77aee51e96275bc8e12028a4fc3e579365883a736a026
+// sha256:173fff3e9f542f7009f501fa17820b91571347b38e5fd762ed5a1e25d2f7c3be
 
 import {
   CommandTag,
@@ -185,12 +185,13 @@ export async function bumpUserSessionVersion(
   return new CommandTag(BigInt(result.rowCount));
 }
 
-export const clearUpdateRolloutSql = "-- name: ClearUpdateRollout :execrows\nUPDATE updates\nSET rollout_percentage = NULL\nWHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 AND branches.name = $2)\n  AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)\n  AND rollout_percentage IS NOT NULL\n  AND checked_at IS NOT NULL\n";
+export const clearUpdateRolloutSql = "-- name: ClearUpdateRollout :execrows\nUPDATE updates\nSET rollout_percentage = NULL\nWHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 AND branches.name = $2)\n  AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)\n  AND rollout_percentage IS NOT NULL\n  AND checked_at IS NOT NULL\n  AND ($4::BIGINT IS NULL OR EXISTS (\n      SELECT 1 FROM updates expected\n      WHERE expected.id = $4\n        AND expected.branch_id = updates.branch_id\n        AND expected.runtime_version_id = updates.runtime_version_id\n        AND expected.rollout_percentage IS NOT NULL\n        AND expected.checked_at IS NOT NULL\n  ))\n";
 
 export class ClearUpdateRolloutParams {
   appId: string | null = null;
   name: string = "";
   version: string = "";
+  expectedUpdateId: bigint | null = null;
 
   constructor(init?: Partial<ClearUpdateRolloutParams>) {
     Object.assign(this, init);
@@ -201,12 +202,14 @@ export class ClearUpdateRolloutParams {
 // active row. Used by both "finish" (progress to 100) and "revert". control_update_id
 // is deliberately retained: it is the historical marker the dashboard uses to render
 // the finished-rollout state, and serving only ever reads it together with a non-NULL
-// rollout_percentage.
+// rollout_percentage. The expected_update_id guard binds the claim to the rollout
+// the caller saw, as in SetUpdateRolloutPercentage: when stated, that update must
+// still be an active rollout row for (branch, rtv) or zero rows match.
 export async function clearUpdateRollout(
   db: Executor,
   ctx: AbortSignal, arg: ClearUpdateRolloutParams,
 ): Promise<bigint> {
-  const result = await db.query(clearUpdateRolloutSql, [encodeUuid(arg.appId), encodeString(arg.name), encodeString(arg.version)], ctx);
+  const result = await db.query(clearUpdateRolloutSql, [encodeUuid(arg.appId), encodeString(arg.name), encodeString(arg.version), encodeNullableInt64(arg.expectedUpdateId)], ctx);
   return BigInt(result.rowCount);
 }
 
@@ -4039,13 +4042,14 @@ export async function setUpdateAssetMapping(
   return new CommandTag(BigInt(result.rowCount));
 }
 
-export const setUpdateRolloutPercentageSql = "-- name: SetUpdateRolloutPercentage :execrows\nUPDATE updates\nSET rollout_percentage = $4\nWHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 AND branches.name = $2)\n  AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)\n  AND rollout_percentage IS NOT NULL\n  AND rollout_percentage < $4\n  AND checked_at IS NOT NULL\n";
+export const setUpdateRolloutPercentageSql = "-- name: SetUpdateRolloutPercentage :execrows\nUPDATE updates\nSET rollout_percentage = $4\nWHERE branch_id = (SELECT branches.id FROM branches WHERE branches.app_id = $1 AND branches.name = $2)\n  AND runtime_version_id = (SELECT runtime_versions.id FROM runtime_versions WHERE runtime_versions.app_id = $1 AND runtime_versions.version = $3)\n  AND rollout_percentage IS NOT NULL\n  AND rollout_percentage < $4\n  AND checked_at IS NOT NULL\n  AND ($5::BIGINT IS NULL OR EXISTS (\n      SELECT 1 FROM updates expected\n      WHERE expected.id = $5\n        AND expected.branch_id = updates.branch_id\n        AND expected.runtime_version_id = updates.runtime_version_id\n        AND expected.rollout_percentage IS NOT NULL\n        AND expected.checked_at IS NOT NULL\n  ))\n";
 
 export class SetUpdateRolloutPercentageParams {
   appId: string | null = null;
   name: string = "";
   version: string = "";
   rolloutPercentage: number | null = null;
+  expectedUpdateId: bigint | null = null;
 
   constructor(init?: Partial<SetUpdateRolloutPercentageParams>) {
     Object.assign(this, init);
@@ -4053,15 +4057,21 @@ export class SetUpdateRolloutPercentageParams {
 }
 
 // Dashboard progression: sets the new percentage on every active rollout row for
-// (branch, rtv). The rollout_percentage < $4 guard enforces monotonic increase inside
+// (branch, rtv). The rollout_percentage guard enforces monotonic increase inside
 // the UPDATE itself so concurrent progressions cannot lower the percentage; the service
-// pre-reads only to produce a friendly 400. 0 rows means the rollout ended or was
-// progressed past $4 in a concurrent edit.
+// pre-reads only to produce a friendly 400. The expected_update_id guard binds the
+// claim to the rollout the caller saw: when stated, that update must still be an
+// active rollout row for (branch, rtv), so a rollout that ended and was replaced
+// between the service's read and this write matches zero rows instead of being
+// progressed by a stale tab. It is an EXISTS over the active rows, not id =
+// expected, because one rollout spans one row per platform and every row moves.
+// 0 rows means the rollout ended, was replaced, or was progressed past the new
+// percentage in a concurrent edit.
 export async function setUpdateRolloutPercentage(
   db: Executor,
   ctx: AbortSignal, arg: SetUpdateRolloutPercentageParams,
 ): Promise<bigint> {
-  const result = await db.query(setUpdateRolloutPercentageSql, [encodeUuid(arg.appId), encodeString(arg.name), encodeString(arg.version), encodeNullableInt32(arg.rolloutPercentage)], ctx);
+  const result = await db.query(setUpdateRolloutPercentageSql, [encodeUuid(arg.appId), encodeString(arg.name), encodeString(arg.version), encodeNullableInt32(arg.rolloutPercentage), encodeNullableInt64(arg.expectedUpdateId)], ctx);
   return BigInt(result.rowCount);
 }
 

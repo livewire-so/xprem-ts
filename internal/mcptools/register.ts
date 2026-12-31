@@ -1,11 +1,7 @@
 // Port of internal/mcptools/register.go.
 //
-// TODO(port): internal/mcp/service.ts (oauth-jobs shard) and
-// internal/services/{dashboard_auth_service,request_context,
-// deployment_service}.ts (services shard) are not yet merged into this base;
-// import paths are the Go signatures' home paths and this file stays pending
-// until they land. The decision functions in Deps are the ee seam: this
-// package never imports ee, and an unwired decision denies (principal.ts,
+// The decision functions in Deps are the ee seam: this package never
+// imports ee, and an unwired decision denies (principal.ts,
 // configurator below) instead of allowing.
 //
 // Access/Fallback live in principal.ts and are re-exported here (see the
@@ -59,7 +55,11 @@ import {
   registerCreateChannel,
   registerDeleteChannel,
 } from "./manage_channels.ts";
-import { Access, wellFormedPrincipal } from "./principal.ts";
+import {
+  Access,
+  principalFromRequest,
+  wellFormedPrincipal,
+} from "./principal.ts";
 import {
   publishAccess,
   registerRepublish,
@@ -339,16 +339,15 @@ export function declaredPermissions(): string[] {
 // Seam contract: the shape check (wellFormedPrincipal) is not
 // authentication. The transport/verifier must authenticate the caller and
 // stamp the principal it verified; this package only refuses a stamp that
-// cannot be one (empty userId/email, non-finite sessionVersion). A
-// deployment whose authenticated principal carries no userId/email must
-// stamp a real identity before this seam, or every tool fails closed.
+// cannot be one (empty email, non-finite sessionVersion, or an empty
+// userId outside the stateless-admin shape principal.ts names).
 export function configurator(deps: Deps): ConfigureServer {
   return async (ctx, principal, server) => {
     const checked = wellFormedPrincipal(principal);
     if (checked === null) {
       return;
     }
-    const serviceCtx: ServiceContext = { signal: ctx, principal: checked };
+    const serviceCtx: ServiceContext = { ...ctx, principal: checked };
     const canUse = memoizeVisibility(deps.canUseSomewhere);
     for (const registration of registrations()) {
       if (registration.access !== null) {
@@ -424,6 +423,18 @@ export function memoizeVisibility(
 // requires the field; Go omits an empty title (omitempty) and the
 // transport's tool entry does the same, so the wire bytes agree.
 
+// serviceContextOf is the ctx a tool handler runs with: the
+// transport's ServiceContext (signal, audit request meta, waitUntil)
+// with the principal replaced by the shape-checked stamp from the
+// request. A malformed stamp audits as no actor, never as the
+// unchecked identity the transport carried.
+function serviceContextOf(
+  ctx: ServiceContext,
+  req: McpToolRequest,
+): ServiceContext {
+  return { ...ctx, principal: principalFromRequest(req) };
+}
+
 export type ToolHandler<In, Out> = (
   ctx: ServiceContext,
   req: McpToolRequest,
@@ -460,7 +471,7 @@ export function toolHandler<In, Out>(
         }
         throw err;
       }
-      const output = await handler({ signal: ctx }, req, input);
+      const output = await handler(serviceContextOf(ctx, req), req, input);
       return toolSuccessResult(outputSchema, marshalOutput(output));
     } catch (err) {
       return toolErrorResult(req.params.name, err);
@@ -478,7 +489,7 @@ export function noInputToolHandler<Out>(
   return async (ctx, req) => {
     try {
       validateToolArguments(inputSchema, req.params.arguments ?? {});
-      const output = await handler({ signal: ctx }, req);
+      const output = await handler(serviceContextOf(ctx, req), req);
       return toolSuccessResult(outputSchema, marshalOutput(output));
     } catch (err) {
       return toolErrorResult(req.params.name, err);

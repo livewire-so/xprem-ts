@@ -1,12 +1,8 @@
 // Port of internal/middleware/app_middleware.go.
-//
-// TODO(port): services.AppRepository is the services shard, not yet landed.
-// The interface below is the one method this file calls, with the Go shape
-// (context -> scope signal, error -> throw); integration replaces it with
-// the mirrored services interface.
 
 import { validateAppId } from "../../config/apps.ts";
 import type { AppConfig } from "../../config/apps.ts";
+import type { AppRepository } from "../services/app_service.ts";
 import {
   renderError,
   withScope,
@@ -14,10 +10,6 @@ import {
   type MiddlewareFunc,
   type RequestScope,
 } from "./http.ts";
-
-export interface AppRepository {
-  getAppById(signal: AbortSignal, id: string): Promise<AppConfig>;
-}
 
 // AppResolverMiddleware extracts APP_ID from the path vars, short-circuits a
 // malformed or unregistered id with a 4xx, and hands the loaded app to the

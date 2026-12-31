@@ -8,9 +8,9 @@ import { clientIp } from "../helpers/client_ip.ts";
 import {
   renderCliAuthError,
   renderError,
-  type CliCredential,
   type RequestScope,
 } from "../middleware/http.ts";
+import type { CliCredential } from "../services/request_context.ts";
 import type { Action, CliAccessPolicy } from "./access_app.ts";
 
 // authorizeCliRequest runs the enterprise access decision for a CLI request,

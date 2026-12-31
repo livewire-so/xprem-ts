@@ -1,17 +1,8 @@
 // Port of internal/oauth/service.go.
-//
-// Pending seam: DashboardPrincipal, RefreshTokenRepository,
-// errAuthUnavailable and errSessionRevoked are services-package
-// declarations (dashboard_auth_service.go) whose shard has not landed
-// in this base. They are declared here with Go's exact shapes and
-// messages so this package compiles and is judged on its own; at
-// integration they move to internal/services/dashboard_auth_service.ts
-// and these copies are deleted, preserving sentinel identity — two
-// same-named sentinels must never coexist (PORTING.md section 5).
 
 import { getEnv } from "../../config/config.ts";
 import { errorf } from "../gostd/fmt.ts";
-import { parseUrl, type Url } from "../gostd/net_url.ts";
+import { parseUrl, urlHostname, type Url } from "../gostd/net_url.ts";
 import { byteLength, trimSpace } from "../gostd/strings.ts";
 import { newUuidString } from "../repository/pgtypes.ts";
 import {
@@ -22,12 +13,8 @@ import type {
   InsertOAuthAuthorizationCodeParameters,
   OAuthAuthorizationCode,
 } from "../repository/oauth_code_postgres.ts";
-import type {
-  InsertRefreshTokenParameters,
-  RefreshToken,
-  RotateRefreshTokenParameters,
-} from "../repository/refresh_token_postgres.ts";
 import type { User } from "../repository/user_postgres.ts";
+import type { RefreshTokenRepository } from "../services/dashboard_auth_service.ts";
 import { systemClock, type Clock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
 
@@ -49,55 +36,6 @@ export const errInvalidClientMetadata = new PortError(
   { code: "ErrInvalidClientMetadata" },
 );
 
-// Pending seam (services.ErrAuthUnavailable): marks login/refresh
-// failures caused by the account store being unreachable.
-export const errAuthUnavailable = new PortError(
-  "could not verify the account against the database",
-  { code: "ErrAuthUnavailable" },
-);
-
-// Pending seam (services.ErrSessionRevoked): a syntactically valid
-// token no longer matches the account behind it.
-export const errSessionRevoked = new PortError(
-  "this session is no longer valid: sign in again",
-  { code: "ErrSessionRevoked" },
-);
-
-// Pending seam (services.DashboardPrincipal): who is behind a
-// validated dashboard session. userId is empty in stateless mode.
-export class DashboardPrincipal {
-  userId = "";
-  email = "";
-  isAdmin = false;
-  // sessionVersion is always 0 in stateless mode, which has no users
-  // table to bump. Go int32.
-  sessionVersion = 0;
-
-  constructor(init?: Partial<DashboardPrincipal>) {
-    Object.assign(this, init);
-  }
-}
-
-// PrincipalContext is the request-context object the auth middleware
-// stamps (services.PrincipalFromContext / WithPrincipal): the
-// principal, the caller's cancellation signal, and the entry-point
-// values handlers read (peer address, env lookup). Missing principal
-// is null, never a zero principal — consent fails closed on it.
-export interface PrincipalContext {
-  principal: DashboardPrincipal | null;
-  signal: AbortSignal;
-  peerAddress?: string | null;
-  rawTarget?: string | null;
-  httpVersion?: string | null;
-  getenv?: (key: string) => string;
-}
-
-export function principalFromContext(
-  ctx: PrincipalContext,
-): DashboardPrincipal | null {
-  return ctx.principal;
-}
-
 export interface ClientRepository {
   insertOAuthClient(
     ctx: AbortSignal,
@@ -117,26 +55,6 @@ export interface CodeRepository {
     id: string,
   ): Promise<OAuthAuthorizationCode>;
   deleteExpiredOAuthAuthorizationCodes(ctx: AbortSignal): Promise<void>;
-}
-
-// Pending seam (services.RefreshTokenRepository): the refresh-token
-// rotation ledger. replayGrace is a time.Duration, bigint nanoseconds.
-export interface RefreshTokenRepository {
-  insertRefreshToken(
-    ctx: AbortSignal,
-    params: InsertRefreshTokenParameters,
-  ): Promise<void>;
-  rotateRefreshToken(
-    ctx: AbortSignal,
-    params: RotateRefreshTokenParameters,
-  ): Promise<RefreshToken>;
-  getRefreshToken(
-    ctx: AbortSignal,
-    id: string,
-    replayGrace: bigint,
-  ): Promise<RefreshToken>;
-  deleteRefreshTokenFamily(ctx: AbortSignal, familyId: string): Promise<void>;
-  deleteExpiredRefreshTokens(ctx: AbortSignal, userId: string): Promise<void>;
 }
 
 // UserRepository is the slice of the users table the token flows need.
@@ -327,27 +245,13 @@ export function validateRedirectUri(raw: string): void {
       raw,
     );
   }
-  if (u.scheme === "http" && !isLoopbackHost(hostname(u.host))) {
+  if (u.scheme === "http" && !isLoopbackHost(urlHostname(u.host))) {
     throw errorf(
       "%w: redirect_uri %q uses http on a non-loopback host",
       errInvalidClientMetadata,
       raw,
     );
   }
-}
-
-// hostname is url.URL.Hostname: the host without its port, IPv6
-// brackets stripped.
-export function hostname(host: string): string {
-  if (host.startsWith("[")) {
-    const end = host.indexOf("]");
-    return end === -1 ? host : host.slice(1, end);
-  }
-  const colon = host.lastIndexOf(":");
-  if (colon !== -1 && /^\d*$/.test(host.slice(colon + 1))) {
-    return host.slice(0, colon);
-  }
-  return host;
 }
 
 function isLoopbackHost(host: string): boolean {
