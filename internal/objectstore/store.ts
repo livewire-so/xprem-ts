@@ -37,9 +37,82 @@ import { S3Store, type AwsCredentials, type S3Client } from "./s3.ts";
 // (PORTING.md section 8; zeroTime when the backend reports none).
 // TODO(port): move to internal/types/types.ts when that file ports;
 // the shape is frozen here so callers do not fork it (D-22 seam rule)
+//
+// Close contract (Go's io.ReadCloser): the caller owns the file and
+// must call close() exactly as Go callers defer Reader.Close() —
+// after reading to EOF, after abandoning the stream unread, and on
+// every error path in between. close() is idempotent: repeated
+// calls return the same outcome and never throw a second, different
+// error. For cloud/local streams close() cancels the underlying
+// body/descriptor, so an unread object does not pin a connection or
+// file handle. If the caller locked reader with getReader(), the
+// lock holder cancels that reader instead; close() after EOF (or
+// after that cancel) still resolves.
 export interface BucketFile {
   reader: ReadableStream<Uint8Array>;
   createdAt: bigint;
+  close(): Promise<void>;
+}
+
+// bucketFile builds a BucketFile whose close() runs closeOnce at
+// most once, defaulting to cancelling the body stream. Package-
+// internal in spirit; exported for the driver files.
+export function bucketFile(
+  reader: ReadableStream<Uint8Array>,
+  createdAt: bigint,
+  closeOnce?: () => Promise<void>,
+): BucketFile {
+  let closing: Promise<void> | null = null;
+  return {
+    reader,
+    createdAt,
+    close(): Promise<void> {
+      closing ??= (async () => {
+        if (closeOnce !== undefined) {
+          await closeOnce();
+        } else {
+          await reader.cancel();
+        }
+      })();
+      return closing;
+    },
+  };
+}
+
+// cancelBodyQuietly cancels a put body the store took ownership of
+// but will not (fully) consume, swallowing cancel errors so the
+// original failure is the one that surfaces. A locked stream (a
+// seam reader still holding it) rejects cancel; the seam contract
+// requires that reader's owner to cancel it, this is the backstop.
+export async function cancelBodyQuietly(
+  body: ReadableStream<Uint8Array>,
+): Promise<void> {
+  try {
+    await body.cancel();
+  } catch {
+    // The original error wins.
+  }
+}
+
+// nextPaginationToken is the list-loop guard every driver shares:
+// an empty token means exhausted (the SDK paginators' More() /
+// HasMorePages() answer for ""), and a token the seam already
+// returned once is a contract violation that would otherwise loop
+// forever re-listing (and, under deletePrefix, re-deleting) the
+// same page. It fails closed instead.
+export function nextPaginationToken(
+  seen: Set<string>,
+  token: string | null,
+  label: string,
+): string | null {
+  if (token === null || token === "") {
+    return null;
+  }
+  if (seen.has(token)) {
+    throw new PortError(`${label}: pagination token repeated`);
+  }
+  seen.add(token);
+  return token;
 }
 
 // Store is one bucket, container or directory. Keys are
@@ -50,8 +123,19 @@ export interface BucketFile {
 // nil slice (no keys found on a backend that distinguishes it).
 export interface Store {
   exists(ctx: AbortSignal, key: string): Promise<boolean>;
-  // get returns null when the key does not exist (Go nil, nil).
+  // get returns null when the key does not exist (Go nil, nil). A
+  // non-null file is caller-owned: close() it (see BucketFile).
   get(ctx: AbortSignal, key: string): Promise<BucketFile | null>;
+  // put takes ownership of body in every outcome. Atomicity
+  // contract: a failed or cancelled put never leaves a partial or
+  // truncated object visible at key — the previous object (if any)
+  // stays intact, otherwise the key stays absent — and the body is
+  // cancelled so its producer stops. A successful put replaces the
+  // object atomically; readers never observe a half-written value.
+  // Every driver and every data-plane seam below it must uphold
+  // this (temp-file-plus-rename locally, single-part/commit-at-end
+  // uploads in the cloud seams); the staged-upload -> hash-verify
+  // -> CAS promote flow depends on it.
   put(
     ctx: AbortSignal,
     key: string,
@@ -87,8 +171,15 @@ export class UploadRequest {
 // requirePrefix refuses the empty prefix, which names every object of
 // the store. Package-internal in Go; exported here only because the
 // driver files are separate modules.
+//
+// Recorded fail-closed divergence: Go's requirePrefix lets "." and
+// "./" through, and the local driver's RemoveAll(filepath.Join(root,
+// ".")) then deletes the whole store — the exact outcome the guard
+// exists to prevent, inherited from Go. The port refuses "." and
+// "./" with the same message on every driver, so a prefix that
+// cleans to the store root can never name every object.
 export function requirePrefix(prefix: string): void {
-  if (prefix === "" || prefix === "/") {
+  if (prefix === "" || prefix === "/" || prefix === "." || prefix === "./") {
     throw new PortError("refusing to delete every object of the store");
   }
 }
@@ -115,11 +206,15 @@ export interface ObjectStoreDeps {
   gcsClient?: GcsClient;
   azureClient?: AzureClient;
   // Working directory for filepath.Abs in sameLocation; mirrored
-  // code cannot read it. Absent: relative locations compare as
-  // written, Go's Abs-error branch.
+  // code cannot read it. Absent: relative locations still compare
+  // filepathClean-normalized (./data, data/ and data/../data are
+  // the same dedicated-store location), so an unwired cwd cannot
+  // smuggle the updates directory past openDedicated by spelling.
   cwd?: () => string;
   // DeletePrefix fan-out limit (Go runtime.NumCPU, PORTING.md
-  // section 6: a platform-provided value). Default 8.
+  // section 6: a platform-provided value). Default 8; a NaN or
+  // non-finite value also falls back to 8 rather than unbounding
+  // the fan-out.
   concurrencyLimit?: number;
   // Azure copy poll sleep; setTimeout by default. Must reject when
   // the signal aborts.
@@ -130,6 +225,8 @@ export interface ObjectStoreDeps {
   // chain finds nothing.
   awsCredentialsProvider?: () => Promise<AwsCredentials | null>;
   // GCS signing credentials beyond GOOGLE_APPLICATION_CREDENTIALS_B64.
+  // An empty clientEmail or privateKey is refused, exactly as the
+  // env-loaded credentials are.
   gcsCredentials?: { clientEmail: string; privateKey: string };
 }
 
@@ -294,7 +391,12 @@ function sameLocation(mode: Mode, a: string, b: string): boolean {
   const absA = filepathAbs(a);
   const absB = filepathAbs(b);
   if (absA === null || absB === null) {
-    return a === b;
+    // No cwd seam to absolutize against: filepathClean still
+    // collapses ./data, data/ and data/../data onto data, so the
+    // dedicated-store refusal cannot be dodged by respelling the
+    // updates directory. An absolute path never clean-equals a
+    // relative one; that pairing needs the cwd seam to resolve.
+    return filepathClean(a) === filepathClean(b);
   }
   return absA === absB;
 }

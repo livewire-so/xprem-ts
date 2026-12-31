@@ -299,3 +299,150 @@ test("s3 store without a bucket name refuses before the seam", async () => {
     /s3 store: bucket name not set/,
   );
 });
+
+test("presignS3Url fail-closed validation table", () => {
+  const base = {
+    method: "GET" as const,
+    bucket: "test-bucket",
+    key: "x/y.js",
+    expiresSeconds: 900,
+    region: "us-east-1",
+    baseEndpoint: "",
+    usePathStyle: false,
+    credentials,
+    nowNs: fixedNs,
+  };
+  for (const region of ["", "US-EAST-1", "us east 1", "us/east", "-us-east-1", "us-east-1-", "us_east_1"]) {
+    assert.throws(
+      () => presignS3Url({ ...base, region, baseEndpoint: "https://s3.example.com" }),
+      /region is not set or invalid/,
+      region,
+    );
+  }
+  assert.throws(() => presignS3Url({ ...base, key: "" }), /input member Key must not be empty/);
+  assert.throws(() => presignS3Url({ ...base, bucket: "" }), /input member Bucket must not be empty/);
+  for (const expiresSeconds of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => presignS3Url({ ...base, expiresSeconds }),
+      /expires must not be negative/,
+      String(expiresSeconds),
+    );
+  }
+  assert.ok(presignS3Url({ ...base, expiresSeconds: 0 }).includes("X-Amz-Expires=900"));
+  for (const baseEndpoint of [
+    "s3.example.com",
+    "https://s3.example.com?x=1",
+    "https://s3.example.com?",
+    "https://s3.example.com#frag",
+    "https://user:pass@s3.example.com",
+    "ftp://s3.example.com",
+    "https://",
+  ]) {
+    assert.throws(
+      () => presignS3Url({ ...base, baseEndpoint }),
+      /invalid base endpoint/,
+      baseEndpoint,
+    );
+  }
+});
+
+test("presignS3Url IP endpoints sign path-style; endpoint prefix escaping is preserved", () => {
+  const base = {
+    method: "GET" as const,
+    bucket: "test-bucket",
+    key: "x/y.js",
+    expiresSeconds: 900,
+    region: "us-east-1",
+    usePathStyle: false,
+    credentials,
+    nowNs: fixedNs,
+  };
+  assert.ok(
+    presignS3Url({ ...base, baseEndpoint: "http://127.0.0.1:9000" }).startsWith(
+      "http://127.0.0.1:9000/test-bucket/x/y.js?",
+    ),
+  );
+  assert.ok(
+    presignS3Url({ ...base, baseEndpoint: "http://[::1]:9000" }).startsWith(
+      "http://[::1]:9000/test-bucket/x/y.js?",
+    ),
+  );
+  assert.ok(
+    presignS3Url({ ...base, baseEndpoint: "https://s3.example.com/my%20prefix" }).startsWith(
+      "https://test-bucket.s3.example.com/my%20prefix/x/y.js?",
+    ),
+  );
+  assert.ok(
+    presignS3Url({ ...base, baseEndpoint: "https://s3.example.com/my prefix" }).startsWith(
+      "https://test-bucket.s3.example.com/my%20prefix/x/y.js?",
+    ),
+  );
+});
+
+test("s3 list pagination guard, put body cancel, BucketFile close contract", async () => {
+  setupEnv();
+  initObjectStore({
+    s3Client: fakeClient({
+      listObjectsV2: async (): Promise<S3ListPage> => ({
+        keys: ["app/a"],
+        commonPrefixes: [],
+        nextContinuationToken: "t1",
+      }),
+    }),
+  });
+  await assert.rejects(
+    new S3Store({ bucket: "b" }).list(ctx, "app/"),
+    /ListObjectsV2 error: pagination token repeated/,
+  );
+  initObjectStore({
+    s3Client: fakeClient({
+      listObjectsV2: async (): Promise<S3ListPage> => ({
+        keys: ["app/a"],
+        commonPrefixes: [],
+        nextContinuationToken: "",
+      }),
+    }),
+  });
+  assert.deepEqual(await new S3Store({ bucket: "b" }).list(ctx, "app/"), ["app/a"]);
+
+  let putCancelled = false;
+  const putBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("x"));
+    },
+    cancel() {
+      putCancelled = true;
+    },
+  });
+  initObjectStore({
+    s3Client: fakeClient({
+      putObject: async () => {
+        throw new PortError("seam refused");
+      },
+    }),
+  });
+  await assert.rejects(new S3Store({ bucket: "b" }).put(ctx, "k", putBody), /PutObject error: seam refused/);
+  assert.equal(putCancelled, true);
+
+  let getCancelled = false;
+  initObjectStore({
+    s3Client: fakeClient({
+      getObject: async () => ({
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("data"));
+          },
+          cancel() {
+            getCancelled = true;
+          },
+        }),
+        lastModifiedNs: 0n,
+      }),
+    }),
+  });
+  const file = await new S3Store({ bucket: "b" }).get(ctx, "k");
+  assert.notEqual(file, null);
+  await file?.close();
+  await file?.close();
+  assert.equal(getCancelled, true);
+});

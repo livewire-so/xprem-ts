@@ -139,6 +139,9 @@ export interface CdnDeps {
   // (providers/aws FetchSecret): "" when unreadable, never a key.
   fetchSecret?: (secretName: string) => string;
   // PEM file read for PRIVATE_CLOUDFRONT_KEY_PATH; "" on failure.
+  // Absent while a PEM path is the selected key source, CloudFront
+  // stays selected and signing fails explicitly naming the unwired
+  // seam — it never silently falls back to another CDN mode.
   readPemFile?: (path: string) => string;
 }
 

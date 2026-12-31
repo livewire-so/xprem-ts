@@ -8,7 +8,7 @@ import { getEnv } from "../../config/config.ts";
 import { parseRSAPrivateKeyPEM } from "../crypto/crypto.ts";
 import { bytesToHex, sha256 } from "../gostd/crypto_sha256.ts";
 import { base64StdDecode } from "../gostd/encoding_base64.ts";
-import { jsonUnmarshal } from "../gostd/encoding_json.ts";
+import { jsonDecode, type JsonField } from "../gostd/encoding_json.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { queryEscape } from "../gostd/net_url.ts";
 import { trimPrefix, trimSuffix, utf8Bytes } from "../gostd/strings.ts";
@@ -16,6 +16,9 @@ import { zeroTime } from "../gostd/time.ts";
 import { PortError, errorsIs } from "../types/errors.ts";
 import {
   UploadRequest,
+  bucketFile,
+  cancelBodyQuietly,
+  nextPaginationToken,
   objectStoreClock,
   objectStoreDeps,
   requirePrefix,
@@ -32,9 +35,18 @@ export const errObjectNotExist = new PortError(
 
 export interface GcsWriter {
   write(chunk: Uint8Array): Promise<void>;
-  // Close commits the object; after a failed copy the store still
-  // closes (discarding the error) exactly as Go does.
+  // Close commits the object atomically: the full object becomes
+  // visible at the key, or — when close rejects — no partial
+  // object does.
   close(): Promise<void>;
+  // Abort discards everything written so far without committing:
+  // after a failed copy the store aborts instead of closing, so a
+  // truncated object never becomes visible at the key. (Go closes
+  // the writer on copy error, which commits the partial object;
+  // refusing that partial-object outcome is a recorded fail-closed
+  // divergence.) Abort is idempotent and its error is discarded
+  // by the store in favor of the original copy error.
+  abort(): Promise<void>;
 }
 
 export interface GcsListPage {
@@ -46,6 +58,12 @@ export interface GcsListPage {
 
 // GcsClient is the cloud.google.com/go/storage surface gcs.go uses,
 // scoped to one bucket per call. It must honor the AbortSignal.
+//
+// Seam contracts: a writer commits only on close() and discards on
+// abort() (see GcsWriter), so put is atomic and never leaves a
+// partial object; newReader's stream is caller-owned through
+// BucketFile.close(), which cancels it; list pages return a null
+// or empty page token exactly when exhausted and never repeat one.
 export interface GcsClient {
   attrs(
     ctx: AbortSignal,
@@ -129,7 +147,7 @@ export class GcsStore implements Store {
     } catch {
       // Discarded, as in Go.
     }
-    return { reader, createdAt };
+    return bucketFile(reader, createdAt);
   }
 
   async put(
@@ -137,10 +155,16 @@ export class GcsStore implements Store {
     key: string,
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
-    const bucketHandle = this.handle();
-    const writer = bucketHandle.newWriter(ctx, this.bucket, key);
+    let writer: GcsWriter;
     try {
-      const reader = body.getReader();
+      writer = this.handle().newWriter(ctx, this.bucket, key);
+    } catch (err) {
+      await cancelBodyQuietly(body);
+      throw err;
+    }
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    try {
+      reader = body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) {
@@ -149,7 +173,15 @@ export class GcsStore implements Store {
         await writer.write(value);
       }
     } catch (err) {
-      await writer.close().catch(() => undefined);
+      // Abort, never close: closing would commit the partial
+      // object. The body reader is cancelled so its producer
+      // stops; both cleanup errors yield to the original error.
+      if (reader !== null) {
+        await reader.cancel().catch(() => undefined);
+      } else {
+        await cancelBodyQuietly(body);
+      }
+      await writer.abort().catch(() => undefined);
       throw err;
     }
     await writer.close();
@@ -161,7 +193,11 @@ export class GcsStore implements Store {
       await bucketHandle.deleteObject(ctx, this.bucket, key);
     } catch (err) {
       if (!errorsIs(err, errObjectNotExist)) {
-        throw errorf("delete %s: %w", key, err);
+        throw errorf(
+          "delete %s: %w",
+          key,
+          err ?? new PortError("delete failed with a null error"),
+        );
       }
     }
   }
@@ -187,6 +223,7 @@ export class GcsStore implements Store {
     const bucketHandle = this.handle();
     let keys: string[] | null = null;
     let token: string | null = null;
+    const seenTokens = new Set<string>();
     for (;;) {
       let page: GcsListPage;
       try {
@@ -202,10 +239,14 @@ export class GcsStore implements Store {
       }
       for (const item of page.items) {
         if (item.name !== "") {
-          keys = [...(keys ?? []), item.name];
+          (keys ??= []).push(item.name);
         }
       }
-      token = page.nextPageToken;
+      token = nextPaginationToken(
+        seenTokens,
+        page.nextPageToken,
+        "list objects",
+      );
       if (token === null) {
         return keys;
       }
@@ -219,6 +260,7 @@ export class GcsStore implements Store {
     const bucketHandle = this.handle();
     let names: string[] | null = null;
     let token: string | null = null;
+    const seenTokens = new Set<string>();
     for (;;) {
       let page: GcsListPage;
       try {
@@ -234,13 +276,16 @@ export class GcsStore implements Store {
       }
       for (const item of page.items) {
         if (item.prefix !== "") {
-          names = [
-            ...(names ?? []),
+          (names ??= []).push(
             trimSuffix(trimPrefix(item.prefix, prefix), "/"),
-          ];
+          );
         }
       }
-      token = page.nextPageToken;
+      token = nextPaginationToken(
+        seenTokens,
+        page.nextPageToken,
+        "list prefixes",
+      );
       if (token === null) {
         return names;
       }
@@ -277,7 +322,14 @@ export async function deleteKeysWithLimit(
   keys: string[],
   deleteOne: (ctx: AbortSignal, key: string) => Promise<void>,
 ): Promise<void> {
-  const limit = Math.max(1, Math.trunc(objectStoreDeps().concurrencyLimit ?? 8));
+  // A NaN or non-finite limit must not unbound the fan-out
+  // (running >= NaN is always false): it falls back to the
+  // documented default, as an absent limit does.
+  const configuredLimit = objectStoreDeps().concurrencyLimit;
+  const limit =
+    configuredLimit === undefined || !Number.isFinite(configuredLimit)
+      ? 8
+      : Math.max(1, Math.trunc(configuredLimit));
   const derived = new AbortController();
   const onAbort = (): void => derived.abort(ctx.reason);
   if (ctx.aborted) {
@@ -285,7 +337,11 @@ export async function deleteKeysWithLimit(
   } else {
     ctx.addEventListener("abort", onAbort, { once: true });
   }
-  let firstError: unknown = null;
+  // Boxed so a deleteOne that throws null/undefined (a seam
+  // contract violation Go's error return cannot express) still
+  // counts as the first error: it cancels siblings and surfaces,
+  // wrapped, instead of being swallowed as success.
+  const firstError: { current: { error: unknown } | null } = { current: null };
   let running = 0;
   const waiters: (() => void)[] = [];
   const tasks: Promise<void>[] = [];
@@ -294,9 +350,13 @@ export async function deleteKeysWithLimit(
     try {
       await deleteOne(derived.signal, key);
     } catch (err) {
-      if (firstError === null) {
-        firstError = err;
-        derived.abort(err);
+      if (firstError.current === null) {
+        const error =
+          err === null || err === undefined
+            ? new PortError("delete failed with a null error")
+            : err;
+        firstError.current = { error };
+        derived.abort(error);
       }
     } finally {
       running--;
@@ -318,8 +378,8 @@ export async function deleteKeysWithLimit(
   } finally {
     ctx.removeEventListener("abort", onAbort);
   }
-  if (firstError !== null) {
-    throw firstError;
+  if (firstError.current !== null) {
+    throw firstError.current.error;
   }
 }
 
@@ -328,11 +388,41 @@ interface GoogleCreds {
   privateKey: string;
 }
 
+// The providers/gcp googleCreds struct shape, decoded with the
+// gostd struct reader so a non-string client_email/private_key (or
+// a non-object document) is Go's json type error — "json: cannot
+// unmarshal number into Go struct field googleCreds.client_email
+// of type string" — not a silent empty credential. Field names are
+// the JSON tags; case-insensitive key fallback and duplicate-key
+// last-wins come from the decoder, as in Go.
+interface GoogleCredsJson {
+  client_email: string;
+  private_key: string;
+}
+
+const googleCredsFields: JsonField<GoogleCredsJson>[] = [
+  {
+    name: "client_email",
+    decode: (d, t) => {
+      t.client_email = d.readString(t.client_email);
+    },
+  },
+  {
+    name: "private_key",
+    decode: (d, t) => {
+      t.private_key = d.readString(t.private_key);
+    },
+  },
+];
+
 // loadGoogleCreds mirrors providers/gcp: the service-account JSON
 // arrives base64-encoded in GOOGLE_APPLICATION_CREDENTIALS_B64.
 function loadGoogleCreds(): GoogleCreds {
   const injected = objectStoreDeps().gcsCredentials;
   if (injected !== undefined) {
+    if (injected.clientEmail === "" || injected.privateKey === "") {
+      throw new PortError("credentials missing client_email or private_key");
+    }
     return injected;
   }
   const b64Creds = getEnv("GOOGLE_APPLICATION_CREDENTIALS_B64");
@@ -345,24 +435,19 @@ function loadGoogleCreds(): GoogleCreds {
   } catch (err) {
     throw errorf("failed to decode GOOGLE_APPLICATION_CREDENTIALS_B64: %w", err);
   }
-  let parsed: unknown;
+  const target: GoogleCredsJson = { client_email: "", private_key: "" };
+  let parsed: GoogleCredsJson;
   try {
-    parsed = jsonUnmarshal(creds);
+    parsed = jsonDecode(creds, (d) =>
+      d.readStruct(target, "googleCreds", "gcp.googleCreds", googleCredsFields),
+    );
   } catch (err) {
     throw errorf("parse GOOGLE_APPLICATION_CREDENTIALS: %w", err);
   }
-  const record =
-    typeof parsed === "object" && parsed !== null
-      ? (parsed as Record<string, unknown>)
-      : {};
-  const clientEmail =
-    typeof record["client_email"] === "string" ? record["client_email"] : "";
-  const privateKey =
-    typeof record["private_key"] === "string" ? record["private_key"] : "";
-  if (clientEmail === "" || privateKey === "") {
+  if (parsed.client_email === "" || parsed.private_key === "") {
     throw new PortError("credentials missing client_email or private_key");
   }
-  return { clientEmail, privateKey };
+  return { clientEmail: parsed.client_email, privateKey: parsed.private_key };
 }
 
 // pathEncodeV4 is storage's segment QueryEscape with + folded to
@@ -396,15 +481,32 @@ export async function signedUrl(
   expiresNs: bigint,
 ): Promise<string> {
   const creds = loadGoogleCreds();
+  // storage.SignedURL's validateBucketName, before option
+  // validation: an empty, slash-bearing or dot bucket is refused
+  // with the SDK's own messages. An empty key is not refused — it
+  // signs the bucket itself (canonical path "/<bucket>", below).
+  if (bucket === "") {
+    throw new PortError("storage: bucket must be non-empty");
+  }
+  if (bucket.includes("/")) {
+    throw new PortError("storage: bucket must not contain '/'");
+  }
+  if (bucket === "." || bucket === "..") {
+    throw new PortError(`storage: bucket name "${bucket}" is not valid`);
+  }
   const upperMethod = method.toUpperCase();
   if (!["DELETE", "GET", "HEAD", "POST", "PUT"].includes(upperMethod)) {
     throw new PortError(
       "storage: HTTP method should be one of [DELETE GET HEAD POST PUT]",
     );
   }
-  // Go rejects an expiry at or past seven days (plus a second of
-  // slack) from now.
-  if (expiresNs >= 604_801n * 1_000_000_000n) {
+  // Go rejects an expiry at or past now+604801s (seven days plus a
+  // second of slack), where its "now" is read after the caller
+  // computed Expires — so a duration of exactly 604801s still
+  // passes there. The injected clock reads one instant for both,
+  // so the boundary is inclusive here: 604801s passes, anything
+  // past it is refused.
+  if (expiresNs > 604_801n * 1_000_000_000n) {
     throw new PortError("storage: expires must be within seven days from now");
   }
   const nowNs = objectStoreClock().nowWallNs();
@@ -416,7 +518,18 @@ export async function signedUrl(
   const headersWithValue = ["host:storage.googleapis.com"];
   if (contentType !== "") {
     headerNames.push("content-type");
-    headersWithValue.push("content-type:" + contentType);
+    // Go folds canonical header whitespace with
+    // strings.Join(strings.Fields(header), " "): runs of spaces,
+    // tabs or newlines inside the content type collapse to one
+    // space (and a leading run leaves "content-type: <value>").
+    // Signing the raw value would diverge from the canonical
+    // request GCS rebuilds.
+    headersWithValue.push(
+      ("content-type:" + contentType)
+        .split(/\s+/)
+        .filter((field) => field !== "")
+        .join(" "),
+    );
   }
   headerNames.sort();
   headersWithValue.sort();
@@ -440,9 +553,13 @@ export async function signedUrl(
       .join("&");
   const canonicalQuery = encodeQuery(query);
 
+  // pathStyle.path: the bucket alone for an empty key (no
+  // trailing slash), bucket/key otherwise — the canonical URI
+  // and the returned URL carry the same encoded path.
+  const encodedPath = pathEncodeV4(key === "" ? bucket : bucket + "/" + key);
   const canonicalRequest = [
     upperMethod,
-    `/${pathEncodeV4(bucket + "/" + key)}`,
+    `/${encodedPath}`,
     canonicalQuery,
     headersWithValue.join("\n"),
     "",
@@ -468,6 +585,6 @@ export async function signedUrl(
     ...query,
     ["X-Goog-Signature", bytesToHex(signature)],
   ]);
-  return `https://storage.googleapis.com/${pathEncodeV4(bucket + "/" + key)}?${finalQuery}`;
+  return `https://storage.googleapis.com/${encodedPath}?${finalQuery}`;
 }
 

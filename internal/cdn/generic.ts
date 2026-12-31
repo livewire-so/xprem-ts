@@ -61,7 +61,10 @@ function escapedPath(url: Url): string {
 // slash on the last element survives, and query/fragment/userinfo
 // carry over. Elements are treated as escaped segments: "%2F" stays
 // an escaped slash while a literal space is encoded on output.
-// TODO(port): move to internal/gostd/net_url.ts (D-20 surface)
+// TODO(port): this lives in generic.ts only because the gostd
+// shard owns internal/gostd/net_url.ts; move joinPath there (the
+// D-20 surface, beside parseUrl/urlString) when that shard lands,
+// and import it here — do not grow a second copy meanwhile.
 export function joinPath(base: string, ...elem: string[]): string {
   const url = parseUrl(base);
   if (elem.length > 0) {

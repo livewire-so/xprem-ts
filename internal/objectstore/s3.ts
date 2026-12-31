@@ -16,6 +16,9 @@ import { trimPrefix, trimSuffix, utf8Bytes } from "../gostd/strings.ts";
 import { PortError, errorsAs } from "../types/errors.ts";
 import {
   UploadRequest,
+  bucketFile,
+  cancelBodyQuietly,
+  nextPaginationToken,
   objectStoreClock,
   objectStoreDeps,
   requirePrefix,
@@ -57,6 +60,14 @@ export interface S3DeleteError {
 // operations and must honor the AbortSignal; error text it throws
 // reaches logs wrapped by the messages below, so it should carry
 // the service error code and message.
+//
+// Seam contracts: putObject is atomic — a failed or cancelled put
+// leaves no partial object at the key (the previous object or its
+// absence stands) and cancels the body it did not consume;
+// getObject's body is caller-owned through BucketFile.close(),
+// which cancels it; listObjectsV2 returns a null or empty
+// continuation token exactly when the listing is exhausted and
+// never repeats a token it already returned.
 export interface S3Client {
   headObject(ctx: AbortSignal, bucket: string, key: string): Promise<void>;
   getObject(
@@ -203,6 +214,56 @@ function isVirtualHostableBucket(bucket: string): boolean {
   return /^[a-z0-9-]{3,63}$/.test(bucket);
 }
 
+// isIpEndpointHost reports whether the endpoint host is an IP
+// literal (127.0.0.1:9000, [::1]:9000): bucket.<ip> is not a DNS
+// name the SDK can virtual-host, so IP endpoints sign path style.
+function isIpEndpointHost(host: string): boolean {
+  if (host.startsWith("[")) {
+    return true;
+  }
+  const colon = host.lastIndexOf(":");
+  const name =
+    colon >= 0 && /^[0-9]+$/.test(host.slice(colon + 1))
+      ? host.slice(0, colon)
+      : host;
+  return /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(name);
+}
+
+// escapeEndpointPath re-encodes a decoded endpoint path the way
+// Go's URL.EscapedPath does (encodePath: sub-delims and :@ stay
+// literal, space becomes %20), so a configured prefix survives
+// signing byte-for-byte instead of leaking a literal space into
+// the canonical URI and the returned URL.
+function escapeEndpointPath(path: string): string {
+  let out = "";
+  const chars = Array.from(path);
+  for (let i = 0; i < chars.length; i++) {
+    // A valid configured escape (%20) is preserved byte-for-byte;
+    // everything else is re-encoded, so a literal space in the
+    // configured prefix cannot leak into the signed path either.
+    if (
+      chars[i] === "%" &&
+      /^[0-9A-Fa-f]{2}$/.test(chars.slice(i + 1, i + 3).join(""))
+    ) {
+      out += chars.slice(i, i + 3).join("");
+      i += 2;
+      continue;
+    }
+    for (const b of utf8Bytes(chars[i])) {
+      const ch = String.fromCharCode(b);
+      const literal =
+        (b >= 0x41 && b <= 0x5a) ||
+        (b >= 0x61 && b <= 0x7a) ||
+        (b >= 0x30 && b <= 0x39) ||
+        "-_.~!$&'()*+,;=:@/".includes(ch);
+      out += literal
+        ? ch
+        : "%" + b.toString(16).toUpperCase().padStart(2, "0");
+    }
+  }
+  return out;
+}
+
 function formatAmzDate(wallNs: bigint): string {
   // YYYYMMDDTHHMMSSZ from the bigint nanosecond scalar.
   const seconds = wallNs / 1_000_000_000n;
@@ -230,19 +291,77 @@ export interface PresignS3Options {
 // presignS3Url is the pure SigV4 query-string presign the SDK's
 // PresignGetObject/PresignPutObject produce: UNSIGNED-PAYLOAD, host
 // the only signed header, x-id naming the operation.
+//
+// Fail-closed validation: a missing or malformed region is refused
+// even when a custom endpoint is set (the credential scope still
+// names the region, so signing without one mints a URL no server
+// can verify), as are an empty bucket or key, incomplete
+// credentials, a negative expiry, and a base endpoint without an
+// http(s) scheme and host or carrying a query, fragment or
+// userinfo. An expiry of exactly 0 takes the SDK's 900-second
+// default, as PresignOptions.Expires does.
 export function presignS3Url(options: PresignS3Options): string {
   const { method, bucket, key, credentials } = options;
+  if (bucket === "") {
+    throw new PortError("input member Bucket must not be empty");
+  }
+  if (key === "") {
+    throw new PortError("input member Key must not be empty");
+  }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(options.region)) {
+    throw new PortError(
+      "s3 presign: region is not set or invalid (AWS_REGION)",
+    );
+  }
+  if (credentials.accessKeyId === "" || credentials.secretAccessKey === "") {
+    throw new PortError("s3 presign: credentials are incomplete");
+  }
+  if (!Number.isFinite(options.expiresSeconds) || options.expiresSeconds < 0) {
+    throw new PortError("s3 presign: expires must not be negative");
+  }
+  const expiresSeconds =
+    options.expiresSeconds === 0 ? 900 : Math.trunc(options.expiresSeconds);
   let scheme = "https";
   let endpointHost = `s3.${options.region}.amazonaws.com`;
   let endpointPath = "";
   if (options.baseEndpoint !== "") {
-    const endpoint = parseUrl(options.baseEndpoint);
-    scheme = endpoint.scheme === "" ? "https" : endpoint.scheme;
+    let endpoint: ReturnType<typeof parseUrl>;
+    try {
+      endpoint = parseUrl(options.baseEndpoint);
+    } catch {
+      throw new PortError(
+        "s3 presign: invalid base endpoint (AWS_BASE_ENDPOINT): an http(s) scheme and host are required and query, fragment and userinfo are not allowed",
+      );
+    }
+    if (
+      (endpoint.scheme !== "http" && endpoint.scheme !== "https") ||
+      endpoint.host === "" ||
+      endpoint.opaque !== "" ||
+      endpoint.user !== null ||
+      endpoint.rawQuery !== "" ||
+      endpoint.forceQuery ||
+      endpoint.fragment !== ""
+    ) {
+      // The endpoint value is not echoed: it may carry userinfo.
+      throw new PortError(
+        "s3 presign: invalid base endpoint (AWS_BASE_ENDPOINT): an http(s) scheme and host are required and query, fragment and userinfo are not allowed",
+      );
+    }
+    scheme = endpoint.scheme;
     endpointHost = endpoint.host;
-    endpointPath = trimSuffix(endpoint.path, "/");
+    // Keep the configured prefix's escaping (%20 stays %20); the
+    // decoded path alone would sign and return a literal space.
+    endpointPath = trimSuffix(
+      escapeEndpointPath(
+        endpoint.rawPath !== "" ? endpoint.rawPath : endpoint.path,
+      ),
+      "/",
+    );
   }
   const virtualHost =
-    !options.usePathStyle && isVirtualHostableBucket(bucket);
+    !options.usePathStyle &&
+    isVirtualHostableBucket(bucket) &&
+    !isIpEndpointHost(endpointHost);
   const host = virtualHost ? `${bucket}.${endpointHost}` : endpointHost;
   const path = virtualHost
     ? `${endpointPath}/${escapeKeyPath(key)}`
@@ -255,7 +374,7 @@ export function presignS3Url(options: PresignS3Options): string {
     ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
     ["X-Amz-Credential", `${credentials.accessKeyId}/${credentialScope}`],
     ["X-Amz-Date", amzDate],
-    ["X-Amz-Expires", String(Math.trunc(options.expiresSeconds))],
+    ["X-Amz-Expires", String(expiresSeconds)],
     ["X-Amz-SignedHeaders", "host"],
     ["x-id", method === "GET" ? "GetObject" : "PutObject"],
   ];
@@ -310,6 +429,9 @@ export async function presignS3ObjectUrl(
 ): Promise<string> {
   if (bucket === "") {
     throw new PortError("input member Bucket must not be empty");
+  }
+  if (key === "") {
+    throw new PortError("input member Key must not be empty");
   }
   const config = resolveS3Config();
   const credentials = await resolveCredentials(config);
@@ -375,7 +497,7 @@ export class S3Store implements Store {
       }
       throw errorf("GetObject error: %w", err);
     }
-    return { reader: resp.body, createdAt: resp.lastModifiedNs };
+    return bucketFile(resp.body, resp.lastModifiedNs);
   }
 
   async put(
@@ -383,10 +505,17 @@ export class S3Store implements Store {
     key: string,
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
-    const client = this.client();
+    let client: S3Client;
+    try {
+      client = this.client();
+    } catch (err) {
+      await cancelBodyQuietly(body);
+      throw err;
+    }
     try {
       await client.putObject(ctx, this.bucket, key, body);
     } catch (err) {
+      await cancelBodyQuietly(body);
       throw errorf("PutObject error: %w", err);
     }
   }
@@ -425,6 +554,7 @@ export class S3Store implements Store {
     const client = this.client();
     let keys: string[] | null = null;
     let token: string | null = null;
+    const seenTokens = new Set<string>();
     for (;;) {
       let page: S3ListPage;
       try {
@@ -433,9 +563,13 @@ export class S3Store implements Store {
         throw errorf("ListObjectsV2 error: %w", err);
       }
       for (const key of page.keys) {
-        keys = [...(keys ?? []), key];
+        (keys ??= []).push(key);
       }
-      token = page.nextContinuationToken;
+      token = nextPaginationToken(
+        seenTokens,
+        page.nextContinuationToken,
+        "ListObjectsV2 error",
+      );
       if (token === null) {
         return keys;
       }
@@ -449,6 +583,7 @@ export class S3Store implements Store {
     const client = this.client();
     let names: string[] | null = null;
     let token: string | null = null;
+    const seenTokens = new Set<string>();
     for (;;) {
       let page: S3ListPage;
       try {
@@ -463,12 +598,13 @@ export class S3Store implements Store {
         throw errorf("ListObjectsV2 error: %w", err);
       }
       for (const common of page.commonPrefixes) {
-        names = [
-          ...(names ?? []),
-          trimSuffix(trimPrefix(common, prefix), "/"),
-        ];
+        (names ??= []).push(trimSuffix(trimPrefix(common, prefix), "/"));
       }
-      token = page.nextContinuationToken;
+      token = nextPaginationToken(
+        seenTokens,
+        page.nextContinuationToken,
+        "ListObjectsV2 error",
+      );
       if (token === null) {
         return names;
       }

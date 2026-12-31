@@ -421,3 +421,41 @@ test("unsafe bucket key prefix panics like Go", async () => {
     /bucket key prefix must not contain '..' segments/,
   );
 });
+
+test("cloudfront local PEM path without a reader seam stays selected and fails explicitly", async () => {
+  for (const mode of ["local", ""]) {
+    clearCdnEnv(
+      s3CdnEnv({
+        CDN_BASE_URL: "https://cdn.example.com",
+        CLOUDFRONT_DOMAIN: "https://cloudfront.example.com",
+        CLOUDFRONT_KEY_PAIR_ID: "test",
+        PRIVATE_CLOUDFRONT_KEY_PATH: "/keys/cloudfront.pem",
+        KEYS_STORAGE_TYPE: mode,
+      }),
+    );
+    // No readPemFile wired by setupEnv: selection must not silently
+    // fall back to generic or s3-direct.
+    assert.ok(getCdn() instanceof CloudfrontCDN, mode);
+    assert.equal(resolvedType(), "cloudfront", mode);
+    await assert.rejects(
+      new CloudfrontCDN().computeRedirectionUrlForBlob("app-1", "hash"),
+      /CloudFront configuration is incomplete: PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM file reader seam is not wired/,
+    );
+  }
+});
+
+test("cloudfront EC key is refused fail-closed (recorded divergence from Go)", async () => {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+  clearCdnEnv({
+    CLOUDFRONT_DOMAIN: "cdn.example.com",
+    CLOUDFRONT_KEY_PAIR_ID: "KEYPAIR",
+    PRIVATE_CLOUDFRONT_KEY_B64: Buffer.from(pem).toString("base64"),
+    KEYS_STORAGE_TYPE: "environment",
+  });
+  await assert.rejects(
+    new CloudfrontCDN().computeRedirectionUrlForBlob("app-1", "hash"),
+    /error parsing private key: error parsing private key: .*key is not an RSA private key/,
+  );
+});

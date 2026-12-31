@@ -50,8 +50,9 @@ export class Prefixed implements Store {
 
   async deletePrefix(ctx: AbortSignal, prefix: string): Promise<void> {
     // The guard runs on the caller's prefix, before the store prefix
-    // is prepended: deleting "" behind a tenant prefix would name
-    // the whole tenant and must be refused just the same.
+    // is prepended: deleting "" (or "." / "./") behind a tenant
+    // prefix would name the whole tenant and must be refused just
+    // the same.
     requirePrefix(prefix);
     return this.inner.deletePrefix(ctx, this.prefix + prefix);
   }

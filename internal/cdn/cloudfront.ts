@@ -38,9 +38,11 @@ function getCloudfrontKeyPairId(): string {
 }
 
 let cloudfrontSourceMismatchLogged = false;
+let cloudfrontPemReaderUnwiredLogged = false;
 
 export function resetCloudfrontForTest(): void {
   cloudfrontSourceMismatchLogged = false;
+  cloudfrontPemReaderUnwiredLogged = false;
 }
 
 function warnCloudfrontSourceMismatch(
@@ -73,12 +75,58 @@ function decodeB64(b64: string): string {
   }
 }
 
+// localKeyPathSelected reports whether the env selection picks
+// PRIVATE_CLOUDFRONT_KEY_PATH as the key source: explicitly in
+// local mode, or by fallthrough order (secret, then b64, then
+// path) when KEYS_STORAGE_TYPE names no known mode.
+function localKeyPathSelected(): boolean {
+  const path = getEnv("PRIVATE_CLOUDFRONT_KEY_PATH");
+  if (path === "") {
+    return false;
+  }
+  const mode = getEnv("KEYS_STORAGE_TYPE");
+  if (mode === "local") {
+    return true;
+  }
+  if (mode === "aws-secrets-manager" || mode === "environment") {
+    return false;
+  }
+  return (
+    getEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID") === "" &&
+    getEnv("PRIVATE_CLOUDFRONT_KEY_B64") === ""
+  );
+}
+
+// pemReaderUnwired is the configured-but-unreadable local key: a
+// PEM path is selected but no readPemFile seam is wired to read
+// it. That must never silently fall through to another CDN mode
+// (the operator configured CloudFront; serving unsigned direct
+// URLs instead would mask the misconfiguration), so the key
+// counts as present for selection, a warning is logged once, and
+// signing fails with an explicit incomplete-configuration error
+// naming the unwired seam. A wired reader returning "" (missing
+// file) keeps Go's behavior: no key, CloudFront not selected.
+function pemReaderUnwired(): boolean {
+  if (!localKeyPathSelected() || cdnDeps().readPemFile !== undefined) {
+    return false;
+  }
+  if (!cloudfrontPemReaderUnwiredLogged) {
+    cloudfrontPemReaderUnwiredLogged = true;
+    configLogger().printf(
+      "%s",
+      "PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM file reader seam is not wired; CloudFront stays selected and signing will fail until it is wired",
+    );
+  }
+  return true;
+}
+
 // The default key source reproduces keyStore.GetPrivateCloudfrontKey
 // / HasPrivateCloudfrontKey env selection. The Secrets Manager and
 // PEM-file reads are seams: absent, they read as "" — which keeps
 // CloudFront selected-but-failing for a configured secret, exactly
 // as a denied secret does in Go, instead of silently falling
-// through to another CDN mode.
+// through to another CDN mode. The local PEM path follows the same
+// rule via pemReaderUnwired above.
 const defaultCloudfrontKeySource: CloudfrontKeySource = {
   getPrivateCloudfrontKey(): string {
     const secretId = getEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID");
@@ -97,6 +145,9 @@ const defaultCloudfrontKeySource: CloudfrontKeySource = {
         return decodeB64(b64);
       case "local":
         warnCloudfrontSourceMismatch(mode, path === "", secretId !== "" || b64 !== "");
+        if (path !== "") {
+          pemReaderUnwired();
+        }
         return path === "" ? "" : (cdnDeps().readPemFile?.(path) ?? "");
     }
     if (secretId !== "") {
@@ -106,6 +157,7 @@ const defaultCloudfrontKeySource: CloudfrontKeySource = {
       return decodeB64(b64);
     }
     if (path !== "") {
+      pemReaderUnwired();
       return cdnDeps().readPemFile?.(path) ?? "";
     }
     return "";
@@ -121,6 +173,13 @@ const defaultCloudfrontKeySource: CloudfrontKeySource = {
       mode !== "local" &&
       getEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID") !== ""
     ) {
+      return true;
+    }
+    // A selected PEM path with no reader seam counts as present
+    // for the same reason: selection stays on CloudFront and
+    // signing fails explicitly, instead of a silent fallback to
+    // generic/direct modes.
+    if (pemReaderUnwired()) {
       return true;
     }
     return this.getPrivateCloudfrontKey() !== "";
@@ -189,6 +248,19 @@ export class CloudfrontCDN implements CDN {
       cloudfrontKeySource().getPrivateCloudfrontKey();
 
     if (domain === "" || keyPairId === "" || privateCloudfrontCert === "") {
+      // Go's single message for every incomplete configuration,
+      // kept verbatim; the one case Go cannot express — a PEM
+      // path selected with no reader seam wired — names the seam
+      // after the same prefix instead of failing silently.
+      if (
+        privateCloudfrontCert === "" &&
+        cdnDeps().cloudfrontKey === undefined &&
+        pemReaderUnwired()
+      ) {
+        throw new PortError(
+          "CloudFront configuration is incomplete: PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM file reader seam is not wired",
+        );
+      }
       throw new PortError("CloudFront configuration is incomplete");
     }
 
@@ -210,6 +282,17 @@ export class CloudfrontCDN implements CDN {
 
 // getSigner parses PKCS#8 or PKCS#1 PEM (the crypto port dispatches
 // on DER structure, as Go's two-step load does).
+//
+// Recorded divergence — EC keys: Go's first load,
+// sign.LoadPEMPrivKeyPKCS8AsSigner, returns any crypto.Signer, so
+// an EC PKCS#8 key is accepted there and the SDK signer produces
+// an ECDSA signature (which CloudFront key pairs, RSA-only in
+// practice, would then reject at the edge). The port's RSA-only
+// parser refuses an EC key up front with "key is not an RSA
+// private key" under the same double "error parsing private key"
+// wrap. Fail-closed and earlier than Go; closing it needs an EC
+// signer in the crypto port, not a change here. The inner parse
+// error wording likewise follows the crypto port, not x509's.
 async function getSigner(key: string): Promise<RsaPrivateKey> {
   try {
     return await parseRSAPrivateKeyPEM(key);

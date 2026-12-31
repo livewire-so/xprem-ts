@@ -16,7 +16,10 @@ import { deleteKeysWithLimit } from "./gcs.ts";
 import { hmacSha256 } from "./s3.ts";
 import {
   UploadRequest,
+  bucketFile,
+  cancelBodyQuietly,
   contextError,
+  nextPaginationToken,
   objectStoreClock,
   objectStoreDeps,
   requirePrefix,
@@ -56,6 +59,13 @@ export interface AzureListPage {
 // AzureClient is the azblob container-client surface azure.go uses,
 // scoped to one container per call. It must honor the AbortSignal
 // and throw AzureResponseError with the service error code.
+//
+// Seam contracts: uploadStream is atomic — a failed or cancelled
+// upload leaves no partial blob at the key (commit-at-end block
+// upload, never a truncated blob) and cancels the body it did not
+// consume; downloadStream's body is caller-owned through
+// BucketFile.close(), which cancels it; list pages return a null
+// or empty marker exactly when exhausted and never repeat one.
 export interface AzureClient {
   getProperties(
     ctx: AbortSignal,
@@ -158,7 +168,13 @@ function sharedKeyCredential(): { accountName: string; accountKey: Uint8Array } 
       "AZURE_STORAGE_ACCOUNT_NAME or AZURE_STORAGE_ACCOUNT_KEY not set",
     );
   }
-  return { accountName, accountKey: base64StdDecode(accountKey) };
+  let decodedKey: Uint8Array;
+  try {
+    decodedKey = base64StdDecode(accountKey);
+  } catch (err) {
+    throw errorf("decode account key: %w", err);
+  }
+  return { accountName, accountKey: decodedKey };
 }
 
 // The azblob service version the pinned SDK signs with (sv).
@@ -176,16 +192,39 @@ function formatSasTime(wallNs: bigint): string {
 }
 
 // signBlobSas is providers/azure SignBlobSAS: a full SAS URL for a
-// single blob. Signing is pure HMAC with the account key, no
-// network call involved. The start time sits in the past to
-// tolerate clock skew between this server and Azure. Errors are
-// raw; callers wrap with their Go message.
+// single blob, or for the container itself when blobPath is empty
+// (the SDK's BlobName "" container SAS: sr=c, canonicalized
+// resource and URL ending at the container, no trailing slash).
+// Signing is pure HMAC with the account key, no network call
+// involved. The start time sits in the past to tolerate clock skew
+// between this server and Azure. Errors are raw; callers wrap with
+// their Go message.
+//
+// Fail-closed validation, mirroring the SDK's permission reparse
+// inside SignWithSharedKey: an empty permission set is refused
+// (a SAS granting nothing is a configuration error, not a URL),
+// and permanentDelete is refused on a container SAS — the
+// container permission set the SDK reparses against has no 'y',
+// so that combination is an error there, never a signed URL.
 export function signBlobSas(
   containerName: string,
   blobPath: string,
   permissions: BlobPermissions,
   expiryNs: bigint,
 ): string {
+  const permissionsString = blobPermissionsString(permissions);
+  if (permissionsString === "") {
+    throw new PortError("error signing SAS: permissions are required");
+  }
+  if (containerName === "") {
+    throw new PortError("error signing SAS: container name is empty");
+  }
+  const isContainer = blobPath === "";
+  if (isContainer && permissions.permanentDelete) {
+    throw new PortError(
+      "error signing SAS: permanentDelete permission is not valid for a container SAS",
+    );
+  }
   const cred = sharedKeyCredential();
   const serviceUrl = resolveServiceUrl();
   if (serviceUrl === "") {
@@ -199,7 +238,10 @@ export function signBlobSas(
   const nowNs = objectStoreClock().nowWallNs();
   const startTime = formatSasTime(nowNs - 5n * 60n * 1_000_000_000n);
   const expiryTime = formatSasTime(nowNs + expiryNs);
-  const permissionsString = blobPermissionsString(permissions);
+  const resource = isContainer ? "c" : "b";
+  const canonicalizedResource = isContainer
+    ? `/blob/${cred.accountName}/${containerName}`
+    : `/blob/${cred.accountName}/${containerName}/${blobPath.replaceAll("\\", "/")}`;
   // Service SAS string-to-sign: permissions, start, expiry,
   // canonicalized resource, identifier, IP, protocol, version,
   // resource, snapshot, encryption scope, then the five response
@@ -208,12 +250,12 @@ export function signBlobSas(
     permissionsString,
     startTime,
     expiryTime,
-    `/blob/${cred.accountName}/${containerName}/${blobPath.replaceAll("\\", "/")}`,
+    canonicalizedResource,
     "",
     "",
     protocol,
     sasVersion,
-    "b",
+    resource,
     "",
     "",
     "",
@@ -231,7 +273,7 @@ export function signBlobSas(
     ["sig", signature],
     ["sp", permissionsString],
     ["spr", protocol],
-    ["sr", "b"],
+    ["sr", resource],
     ["st", startTime],
     ["sv", sasVersion],
   ];
@@ -239,6 +281,9 @@ export function signBlobSas(
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
     .map(([name, value]) => `${queryEscape(name)}=${queryEscape(value)}`)
     .join("&");
+  if (isContainer) {
+    return `${serviceUrl}/${containerName}?${encodedQuery}`;
+  }
   return `${serviceUrl}/${containerName}/${escapeBlobPath(blobPath)}?${encodedQuery}`;
 }
 
@@ -326,10 +371,7 @@ export class AzureStore implements Store {
       }
       throw errorf("DownloadStream error: %w", err);
     }
-    return {
-      reader: resp.body,
-      createdAt: resp.lastModifiedNs ?? zeroTime,
-    };
+    return bucketFile(resp.body, resp.lastModifiedNs ?? zeroTime);
   }
 
   async put(
@@ -337,10 +379,17 @@ export class AzureStore implements Store {
     key: string,
     body: ReadableStream<Uint8Array>,
   ): Promise<void> {
-    const containerClient = this.client();
+    let containerClient: AzureClient;
+    try {
+      containerClient = this.client();
+    } catch (err) {
+      await cancelBodyQuietly(body);
+      throw err;
+    }
     try {
       await containerClient.uploadStream(ctx, this.container, key, body);
     } catch (err) {
+      await cancelBodyQuietly(body);
       throw errorf("error uploading blob: %w", err);
     }
   }
@@ -351,7 +400,11 @@ export class AzureStore implements Store {
       await containerClient.deleteBlob(ctx, this.container, key);
     } catch (err) {
       if (!hasCode(err, blobNotFound)) {
-        throw errorf("delete %s: %w", key, err);
+        throw errorf(
+          "delete %s: %w",
+          key,
+          err ?? new PortError("delete failed with a null error"),
+        );
       }
     }
   }
@@ -423,6 +476,7 @@ export class AzureStore implements Store {
     const containerClient = this.client();
     let keys: string[] | null = null;
     let marker: string | null = null;
+    const seenMarkers = new Set<string>();
     for (;;) {
       let page: AzureListPage;
       try {
@@ -437,10 +491,10 @@ export class AzureStore implements Store {
       }
       for (const name of page.names) {
         if (name !== null) {
-          keys = [...(keys ?? []), name];
+          (keys ??= []).push(name);
         }
       }
-      marker = page.nextMarker;
+      marker = nextPaginationToken(seenMarkers, page.nextMarker, "list blobs");
       if (marker === null) {
         return keys;
       }
@@ -454,6 +508,7 @@ export class AzureStore implements Store {
     const containerClient = this.client();
     let names: string[] | null = null;
     let marker: string | null = null;
+    const seenMarkers = new Set<string>();
     for (;;) {
       let page: AzureListPage;
       try {
@@ -468,13 +523,14 @@ export class AzureStore implements Store {
       }
       for (const name of page.names) {
         if (name !== null) {
-          names = [
-            ...(names ?? []),
-            trimSuffix(trimPrefix(name, prefix), "/"),
-          ];
+          (names ??= []).push(trimSuffix(trimPrefix(name, prefix), "/"));
         }
       }
-      marker = page.nextMarker;
+      marker = nextPaginationToken(
+        seenMarkers,
+        page.nextMarker,
+        "list prefixes",
+      );
       if (marker === null) {
         return names;
       }
