@@ -775,9 +775,9 @@ internal/database/postgres/pgtest/pgtest.go	internal/database/postgres/pgtest/pg
 internal/database/postgres/pgtest/pgtest_test.go	internal/database/postgres/pgtest/pgtest.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/database/postgres/queries/queries.sql	internal/database/postgres/queries/queries.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged
 internal/database/postgres/queries/serving_updates.sql	internal/database/postgres/queries/serving_updates.sql	pending	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	keep as-is: SQL text unchanged
-internal/expoimport/history.go	internal/expoimport/history.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/expoimport/history.go	internal/expoimport/history.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/expoimport/history_test.go	internal/expoimport/history.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/expoimport/service.go	internal/expoimport/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/expoimport/service.go	internal/expoimport/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/expoimport/service_test.go	internal/expoimport/service.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 	internal/gostd/bytes.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1 golden vectors
 	internal/gostd/bytes.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart; equalFold inherits strings fold table	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S1: bytes surface landed golden-tested; ToUpper/ToLower invalid byte U+FFFD expansion per Go
@@ -853,14 +853,14 @@ internal/helpers/client_ip_test.go	internal/helpers/client_ip.test.ts	pending	mi
 internal/helpers/string.go	internal/helpers/string.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/helpers/time.go	internal/helpers/time.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/helpers/url.go	internal/helpers/url.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
-internal/jobs/client.go	internal/jobs/client.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/jobs/status.go	internal/jobs/status.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/jobs/tracker.go	internal/jobs/tracker.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/jobs/client.go	internal/jobs/client.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
+internal/jobs/status.go	internal/jobs/status.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
+internal/jobs/tracker.go	internal/jobs/tracker.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/keyStore/keyStore.go	internal/keyStore/keyStore.ts	ported	mit	D3	async AbortSignal; fail-closed store resolution; hash-verified promote/sourcemap/blob put hardening divergences; JWT empty-subject fail-closed; assets tuple return; MIME snapshot table; master-key prevalidation	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T4 bucket/update/assets/keyStore; dual review + fixes 6cb025d; in-tree tests 61/61 after types/objectstore/providers landed
 internal/keyStore/keyStore_test.go	internal/keyStore/keyStore.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/keyStore/signing_keys.go	internal/keyStore/signing_keys.ts	ported	mit	D3	async AbortSignal; fail-closed store resolution; hash-verified promote/sourcemap/blob put hardening divergences; JWT empty-subject fail-closed; assets tuple return; MIME snapshot table; master-key prevalidation	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T4 bucket/update/assets/keyStore; dual review + fixes 6cb025d; in-tree tests 61/61 after types/objectstore/providers landed
-internal/mcp/handler.go	internal/mcp/handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcp/service.go	internal/mcp/service.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcp/handler.go	internal/mcp/handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
+internal/mcp/service.go	internal/mcp/service.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/mcptools/get_apps.go	internal/mcptools/get_apps.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/mcptools/get_apps_test.go	internal/mcptools/get_apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/mcptools/get_branches.go	internal/mcptools/get_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
@@ -897,12 +897,12 @@ internal/middleware/read_deadline_middleware.go	internal/middleware/read_deadlin
 internal/middleware/read_deadline_middleware_test.go	internal/middleware/read_deadline_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/middleware/request_meta_middleware.go	internal/middleware/request_meta_middleware.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/middleware/request_meta_middleware_test.go	internal/middleware/request_meta_middleware.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/oauth/authorize.go	internal/oauth/authorize.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/oauth/authorize.go	internal/oauth/authorize.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/oauth/authorize_test.go	internal/oauth/authorize.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/oauth/handler.go	internal/oauth/handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/oauth/handler.go	internal/oauth/handler.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/oauth/handler_test.go	internal/oauth/handler.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/oauth/service.go	internal/oauth/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/oauth/token.go	internal/oauth/token.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/oauth/service.go	internal/oauth/service.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
+internal/oauth/token.go	internal/oauth/token.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/oauth/token_test.go	internal/oauth/token.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/objectstore/azure.go	internal/objectstore/azure.ts	pending	mit	D3	async Store/CDN AbortSignal; pure SigV4/SAS/GCS/CloudFront signing golden; data-plane seam TODO(port) fail-closed; deletePrefix root guard fail-closed divergence; EC CloudFront key rejected divergence	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T3 objectstore+cdn; review fixes ac8b610/307c841; pending TODO(port) seams
 internal/objectstore/gcs.go	internal/objectstore/gcs.ts	pending	mit	D2	async Store/CDN AbortSignal; pure SigV4/SAS/GCS/CloudFront signing golden; data-plane seam TODO(port) fail-closed; deletePrefix root guard fail-closed divergence; EC CloudFront key rejected divergence	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T3 objectstore+cdn; review fixes ac8b610/307c841; pending TODO(port) seams
