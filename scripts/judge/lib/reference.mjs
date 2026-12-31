@@ -101,7 +101,17 @@ export function signRSASHA256Node(data, privateKeyPem) {
   return signer.sign(privateKeyPem).toString("base64");
 }
 
+// Canonical base64 only (Go base64.StdEncoding spelling): Node's decoder
+// tolerates extraneous characters, so "???" + a valid signature would
+// otherwise verify. Re-encoding must reproduce the input exactly.
+export function isCanonicalBase64(value) {
+  return typeof value === "string" && value.length > 0 && value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value) &&
+    Buffer.from(value, "base64").toString("base64") === value;
+}
+
 export function verifyRSASHA256Node(data, signatureBase64, publicKeyPem) {
+  if (!isCanonicalBase64(signatureBase64)) return false;
   const verifier = createVerify("RSA-SHA256");
   verifier.update(data);
   verifier.end();
@@ -132,6 +142,7 @@ export async function signRSASHA256WebCrypto(data, privateKeyPkcs8Pem) {
 }
 
 export async function verifyRSASHA256WebCrypto(data, signatureBase64, publicKeySpkiPem) {
+  if (!isCanonicalBase64(signatureBase64)) return false;
   const key = await crypto.subtle.importKey(
     "spki",
     pemToDer(publicKeySpkiPem),

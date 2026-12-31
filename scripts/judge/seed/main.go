@@ -4,8 +4,9 @@
 //	seed seed            --db-url URL --bucket DIR [--signing-fixture PATH]
 //	seed snapshot-db     --db-url URL [--normalize-seed]
 //	seed snapshot-bucket --bucket DIR
-//	seed ensure-db       --admin-url URL --name NAME
-//	seed drop-db         --admin-url URL --name NAME
+//	seed create-db       --admin-url URL --name NAME   (exclusive; prints ownership token)
+//	seed drop-db         --admin-url URL --name NAME --token TOKEN
+//	seed ensure-db       --admin-url URL --name NAME   (stateful judge's dedicated DB only)
 //
 // Output is JSON on stdout; diagnostics go to stderr. ADMIN_EMAIL,
 // ADMIN_PASSWORD and DB_KEYS_MASTER_KEY_B64 are read from the environment
@@ -26,7 +27,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fatal("usage: seed <seed|snapshot-db|snapshot-bucket|ensure-db|drop-db> [flags]")
+		fatal("usage: seed <seed|snapshot-db|snapshot-bucket|create-db|drop-db|ensure-db> [flags]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -60,7 +61,12 @@ func main() {
 			fatal("snapshot-db: %v", err)
 		}
 		if *normalize {
-			snapshot = livekit.NormalizeSeedSnapshot(snapshot)
+			applyTestEnvDefaults()
+			normalized, err := livekit.NormalizeSeedSnapshot(snapshot)
+			if err != nil {
+				fatal("snapshot-db normalize: %v", err)
+			}
+			snapshot = normalized
 		}
 		emit(snapshot)
 	case "snapshot-bucket":
@@ -73,6 +79,17 @@ func main() {
 			fatal("snapshot-bucket: %v", err)
 		}
 		emit(snapshot)
+	case "create-db":
+		fs := flag.NewFlagSet("create-db", flag.ExitOnError)
+		adminURL := fs.String("admin-url", "", "maintenance database URL")
+		name := fs.String("name", "", "database name to create exclusively")
+		_ = fs.Parse(os.Args[2:])
+		require(*adminURL != "" && *name != "", "--admin-url and --name are required")
+		token, err := livekit.CreateOwnedDatabase(ctx, *adminURL, *name)
+		if err != nil {
+			fatal("create-db: %v", err)
+		}
+		emit(map[string]string{"database": *name, "state": "created", "token": token})
 	case "ensure-db":
 		fs := flag.NewFlagSet("ensure-db", flag.ExitOnError)
 		adminURL := fs.String("admin-url", "", "maintenance database URL")
@@ -87,9 +104,11 @@ func main() {
 		fs := flag.NewFlagSet("drop-db", flag.ExitOnError)
 		adminURL := fs.String("admin-url", "", "maintenance database URL")
 		name := fs.String("name", "", "database name to drop")
+		token := fs.String("token", "", "ownership token from create-db")
 		_ = fs.Parse(os.Args[2:])
-		require(*adminURL != "" && *name != "", "--admin-url and --name are required")
-		if err := livekit.DropDatabase(ctx, *adminURL, *name); err != nil {
+		require(*adminURL != "" && *name != "" && *token != "",
+			"--admin-url, --name and --token are required (only owned databases are dropped)")
+		if err := livekit.DropOwnedDatabase(ctx, *adminURL, *name, *token); err != nil {
 			fatal("drop-db: %v", err)
 		}
 		emit(map[string]string{"database": *name, "state": "dropped"})

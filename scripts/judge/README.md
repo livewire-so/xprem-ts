@@ -35,7 +35,12 @@ Fixture integrity cuts across all three: every fixture has a version,
 required case IDs, minimum cardinalities, unique IDs, and dimension checks
 (`lib/fixture-integrity.mjs`). Removing the bulk devices, a uint64
 boundary, a signing key, or any required case turns the harness red (or
-NOT RUN) instead of leaving it green with less coverage.
+NOT RUN) instead of leaving it green with less coverage. Each required
+black-box case additionally carries a pinned request+assertion fingerprint
+(canonical-JSON SHA-256): replacing a case with a weaker one under the
+same ID (e.g. `manifest-v1-android` swapped for the health check) is
+rejected, so coverage cannot be lost silently. Changing a case
+deliberately means updating its fingerprint in the same reviewed diff.
 
 ## Running
 
@@ -95,16 +100,31 @@ the production `keyStore` path (`main` + `secondary`), CAS blobs and
 update-folder config files with fixed object timestamps (manifest
 `createdAt` derives from `metadata.json` mtime), a fixed bucket instance
 id and migration ledger, and API keys with known test-only plaintexts.
-`live.mjs` seeds two independent sides, proves the seeds match (DB rows
-after normalizing only seed-volatile values — AES-GCM sealed-key
-ciphertexts, the first-admin user id/password hash; bucket objects
-exactly, mtimes included), boots two server processes with a fixed public
+`live.mjs` seeds two independent sides into databases it creates
+exclusively (an existing database is a hard failure; only the ownership
+token from creation may drop it, so the judge can never seed into or
+destroy a database it did not create in this run). It proves the seeds
+match — DB rows after normalizing only shape-checked seed-volatile values
+(sealed signing keys are compared by the SHA-256 of their *decrypted*
+PEMs, pinned to the fixture keys; the first-admin UUID/bcrypt/timestamps
+and job-queue leader bookkeeping are marker-replaced only when they have
+the expected shape, everything else compares byte for byte, with >2^53
+integers carried exactly); bucket objects exactly, nanosecond mtimes as
+decimal strings included — boots two server processes with a fixed public
 `BASE_URL` (`http://judge.invalid:3000`, deliberately unresolvable),
-isolated per-process caches (no Redis), telemetry and device check-in
-recording disabled (supported deployment switches; wire behaviour
-unchanged), and runs the frozen 24-case sequence. The whole cycle then
-repeats from fresh state and per-case results (verdict, HTTP status,
-boundary-normalized body digest per side) must be identical across runs.
+isolated per-process caches (`CACHE_MODE=local` forced, inherited cache
+configuration stripped), telemetry and device check-in recording disabled
+(supported deployment switches; wire behaviour unchanged), proves the
+post-boot state still matches, and runs the frozen 24-case sequence. The
+absolute assertions pin the seeded identity itself (per-platform update
+UUID, launch/asset hash+key+URL, branch-list membership), response
+headers are compared as raw ordered field lists (multiplicity exact, no
+fetch merging), signatures must be canonical base64 before verification,
+and a JSON `null` manifest/directive is a protocol failure, never a
+skipped shape check. The whole cycle then repeats from fresh state and
+per-case results (verdict, HTTP status, and a fingerprint over status +
+headers + framing-normalized body per side) must be identical across
+runs.
 First live run 2026-12-31: 24/24 both cycles, identical results; every
 absolute expectation derived from handler code matched the live server
 (405 empty body, 204 headers, mux 404, duplicate part `content-type`,
@@ -120,24 +140,48 @@ objects are compared per step.
    promotion repoints the channel and deletes the rollout row in one
    transaction; a trigger fails the delete after the repoint executed and
    the state must be byte-identical to before. The per-update rollout
-   finish (100%) is judged the same way across both platform rows.
+   finish (100%) is judged the same way with the failure injected on
+   *each* platform row in turn (the production UPDATE has no guaranteed
+   row order), and the retry outcome is asserted row by row: only
+   `rollout_percentage` clears, `checked_at`/`control_update_id` and every
+   other table (including `runtime_versions`) are retained exactly.
    Negative control: a simulated partial promotion must be detected by
    the same comparison.
-2. *Transient publish-verification failure* (`stateful/`): an unreadable
-   `expoConfig.json` (directory in place of the file) is classified
-   `ErrExpoConfigUnreadable`; the upload and DB row must be untouched, the
-   update invisible (`GetLatestUpdate` still returns the previous one),
-   and the retry after storage recovers must publish it.
+2. *Transient publish failure retains the staged upload* (`stateful/`):
+   uploads sit only under `.uploads/` exactly as upload URLs leave them;
+   a directory where the accepted `expoConfig.json` belongs makes
+   `AcceptUploads` fail (direct verification of the same state is
+   classified `ErrExpoConfigUnreadable`). The staged objects must survive
+   byte-identical, the update must stay invisible through the real
+   manifest-serving read (`GetLatestUpdateForClient` over the cached
+   rollout query, cached and uncached), and the retry must publish the
+   same staged upload and invalidate the cached envelope. Negative
+   control: prematurely checking the update must become visible through
+   the same serving read.
 3. *Unauthorized publish, zero side effects* (`live.mjs`): every publish
    route (`requestUploadUrl`, `markUpdateAsUploaded`, `rollback`,
-   `republish`, `uploadLocalFile`) with no/wrong/revoked/cross-app
-   credentials answers 401 and changes no DB row (all public tables) and
-   no bucket object. A valid key with a garbage upload token answers 403
-   (the route guard cannot resolve a branch from the token) and changes
-   only the key's `last_used_at` auth touch. Negative controls: the same
-   publish authorized must change state, complete, and become the served
-   manifest; mutated black-box expectations and a swapped key registry
-   must turn the runner red in the protocol/invariant categories.
+   `republish`, `uploadLocalFile`) crossed with every bad credential
+   (none, wrong, revoked, cross-app, valid-key-on-other-app-path) answers
+   401, each attempt bracketed by its own snapshot so compensating side
+   effects cannot cancel out. A valid key with a garbage upload token
+   answers 403 (the route guard cannot resolve a branch from the token)
+   and may change exactly one field of exactly one row — its own
+   `last_used_at` — checked field by field. Negative controls: clearing
+   another key's `revoked_at` or mutating a bucket object in the snapshot
+   must be detected and rejected; the authorized publish must create
+   exactly the expected unchecked row, staged objects, final config/CAS
+   objects and served manifest identity (parsed, exact — an auth touch
+   alone passes none of it); each mutated black-box expectation and the
+   swapped key registry must turn the runner red individually.
+
+**Clean-room oracle.** The reference Go server the live judge boots is the
+unmodified upstream pin (`UPSTREAM.md`), built in CI from a separate
+checkout of that commit (`.github/workflows/judge.yml`), or locally from
+`JUDGE_UPSTREAM_DIR` when set. It is a test oracle only — never a
+distribution artifact, and no port code is derived from building or
+running it. Building `./cmd/api` from this tree is a local-development
+fallback and `live.mjs` announces it as such. The seed tool
+(`scripts/judge/seed`) is this repo's own test-fixture code.
 
 Limits: local bucket storage only (S3/GCS/Azure object semantics are not
 judged here); one transient-verification sentinel is exercised

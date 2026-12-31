@@ -11,10 +11,14 @@
 //     A trigger makes the delete fail; no partial promotion may remain.
 //     The per-update rollout finish (100%) is judged the same way across
 //     both platform rows.
-//  2. Transient publish-verification failure keeps the upload, keeps the
-//     update invisible, and a retry publishes it. The transient fault is
-//     an unreadable expoConfig.json (a directory where the file belongs),
-//     which the publish path classifies as ErrExpoConfigUnreadable.
+//  2. Transient publish failure keeps the STAGED upload, keeps the update
+//     invisible through the real manifest-serving read
+//     (GetLatestUpdateForClient over the cached rollout query), and a
+//     retry publishes it. Uploads sit only under .uploads/ exactly as
+//     upload URLs leave them; the transient fault is a directory where
+//     the accepted expoConfig.json belongs, so AcceptUploads cannot copy
+//     the staged file into place (and direct verification classifies the
+//     same state ErrExpoConfigUnreadable).
 //
 // Negative controls are part of each test: a deliberately corrupted state
 // (simulated partial promotion, a visibility expectation inverted) must be
@@ -67,12 +71,12 @@ type fixture struct {
 	// Update ids are epoch-millis shaped and the derived update UUID is
 	// globally unique, so ids must differ across runs sharing one judge
 	// database; a wall-clock base (as real publishes use) guarantees that.
-	idBase int64
-	apps      *repository.PostgresAppRepository
-	branches  *repository.PostgresBranchRepository
-	channels  *repository.PostgresChannelRepository
-	updates   *repository.PostgresUpdateRepository
-	rollouts  *repository.PostgresRolloutRepository
+	idBase   int64
+	apps     *repository.PostgresAppRepository
+	branches *repository.PostgresBranchRepository
+	channels *repository.PostgresChannelRepository
+	updates  *repository.PostgresUpdateRepository
+	rollouts *repository.PostgresRolloutRepository
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -150,6 +154,8 @@ func (f *fixture) appRows(t *testing.T) map[string]string {
 				WHERE b.app_id=$1) x`,
 		"blobs": `SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text), '[]')
 			FROM (SELECT * FROM blobs WHERE app_id=$1) x`,
+		"runtime_versions": `SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text), '[]')
+			FROM (SELECT * FROM runtime_versions WHERE app_id=$1) x`,
 	}
 	out := map[string]string{}
 	for table, query := range queries {
@@ -173,6 +179,24 @@ func diffRows(before, after map[string]string) []string {
 		}
 	}
 	return diffs
+}
+
+// parseRows decodes one appRows table back into row maps for field-level
+// assertions (exact retry outcomes, not just "something changed").
+func parseRows(t *testing.T, rows map[string]string, table string) []map[string]any {
+	t.Helper()
+	var parsed []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(rows[table]), &parsed), table)
+	return parsed
+}
+
+func rowByID(rows []map[string]any, id int64) map[string]any {
+	for _, row := range rows {
+		if value, ok := row["id"].(float64); ok && int64(value) == id {
+			return row
+		}
+	}
+	return nil
 }
 
 func (f *fixture) bucketSnapshot(t *testing.T) livekit.BucketSnapshot {
@@ -329,73 +353,125 @@ func TestChannelRolloutPromotionFailureRollsBack(t *testing.T) {
 }
 
 // Sequence 1b: finishing a per-update rollout (100%) clears both platform
-// rows atomically; a failure on the second row must not leave the first
-// platform promoted alone.
+// rows atomically. The production UPDATE has no guaranteed row order, so
+// the failure is injected on EACH platform in turn: whichever row the
+// statement touches first, a failure on the other must not leave one
+// platform promoted alone. The retry outcome is asserted row by row.
 func TestUpdateRolloutFinishFailureRollsBack(t *testing.T) {
-	f := newFixture(t)
-	ctx := context.Background()
-	branchID := f.seedBranchWithUpdate(t, "main", f.idBase+1)
-	_ = branchID
-	// Control updates per platform, then rollout updates on top.
-	for _, platform := range []types.Platform{types.PlatformIOS, types.PlatformAndroid} {
-		controlID := f.idBase + 101
-		rolloutUpdateID := f.idBase + 201
-		if platform == types.PlatformAndroid {
-			controlID++
-			rolloutUpdateID++
-		}
-		control, err := f.updates.CreateUpdate(ctx, f.appID, controlID, "main",
-			livekit.RuntimeVersion, platform, "judgecommit", "", nil)
-		require.NoError(t, err)
-		require.NoError(t, f.updates.MarkUpdateAsChecked(ctx, *control))
-		rolloutUpdate, err := f.updates.CreateUpdateWithRollout(ctx, f.appID, rolloutUpdateID,
-			"main", livekit.RuntimeVersion, platform, "judgecommit", "", 25, nil)
-		require.NoError(t, err)
-		require.NoError(t, f.updates.MarkUpdateAsChecked(ctx, *rolloutUpdate))
+	for _, failPlatform := range []types.Platform{types.PlatformIOS, types.PlatformAndroid} {
+		t.Run("fail_"+string(failPlatform), func(t *testing.T) {
+			f := newFixture(t)
+			if failPlatform == types.PlatformAndroid {
+				f.idBase += 100000
+			}
+			ctx := context.Background()
+			f.seedBranchWithUpdate(t, "main", f.idBase+1)
+			rolloutIDs := map[types.Platform]int64{}
+			for _, platform := range []types.Platform{types.PlatformIOS, types.PlatformAndroid} {
+				controlID := f.idBase + 101
+				rolloutUpdateID := f.idBase + 201
+				if platform == types.PlatformAndroid {
+					controlID++
+					rolloutUpdateID++
+				}
+				rolloutIDs[platform] = rolloutUpdateID
+				control, err := f.updates.CreateUpdate(ctx, f.appID, controlID, "main",
+					livekit.RuntimeVersion, platform, "judgecommit", "", nil)
+				require.NoError(t, err)
+				require.NoError(t, f.updates.MarkUpdateAsChecked(ctx, *control))
+				rolloutUpdate, err := f.updates.CreateUpdateWithRollout(ctx, f.appID, rolloutUpdateID,
+					"main", livekit.RuntimeVersion, platform, "judgecommit", "", 25, nil)
+				require.NoError(t, err)
+				require.NoError(t, f.updates.MarkUpdateAsChecked(ctx, *rolloutUpdate))
+			}
+			active, err := f.rollouts.GetActiveRolloutUpdates(ctx, f.appID, "main", livekit.RuntimeVersion)
+			require.NoError(t, err)
+			require.Len(t, active, 2)
+
+			beforeRows := f.appRows(t)
+			beforeBucket := f.bucketSnapshot(t)
+			dropTrigger := f.installFailTrigger(t, "finish", fmt.Sprintf(`
+				CREATE TRIGGER %%s BEFORE UPDATE ON updates
+				FOR EACH ROW WHEN (NEW.platform = '%s'
+					AND OLD.rollout_percentage IS NOT NULL
+					AND NEW.rollout_percentage IS NULL)
+				EXECUTE FUNCTION %%s()`, failPlatform))
+
+			_, err = f.rolloutService().SetUpdateRolloutPercentage(ctx, f.appID, "main",
+				livekit.RuntimeVersion, 100, nil)
+			require.Error(t, err, "finish with injected failure must fail")
+			assert.Empty(t, diffRows(beforeRows, f.appRows(t)),
+				"failed finish left one platform promoted: %v", diffRows(beforeRows, f.appRows(t)))
+			assert.Empty(t, livekit.DiffBucketSnapshots(beforeBucket, f.bucketSnapshot(t)))
+
+			dropTrigger()
+			_, err = f.rolloutService().SetUpdateRolloutPercentage(ctx, f.appID, "main",
+				livekit.RuntimeVersion, 100, nil)
+			require.NoError(t, err)
+			active, err = f.rollouts.GetActiveRolloutUpdates(ctx, f.appID, "main", livekit.RuntimeVersion)
+			require.NoError(t, err)
+			assert.Empty(t, active)
+
+			// Exact retry outcome: every table except updates is
+			// byte-identical; updates keep every row, and the only field
+			// that changed anywhere is rollout_percentage -> NULL on the
+			// two rollout rows (checked_at and control_update_id are
+			// retained by design).
+			afterRows := f.appRows(t)
+			for table := range beforeRows {
+				if table != "updates" {
+					assert.Equal(t, beforeRows[table], afterRows[table],
+						"table %s must not change on rollout finish", table)
+				}
+			}
+			beforeUpdates := parseRows(t, beforeRows, "updates")
+			afterUpdates := parseRows(t, afterRows, "updates")
+			require.Len(t, afterUpdates, len(beforeUpdates), "no update row may be deleted")
+			for _, before := range beforeUpdates {
+				id := int64(before["id"].(float64))
+				after := rowByID(afterUpdates, id)
+				require.NotNil(t, after, "update row %d vanished", id)
+				for field, value := range before {
+					if field == "rollout_percentage" &&
+						(id == rolloutIDs[types.PlatformIOS] || id == rolloutIDs[types.PlatformAndroid]) {
+						assert.Nil(t, after[field], "rollout row %d percentage must clear", id)
+						continue
+					}
+					assert.Equal(t, value, after[field],
+						"update %d field %s must be retained exactly", id, field)
+				}
+			}
+			assert.Empty(t, livekit.DiffBucketSnapshots(beforeBucket, f.bucketSnapshot(t)))
+		})
 	}
-	active, err := f.rollouts.GetActiveRolloutUpdates(ctx, f.appID, "main", livekit.RuntimeVersion)
-	require.NoError(t, err)
-	require.Len(t, active, 2)
-
-	beforeRows := f.appRows(t)
-	beforeBucket := f.bucketSnapshot(t)
-	dropTrigger := f.installFailTrigger(t, "finish", `
-		CREATE TRIGGER %s BEFORE UPDATE ON updates
-		FOR EACH ROW WHEN (NEW.platform = 'android'
-			AND OLD.rollout_percentage IS NOT NULL
-			AND NEW.rollout_percentage IS NULL)
-		EXECUTE FUNCTION %s()`)
-
-	_, err = f.rolloutService().SetUpdateRolloutPercentage(ctx, f.appID, "main",
-		livekit.RuntimeVersion, 100, nil)
-	require.Error(t, err, "finish with injected failure must fail")
-	assert.Empty(t, diffRows(beforeRows, f.appRows(t)),
-		"failed finish left one platform promoted: %v", diffRows(beforeRows, f.appRows(t)))
-	assert.Empty(t, livekit.DiffBucketSnapshots(beforeBucket, f.bucketSnapshot(t)))
-
-	dropTrigger()
-	_, err = f.rolloutService().SetUpdateRolloutPercentage(ctx, f.appID, "main",
-		livekit.RuntimeVersion, 100, nil)
-	require.NoError(t, err)
-	active, err = f.rollouts.GetActiveRolloutUpdates(ctx, f.appID, "main", livekit.RuntimeVersion)
-	require.NoError(t, err)
-	assert.Empty(t, active)
 }
 
-// Sequence 2: transient publish-verification failure preserves the upload,
-// keeps the update invisible, and the retry publishes it.
+// Sequence 2: transient publish failure preserves the staged upload,
+// keeps the update invisible through the real manifest-serving read path,
+// and the retry publishes it.
 func TestPublishVerificationTransientFailureRetainsUpload(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.seedBranchWithUpdate(t, "main", f.idBase+1)
-	previous, err := f.updates.GetLatestUpdate(ctx, f.appID, "main",
-		livekit.RuntimeVersion, types.PlatformIOS)
-	require.NoError(t, err)
-	require.NotNil(t, previous)
-	require.Equal(t, fmt.Sprint(f.idBase+1), previous.UpdateId)
+	previousID := fmt.Sprint(f.idBase + 1)
 
-	// The new publish: unchecked row + stored mapping + uploaded config
-	// files and CAS blobs, exactly as requestUploadUrl + uploads leave it.
+	// The serving read production uses: GetLatestUpdateForClient over the
+	// cached GetLatestUpdateWithRollout envelope (expo_protocol_service
+	// calls exactly this), not the separate repository GetLatestUpdate.
+	updateService := services.NewUpdateService(f.updates)
+	servedID := func() string {
+		resolution, err := updateService.GetLatestUpdateForClient(ctx, f.appID, "main",
+			livekit.RuntimeVersion, types.PlatformIOS, "judge-client")
+		require.NoError(t, err)
+		require.NotNil(t, resolution.Update, "a checked update must be served")
+		return resolution.Update.UpdateId
+	}
+	require.Equal(t, previousID, servedID(), "previous update served (envelope now cached)")
+
+	// The new publish exactly as requestUploadUrl + uploads leave it:
+	// unchecked row + stored mapping, config files and the launch blob
+	// ONLY under .uploads/ (staged), asset blob already in CAS. Nothing
+	// sits in the final update folder yet.
 	newUpdateID := f.idBase + 1001
 	created, err := f.updates.CreateUpdate(ctx, f.appID, newUpdateID, "main",
 		livekit.RuntimeVersion, types.PlatformIOS, "judgecommit2", "judge v2", nil)
@@ -406,57 +482,123 @@ func TestPublishVerificationTransientFailureRetainsUpload(t *testing.T) {
 	mapping.LaunchAsset.Key = livekit.ManifestKey(launchV2)
 	require.NoError(t, f.updates.StoreUpdateAssetMapping(ctx, *created, mapping))
 	prefix := fmt.Sprintf("%s/main/%s/%d/", f.appID, livekit.RuntimeVersion, newUpdateID)
-	f.writeObject(t, prefix+"metadata.json", livekit.MetadataJSON("main"))
-	f.writeObject(t, f.appID+"/cas/"+mapping.LaunchAsset.Hash, launchV2)
-	// Transient fault: expoConfig.json is a directory, so reading it fails
-	// with a storage error, not invalid content.
+	stagedPrefix := prefix + ".uploads/"
+	f.writeObject(t, stagedPrefix+"metadata.json", livekit.MetadataJSON("main"))
+	f.writeObject(t, stagedPrefix+"expoConfig.json", []byte(livekit.ExpoConfigJSON))
+	f.writeObject(t, stagedPrefix+mapping.LaunchAsset.Hash, launchV2)
+	// Transient fault: a directory where the accepted expoConfig.json
+	// belongs, so AcceptUploads cannot copy the staged file into place.
 	expoConfigDir := filepath.Join(f.bucketDir, filepath.FromSlash(prefix+"expoConfig.json"))
 	require.NoError(t, os.MkdirAll(expoConfigDir, 0o755))
 
+	// Direct verification of this state is classified transient.
+	f.writeObject(t, prefix+"metadata.json", livekit.MetadataJSON("main"))
+	verifyErr := update.VerifyUploadedUpdate(ctx, *created, mapping)
+	assert.True(t, errors.Is(verifyErr, update.ErrExpoConfigUnreadable),
+		"unreadable expoConfig must classify transient, got: %v", verifyErr)
+	require.NoError(t, os.Remove(filepath.Join(f.bucketDir,
+		filepath.FromSlash(prefix+"metadata.json"))))
+
 	beforeRows := f.appRows(t)
 	beforeBucket := f.bucketSnapshot(t)
-
 	params := services.ProcessUpdateParams{
 		RequestID: "judge-stateful", AppID: f.appID, BranchName: "main",
 		Platform: types.PlatformIOS, RuntimeVersion: livekit.RuntimeVersion,
 		UpdateID: fmt.Sprint(newUpdateID),
 	}
 	_, err = f.deploymentService().ProcessUploadedUpdate(ctx, params)
-	require.Error(t, err, "verification with unreadable expoConfig must fail")
-	assert.True(t, errors.Is(err, update.ErrExpoConfigUnreadable),
-		"failure must be classified transient, got: %v", err)
+	require.Error(t, err, "publish with un-acceptable staged expoConfig must fail")
 
-	// Upload preserved, row untouched, update invisible.
-	assert.Empty(t, diffRows(beforeRows, f.appRows(t)),
-		"transient failure changed DB rows: %v", diffRows(beforeRows, f.appRows(t)))
-	assert.Empty(t, livekit.DiffBucketSnapshots(beforeBucket, f.bucketSnapshot(t)),
-		"transient failure changed bucket objects")
+	// DB: nothing changed except possibly the runtime-version upsert's
+	// updated_at (the publish path upserts branch+runtime before verify;
+	// that touch is pinned exactly, not waved through).
+	afterRows := f.appRows(t)
+	for _, diff := range diffRows(beforeRows, afterRows) {
+		require.True(t, strings.HasPrefix(diff, "table runtime_versions changed"),
+			"transient failure changed DB rows: %s", diff)
+	}
+	if beforeRows["runtime_versions"] != afterRows["runtime_versions"] {
+		before := parseRows(t, beforeRows, "runtime_versions")
+		after := parseRows(t, afterRows, "runtime_versions")
+		require.Len(t, after, len(before))
+		for i := range before {
+			for field, value := range before[i] {
+				if field == "updated_at" {
+					continue
+				}
+				assert.Equal(t, value, after[i][field],
+					"runtime_versions field %s must not change", field)
+			}
+		}
+	}
+	// Bucket: exactly one object appeared -- metadata.json accepted from
+	// staging before the expoConfig copy failed. Every staged object is
+	// byte-identical; a mutation discarding staged uploads on transient
+	// failure is caught here and by the retry below.
+	bucketDiffs := livekit.DiffBucketSnapshots(beforeBucket, f.bucketSnapshot(t))
+	assert.Equal(t,
+		[]string{"object created: " + prefix + "metadata.json"},
+		bucketDiffs, "transient failure bucket diff must be exactly the accepted metadata")
+	for _, staged := range []string{"metadata.json", "expoConfig.json", mapping.LaunchAsset.Hash} {
+		_, statErr := os.Stat(filepath.Join(f.bucketDir,
+			filepath.FromSlash(stagedPrefix+staged)))
+		assert.NoError(t, statErr, "staged upload %s must be preserved", staged)
+	}
 	info, err := os.Stat(expoConfigDir)
 	require.NoError(t, err)
-	assert.True(t, info.IsDir(), "uploaded expoConfig placeholder must be preserved")
-	latest, err := f.updates.GetLatestUpdate(ctx, f.appID, "main",
-		livekit.RuntimeVersion, types.PlatformIOS)
+	assert.True(t, info.IsDir(), "fault placeholder must be preserved")
+
+	// Invisible through the serving path, cached envelope and fresh
+	// rollout query alike.
+	assert.Equal(t, previousID, servedID(), "unverified update must stay invisible (cached)")
+	require.NoError(t, cache.GetCache().Clear())
+	assert.Equal(t, previousID, servedID(), "unverified update must stay invisible (uncached)")
+
+	// Negative control (real mutation): prematurely checking the new
+	// update MUST become visible through the same serving read, proving
+	// the invisibility assertions above can go red. Then restore exactly.
+	_, err = f.pool.Exec(ctx,
+		`UPDATE updates SET checked_at = now() WHERE id = $1`, newUpdateID)
 	require.NoError(t, err)
-	require.NotNil(t, latest)
-	assert.Equal(t, previous.UpdateId, latest.UpdateId,
-		"unverified update must stay invisible")
+	require.NoError(t, cache.GetCache().Clear())
+	assert.Equal(t, fmt.Sprint(newUpdateID), servedID(),
+		"negative control: prematurely checked update was not detected by serving read")
+	_, err = f.pool.Exec(ctx,
+		`UPDATE updates SET checked_at = NULL WHERE id = $1`, newUpdateID)
+	require.NoError(t, err)
+	require.NoError(t, cache.GetCache().Clear())
+	assert.Equal(t, previousID, servedID(), "restored state must serve the previous update")
 
-	// Negative control: the visibility expectation inverted (new update
-	// already served) must be detectable by the same read.
-	assert.NotEqual(t, fmt.Sprint(newUpdateID), latest.UpdateId,
-		"negative control: judge would not notice premature visibility")
-
-	// Storage recovers; the retry publishes the same upload.
+	// Storage recovers; the retry publishes the same staged upload. The
+	// envelope cache is warm with the previous update: publish must
+	// invalidate it, with no manual clear here.
 	require.NoError(t, os.Remove(expoConfigDir))
-	f.writeObject(t, prefix+"expoConfig.json", []byte(livekit.ExpoConfigJSON))
 	updateUUID, err := f.deploymentService().ProcessUploadedUpdate(ctx, params)
 	require.NoError(t, err)
 	assert.NotEmpty(t, updateUUID)
-	latest, err = f.updates.GetLatestUpdate(ctx, f.appID, "main",
-		livekit.RuntimeVersion, types.PlatformIOS)
-	require.NoError(t, err)
-	require.NotNil(t, latest)
-	assert.Equal(t, fmt.Sprint(newUpdateID), latest.UpdateId)
+	assert.Equal(t, fmt.Sprint(newUpdateID), servedID(),
+		"retry must publish and invalidate the cached envelope")
+
+	// Exact final state: row checked, staged objects discarded, final
+	// config + CAS launch blob in place, runtime_versions present.
+	finalRows := f.appRows(t)
+	newRow := rowByID(parseRows(t, finalRows, "updates"), newUpdateID)
+	require.NotNil(t, newRow)
+	assert.NotNil(t, newRow["checked_at"], "published row must be checked")
+	assert.Equal(t, updateUUID, newRow["update_uuid"])
+	require.NotEmpty(t, parseRows(t, finalRows, "runtime_versions"))
+	finalBucket := f.bucketSnapshot(t)
+	for path := range finalBucket {
+		assert.NotContains(t, path, "/.uploads/", "staged object %s must be discarded", path)
+	}
+	for _, final := range []string{
+		prefix + "metadata.json",
+		prefix + "expoConfig.json",
+		f.appID + "/cas/" + mapping.LaunchAsset.Hash,
+	} {
+		_, ok := finalBucket[final]
+		assert.True(t, ok, "final object %s must exist", final)
+	}
 
 	// Give the manifest pre-warm goroutines a moment; they only read, but
 	// a late cache write must not leak into the next test's bucket/env.
