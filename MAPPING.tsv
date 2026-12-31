@@ -612,7 +612,7 @@ helm/values.yaml	helm/values.yaml	pending	mit	D0		6c8db842db761fffe1c755247623b8
 internal/assets/assets.go	internal/assets/assets.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/auditlog/auditlog.go	internal/auditlog/auditlog.ts	ported	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
 internal/auditlog/catalog_parity_test.go	internal/auditlog/catalog_parity.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/branch/branch.go	internal/branch/branch.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c ; dependency not landed yet (providers/expo or types)
+internal/branch/branch.go	internal/branch/branch.ts	ported	mit	D1	async fetchBranches/createBranch	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf; providers/expo landed T2, loading evidence branch.test.ts pass; promoted at T2 integration
 internal/branch/branch_test.go	internal/branch/branch.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/branch/empty_pattern_test.go	internal/branch/empty_pattern.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/branch/pattern.go	internal/branch/pattern.ts	ported	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S4 leaf shard; review fixes 3da3c1c
@@ -904,21 +904,21 @@ internal/objectstore/s3.go	internal/objectstore/s3.ts	pending	mit	D2		6c8db842db
 internal/objectstore/s3_test.go	internal/objectstore/s3.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/objectstore/store.go	internal/objectstore/store.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/objectstore/store_test.go	internal/objectstore/store.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/providers/aws/aws.go	internal/providers/aws/aws.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/providers/aws/aws.go	internal/providers/aws/aws.ts	pending	mit	D2	async seam; SigV4 pure; credential chain/S3 data plane/SDK retry TODO(port); secretcache local stand-in TODO; session token dropped like Go static provider; GraphQL-style fail-closed divergences recorded in code	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; review H1-H5/M1-M6 fixed a6dd0b9; pending TODO(port) seams, not ported
 internal/providers/aws/aws_test.go	internal/providers/aws/aws.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/providers/aws/signing_keys_test.go	internal/providers/aws/signing_keys.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/providers/azure/azure.go	internal/providers/azure/azure.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/providers/azure/azure.go	internal/providers/azure/azure.ts	pending	mit	D2	SAS pure HMAC sv=2026-06-06; blob data-plane seam TODO(port) fail-closed; empty permissions rejected, empty blob container SAS	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
 internal/providers/azure/azure_test.go	internal/providers/azure/azure.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/providers/expo/auth_test.go	internal/providers/expo/auth.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/providers/expo/expo.go	internal/providers/expo/expo.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/providers/expo/expo_cache.go	internal/providers/expo/expo_cache.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/providers/expo/expo.go	internal/providers/expo/expo.ts	pending	mit	D2	structural decoder pending D-21 generated pairs TODO(port); GraphQL errors fail-closed (Go fail-open divergence); no GraphQL timeout operational TODO	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
+internal/providers/expo/expo_cache.go	internal/providers/expo/expo_cache.ts	pending	mit	D2	version/cache composition injection TODO(port); SerializingCache ordering; empty-token cache key collision fixed	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
 internal/providers/expo/expo_cache_test.go	internal/providers/expo/expo_cache.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/providers/expo/history.go	internal/providers/expo/history.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/providers/expo/import.go	internal/providers/expo/import.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/providers/expo/history.go	internal/providers/expo/history.ts	pending	mit	D2	structural decoder pending D-21 TODO(port); streaming capped body read; multipart line-oriented	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
+internal/providers/expo/import.go	internal/providers/expo/import.ts	pending	mit	D2	structural decoder pending D-21 TODO(port); GraphQL errors fail-closed divergence	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
 internal/providers/gcp/app_creation_test.go	internal/providers/gcp/app_creation.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/providers/gcp/export_test.go	internal/providers/gcp/export.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/providers/gcp/gcp.go	internal/providers/gcp/gcp.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/providers/gcp/secretmanager.go	internal/providers/gcp/secretmanager.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/providers/gcp/gcp.go	internal/providers/gcp/gcp.ts	pending	mit	D2	V4 signed URL pure GOOG4-RSA-SHA256 pathEncodeV4; GCS data plane/ADC authorized_user TODO(port) fail-closed	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
+internal/providers/gcp/secretmanager.go	internal/providers/gcp/secretmanager.ts	pending	mit	D2	REST+OAuth/metadata; ADC expansion TODO(port); secretcache local stand-in TODO; token deadline/singleflight/generation guard	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T2 providers; pending TODO(port)
 internal/providers/gcp/secretmanager_test.go	internal/providers/gcp/secretmanager.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/providers/gcp/signing_keys_test.go	internal/providers/gcp/signing_keys.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/ratelimit/ratelimit.go	internal/ratelimit/ratelimit.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	

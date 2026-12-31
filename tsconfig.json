@@ -32,6 +32,8 @@
     "internal/validation/**/*.ts",
     "internal/secretcache/**/*.ts",
     "internal/auditlog/**/*.ts",
-    "internal/rollout/**/*.ts"
+    "internal/rollout/**/*.ts",
+    "internal/providers/**/*.ts",
+    "internal/branch/**/*.ts"
   ]
 }
