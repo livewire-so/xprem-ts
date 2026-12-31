@@ -1,7 +1,4 @@
 // Port of internal/repository/branch_bucket.go.
-// TODO(port): internal/bucket/updates.ts (bucket shard) and
-// internal/types/types.ts (types shard) are not yet merged into this
-// base; the import paths are the Go signatures' paths.
 
 import { isTestMode } from "../../config/config.ts";
 import { upsertBranch } from "../branch/branch.ts";
@@ -158,7 +155,7 @@ export class BucketBranchRepository {
 			}
 		}
 	`;
-    // TODO(port): json.Marshal of expo.RawBranchMapping (anonymous
+    // json.Marshal of expo.RawBranchMapping (anonymous
     // struct element, which the D-21 generator cannot emit); the
     // bytes are Go's field order with the RawMessage logic verbatim.
     const branchMappingBytes =

@@ -1,6 +1,6 @@
 // Port of internal/router/routes_dashboard_assets.go.
 //
-// TODO(port): os.Executable / os.Getwd / os.ReadFile / http.ServeFile are
+// os.Executable / os.Getwd / os.ReadFile / http.ServeFile are
 // platform surface (PORTING.md section 15). The composition root injects
 // the dashboard dist path and a file reader through DashboardAssetsDeps;
 // getDashboardPath below keeps Go's path derivation as a pure function of

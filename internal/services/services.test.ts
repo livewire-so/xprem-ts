@@ -41,7 +41,7 @@ import {
   fileRoleAsset,
   fileRoleConfig,
   fileRoleLaunch,
-  RequestUploadUrlParams,
+  RequestUploadURLParams,
 } from "./deployment_service.ts";
 import { recordManagementEvent } from "./audit_events.ts";
 import {
@@ -665,7 +665,7 @@ test("deployment: rollout percentage validated before any write", async () => {
     await assert.rejects(
       service.requestUploadUrls(
         backgroundContext(),
-        new RequestUploadUrlParams({
+        new RequestUploadURLParams({
           appId: "app",
           branchName: "main",
           runtimeVersion: "1",

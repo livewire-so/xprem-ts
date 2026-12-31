@@ -117,3 +117,47 @@ handlers 17 + router wire/access_app decision); (2) platform driver
 seam for database/repository (promotes 30); (3) provider/objectstore
 data planes (promotes 20); (4) cache/json + redis wire client +
 bucket.go marshal pair; (5) jobs/mcp-service divergence closure.
+
+## Wave-2 seam-closure follow-up (merged 2027-01-01 KST)
+
+Five shards on base `46d40f5` (PR #25 seam closure): jobs-mcp
+(`744c9da`), cache-redis (`576325e`), platform (`fd88652`),
+dataplane (`1dbefa0`), wire (`859c8b7`), integrated on
+`stage5/wave2-integration`. Promotions: wire 20 (handlers 17 +
+router 3, seams deleted, D-21 generics + `--only`), platform 30
+(database 8 + repository 22, pg/deno adapters), dataplane 20
+(providers 8 + objectstore 6 + cdn 6, fetch data planes), cache 3
+(cache/json D-21 seam, Redis RESP wire client, bucket marshal +
+BucketFile single shape), jobs-mcp 5 (jobs 3 + mcp service +
+multipart parser; async-inventory lint gate). Excluded:
+`test/helpers.go` (Go harness only) and clickhouse 2 (Observe-only,
+already decided). Integration conflicts: objectstore BucketFile
+kept as the single `internal/types` shape with dataplane close
+contract; expo import kept cache-redis bytes-based `getJson` pair
+plus dataplane generated pairs (APIError message accessor);
+wire's `--only` import.marshal subset superseded by the fuller
+generated file. Consumer adaptations: expoimport
+assetRequestHeaders Map conversion, multipart parseMediaType from
+middleware/http after seam deletion, signingkeytest fetch-body
+narrowing; APIError.statusHint already narrowed with `Number(...)`
+in the dashboard handler.
+
+Final counts (MAPPING.tsv): MIT production Go population 207 =
+**199 ported** + 4 generated (pgdb) + 1 stub (cmd/api) + 3 excluded
+(clickhouse 2 + test/helpers.go); **pending MIT production Go = 0**.
+ts-only rows 126 (42 added wave-2: platform adapters, generated
+marshal pairs, redisWire, gostd sha1, dataplane tests,
+async-inventory lint). Generated marshal files from cache/dataplane/
+wire are unregistered in MARSHAL_TARGETS (`--only` outputs);
+`generate-marshal --check` stays green on registered targets.
+
+Token ledger: wave-2 Codex-metered 757,917 (per-shard split in
+token-ledger.md), each shard with additional unknown-token Codex
+runs; dataplane/wire remainder and integration Muse direct,
+unmetered deviation; Codex quota exhausted 9:37 PM (timezone
+unstated) during wave-2. Cumulative metered floor 1,078,977.
+
+Open gates (stage 6): real hosting/pooler/device conformance, real
+Redis conformance, live cloud (S3/GCS/Azure/Expo) conformance,
+cmd/api composition root (G-22, still pendingCompositionRoot),
+periodic single-fire on real Postgres, deno timestamptz fidelity.

@@ -13,6 +13,13 @@ import { errorf } from "../gostd/fmt.ts";
 import { queryEscape } from "../gostd/net_url.ts";
 import { trimPrefix, trimSuffix, utf8Bytes } from "../gostd/strings.ts";
 import { zeroTime } from "../gostd/time.ts";
+import {
+  errObjectNotExist,
+  getClient,
+  type GcsClient,
+  type GcsListPage,
+  type GcsWriter,
+} from "../providers/gcp/gcp.ts";
 import { PortError, errorsIs } from "../types/errors.ts";
 import {
   UploadRequest,
@@ -26,71 +33,8 @@ import {
   type Store,
 } from "./store.ts";
 
-// errObjectNotExist is storage.ErrObjectNotExist, the sentinel the
-// seam throws (or wraps) for a missing object.
-export const errObjectNotExist = new PortError(
-  "storage: object doesn't exist",
-  { code: "ErrObjectNotExist" },
-);
-
-export interface GcsWriter {
-  write(chunk: Uint8Array): Promise<void>;
-  // Close commits the object atomically: the full object becomes
-  // visible at the key, or — when close rejects — no partial
-  // object does.
-  close(): Promise<void>;
-  // Abort discards everything written so far without committing:
-  // after a failed copy the store aborts instead of closing, so a
-  // truncated object never becomes visible at the key. (Go closes
-  // the writer on copy error, which commits the partial object;
-  // refusing that partial-object outcome is a recorded fail-closed
-  // divergence.) Abort is idempotent and its error is discarded
-  // by the store in favor of the original copy error.
-  abort(): Promise<void>;
-}
-
-export interface GcsListPage {
-  // Object names and, with a delimiter, common prefixes; either may
-  // be "" on an item, which the store skips as Go does.
-  items: { name: string; prefix: string }[];
-  nextPageToken: string | null;
-}
-
-// GcsClient is the cloud.google.com/go/storage surface gcs.go uses,
-// scoped to one bucket per call. It must honor the AbortSignal.
-//
-// Seam contracts: a writer commits only on close() and discards on
-// abort() (see GcsWriter), so put is atomic and never leaves a
-// partial object; newReader's stream is caller-owned through
-// BucketFile.close(), which cancels it; list pages return a null
-// or empty page token exactly when exhausted and never repeat one.
-export interface GcsClient {
-  attrs(
-    ctx: AbortSignal,
-    bucket: string,
-    key: string,
-  ): Promise<{ updatedNs: bigint }>;
-  newReader(
-    ctx: AbortSignal,
-    bucket: string,
-    key: string,
-  ): Promise<ReadableStream<Uint8Array>>;
-  newWriter(ctx: AbortSignal, bucket: string, key: string): GcsWriter;
-  deleteObject(ctx: AbortSignal, bucket: string, key: string): Promise<void>;
-  copyObject(
-    ctx: AbortSignal,
-    bucket: string,
-    from: string,
-    to: string,
-  ): Promise<void>;
-  listObjects(
-    ctx: AbortSignal,
-    bucket: string,
-    prefix: string,
-    delimiter: string,
-    pageToken: string | null,
-  ): Promise<GcsListPage>;
-}
+export { errObjectNotExist } from "../providers/gcp/gcp.ts";
+export type { GcsClient, GcsListPage, GcsWriter } from "../providers/gcp/gcp.ts";
 
 // Go's gcsStore; exported only because store.ts is a separate module
 // (recorded rename).
@@ -105,13 +49,8 @@ export class GcsStore implements Store {
     if (this.bucket === "") {
       throw new PortError("gcs store: bucket name not set");
     }
-    const client = objectStoreDeps().gcsClient;
-    if (client === undefined) {
-      throw new PortError(
-        "gcs store: data-plane client seam not configured (providers/gcp client not wired)",
-      );
-    }
-    return client;
+    const options = objectStoreDeps();
+    return options.gcsClient ?? getClient(options);
   }
 
   async exists(ctx: AbortSignal, key: string): Promise<boolean> {
@@ -398,9 +337,16 @@ interface GoogleCreds {
 interface GoogleCredsJson {
   client_email: string;
   private_key: string;
+  type: string;
 }
 
 const googleCredsFields: JsonField<GoogleCredsJson>[] = [
+  {
+    name: "type",
+    decode: (d, t) => {
+      t.type = d.readString(t.type);
+    },
+  },
   {
     name: "client_email",
     decode: (d, t) => {
@@ -418,6 +364,8 @@ const googleCredsFields: JsonField<GoogleCredsJson>[] = [
 // loadGoogleCreds mirrors providers/gcp: the service-account JSON
 // arrives base64-encoded in GOOGLE_APPLICATION_CREDENTIALS_B64.
 function loadGoogleCreds(): GoogleCreds {
+  // An explicit signing override takes precedence over the B64 key.
+  // ADC is for API access. Go's signer uses the B64 key directly.
   const injected = objectStoreDeps().gcsCredentials;
   if (injected !== undefined) {
     if (injected.clientEmail === "" || injected.privateKey === "") {
@@ -435,7 +383,7 @@ function loadGoogleCreds(): GoogleCreds {
   } catch (err) {
     throw errorf("failed to decode GOOGLE_APPLICATION_CREDENTIALS_B64: %w", err);
   }
-  const target: GoogleCredsJson = { client_email: "", private_key: "" };
+  const target: GoogleCredsJson = { client_email: "", private_key: "", type: "" };
   let parsed: GoogleCredsJson;
   try {
     parsed = jsonDecode(creds, (d) =>
@@ -443,6 +391,9 @@ function loadGoogleCreds(): GoogleCreds {
     );
   } catch (err) {
     throw errorf("parse GOOGLE_APPLICATION_CREDENTIALS: %w", err);
+  }
+  if (parsed.type === "authorized_user") {
+    throw new PortError("authorized_user credentials cannot sign GCS URLs");
   }
   if (parsed.client_email === "" || parsed.private_key === "") {
     throw new PortError("credentials missing client_email or private_key");

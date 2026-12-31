@@ -59,6 +59,22 @@ function writeSecretManagerError(status: number): Response {
   });
 }
 
+
+// metadataResponse answers the ADC metadata probe (/email) and token
+// endpoint the way the GCE metadata server does, flavor header included.
+function metadataResponse(input: string, token: string): Response {
+  if (input.endsWith("/email")) {
+    return new Response("svc@example.iam.gserviceaccount.com", {
+      status: 200,
+      headers: { "Metadata-Flavor": "Google" },
+    });
+  }
+  return new Response(
+    JSON.stringify({ access_token: token, expires_in: 3600 }),
+    { status: 200, headers: { "Metadata-Flavor": "Google" } },
+  );
+}
+
 test("accessSecretVersion decodes payload", async () => {
   const pem = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n";
   let seenPath = "";
@@ -346,11 +362,8 @@ test("default cache memoizes and a replaced composition drops the token", async 
   let secretCalls = 0;
   const handler: FetchLike = async (input) => {
     if (input.includes("metadata.google.internal")) {
-      tokenCalls++;
-      return new Response(
-        JSON.stringify({ access_token: "tok", expires_in: 3600 }),
-        { status: 200 },
-      );
+      if (input.endsWith("/token")) tokenCalls++;
+      return metadataResponse(input, "tok");
     }
     secretCalls++;
     return writeSecretPayload("key");
@@ -382,7 +395,9 @@ test("in-flight token fetch from a replaced composition cannot repopulate", asyn
     logPrintf: () => {},
     fetch: async (input, init) => {
       if (input.includes("metadata.google.internal")) {
-        return pendingToken;
+        return input.endsWith("/email")
+          ? metadataResponse(input, "old-tok")
+          : pendingToken;
       }
       return writeSecretPayload(
         init?.headers?.["Authorization"] === "Bearer old-tok" ? "old" : "new",
@@ -397,23 +412,15 @@ test("in-flight token fetch from a replaced composition cannot repopulate", asyn
     logPrintf: () => {},
     fetch: async (input, init) => {
       if (input.includes("metadata.google.internal")) {
-        newTokenCalls++;
-        return new Response(
-          JSON.stringify({ access_token: "new-tok", expires_in: 3600 }),
-          { status: 200 },
-        );
+        if (input.endsWith("/token")) newTokenCalls++;
+        return metadataResponse(input, "new-tok");
       }
       return writeSecretPayload(
         init?.headers?.["Authorization"] === "Bearer old-tok" ? "old" : "new",
       );
     },
   });
-  releaseToken(
-    new Response(
-      JSON.stringify({ access_token: "old-tok", expires_in: 3600 }),
-      { status: 200 },
-    ),
-  );
+  releaseToken(metadataResponse("https://metadata/token", "old-tok"));
   assert.equal(await first, "old");
   // The old token must not be cached in the new composition: the next
   // read mints a fresh one through the new fetch.

@@ -1,9 +1,5 @@
 // Port of internal/repository/server_instance_postgres.go.
-// TODO(port): internal/database/database.ts and the generated
-// internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the database
-// shard's actual scalar contract this file is adapted to. errNoRows is pgx.ErrNoRows' identity, owned by
-// the database shard. Import paths are the Go signatures' paths.
+// errNoRows is pgx.ErrNoRows' identity, owned by the database shard.
 
 import { errNoRows, type Engine } from "../database/database.ts";
 import { errorf } from "../gostd/fmt.ts";

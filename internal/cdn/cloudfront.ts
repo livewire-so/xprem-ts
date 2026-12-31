@@ -10,6 +10,7 @@ import { base64StdDecode, base64StdEncode } from "../gostd/encoding_base64.ts";
 import { errorf, sprintf } from "../gostd/fmt.ts";
 import { parseUrl, parseQuery } from "../gostd/net_url.ts";
 import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
+import { getPrivateCloudfrontKey as keyStorePrivateCloudfrontKey } from "../keyStore/keyStore.ts";
 import { PortError } from "../types/errors.ts";
 import {
   bucketKeys,
@@ -38,11 +39,9 @@ function getCloudfrontKeyPairId(): string {
 }
 
 let cloudfrontSourceMismatchLogged = false;
-let cloudfrontPemReaderUnwiredLogged = false;
 
 export function resetCloudfrontForTest(): void {
   cloudfrontSourceMismatchLogged = false;
-  cloudfrontPemReaderUnwiredLogged = false;
 }
 
 function warnCloudfrontSourceMismatch(
@@ -97,92 +96,59 @@ function localKeyPathSelected(): boolean {
   );
 }
 
-// pemReaderUnwired is the configured-but-unreadable local key: a
-// PEM path is selected but no readPemFile seam is wired to read
-// it. That must never silently fall through to another CDN mode
-// (the operator configured CloudFront; serving unsigned direct
-// URLs instead would mask the misconfiguration), so the key
-// counts as present for selection, a warning is logged once, and
-// signing fails with an explicit incomplete-configuration error
-// naming the unwired seam. A wired reader returning "" (missing
-// file) keeps Go's behavior: no key, CloudFront not selected.
-function pemReaderUnwired(): boolean {
-  if (!localKeyPathSelected() || cdnDeps().readPemFile !== undefined) {
-    return false;
-  }
-  if (!cloudfrontPemReaderUnwiredLogged) {
-    cloudfrontPemReaderUnwiredLogged = true;
-    configLogger().printf(
-      "%s",
-      "PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM file reader seam is not wired; CloudFront stays selected and signing will fail until it is wired",
-    );
-  }
-  return true;
-}
-
-// The default key source reproduces keyStore.GetPrivateCloudfrontKey
-// / HasPrivateCloudfrontKey env selection. The Secrets Manager and
-// PEM-file reads are seams: absent, they read as "" — which keeps
-// CloudFront selected-but-failing for a configured secret, exactly
-// as a denied secret does in Go, instead of silently falling
-// through to another CDN mode. The local PEM path follows the same
-// rule via pemReaderUnwired above.
+// The default key source: selection is sync env-source presence
+// (Go's HasPrivateCloudfrontKey without reading the secret), key
+// material comes from the keyStore home package at sign time, whose
+// mode selection/warnings are authoritative. CdnDeps fetchSecret /
+// readPemFile overrides short-circuit the home read for tests and
+// legacy composition. A selected-but-unreadable key (denied secret,
+// missing PEM file, unwired keyStore reader) keeps CloudFront
+// selected and signing fails explicitly — fail-closed, never a
+// silent fallthrough to another CDN mode. That last point diverges
+// from Go for a missing PEM file (Go deselects CloudFront); recorded
+// because deselection would mask the misconfiguration behind
+// unsigned direct URLs.
 const defaultCloudfrontKeySource: CloudfrontKeySource = {
-  getPrivateCloudfrontKey(): string {
+  async getPrivateCloudfrontKey(): Promise<string> {
+    const overrides = cdnDeps();
+    if (overrides.fetchSecret !== undefined || overrides.readPemFile !== undefined) {
+      const secretId = getEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID");
+      const b64 = getEnv("PRIVATE_CLOUDFRONT_KEY_B64");
+      const path = getEnv("PRIVATE_CLOUDFRONT_KEY_PATH");
+      const mode = getEnv("KEYS_STORAGE_TYPE");
+      switch (mode) {
+        case "aws-secrets-manager":
+          warnCloudfrontSourceMismatch(mode, secretId === "", b64 !== "" || path !== "");
+          return secretId === "" ? "" : (overrides.fetchSecret?.(secretId) ?? "");
+        case "environment":
+          warnCloudfrontSourceMismatch(mode, b64 === "", secretId !== "" || path !== "");
+          return decodeB64(b64);
+        case "local":
+          warnCloudfrontSourceMismatch(mode, path === "", secretId !== "" || b64 !== "");
+          return path === "" ? "" : (overrides.readPemFile?.(path) ?? "");
+      }
+      if (secretId !== "") return overrides.fetchSecret?.(secretId) ?? "";
+      if (b64 !== "") return decodeB64(b64);
+      if (path !== "") return overrides.readPemFile?.(path) ?? "";
+      return "";
+    }
+    return keyStorePrivateCloudfrontKey();
+  },
+  hasPrivateCloudfrontKey(): boolean {
     const secretId = getEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID");
     const b64 = getEnv("PRIVATE_CLOUDFRONT_KEY_B64");
-    const path = getEnv("PRIVATE_CLOUDFRONT_KEY_PATH");
     const mode = getEnv("KEYS_STORAGE_TYPE");
     switch (mode) {
       case "aws-secrets-manager":
-        warnCloudfrontSourceMismatch(mode, secretId === "", b64 !== "" || path !== "");
-        if (secretId === "") {
-          return "";
-        }
-        return cdnDeps().fetchSecret?.(secretId) ?? "";
+        return secretId !== "";
       case "environment":
-        warnCloudfrontSourceMismatch(mode, b64 === "", secretId !== "" || path !== "");
-        return decodeB64(b64);
+        return decodeB64(b64) !== "";
       case "local":
-        warnCloudfrontSourceMismatch(mode, path === "", secretId !== "" || b64 !== "");
-        if (path !== "") {
-          pemReaderUnwired();
-        }
-        return path === "" ? "" : (cdnDeps().readPemFile?.(path) ?? "");
+        return localKeyPathSelected();
     }
-    if (secretId !== "") {
-      return cdnDeps().fetchSecret?.(secretId) ?? "";
-    }
-    if (b64 !== "") {
-      return decodeB64(b64);
-    }
-    if (path !== "") {
-      pemReaderUnwired();
-      return cdnDeps().readPemFile?.(path) ?? "";
-    }
-    return "";
-  },
-  hasPrivateCloudfrontKey(): boolean {
-    // A key kept in AWS Secrets Manager counts as present without
-    // reading it: the CDN is chosen once per process, so an
-    // unreadable secret would otherwise disable CloudFront until
-    // the next restart.
-    const mode = getEnv("KEYS_STORAGE_TYPE");
-    if (
-      mode !== "environment" &&
-      mode !== "local" &&
-      getEnv("AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID") !== ""
-    ) {
-      return true;
-    }
-    // A selected PEM path with no reader seam counts as present
-    // for the same reason: selection stays on CloudFront and
-    // signing fails explicitly, instead of a silent fallback to
-    // generic/direct modes.
-    if (pemReaderUnwired()) {
-      return true;
-    }
-    return this.getPrivateCloudfrontKey() !== "";
+    if (secretId !== "") return true;
+    if (b64 !== "") return decodeB64(b64) !== "";
+    return localKeyPathSelected();
   },
 };
 
@@ -245,7 +211,7 @@ export class CloudfrontCDN implements CDN {
     const domain = getCloudfrontDomain();
     const keyPairId = getCloudfrontKeyPairId();
     const privateCloudfrontCert =
-      cloudfrontKeySource().getPrivateCloudfrontKey();
+      await cloudfrontKeySource().getPrivateCloudfrontKey();
 
     if (domain === "" || keyPairId === "" || privateCloudfrontCert === "") {
       // Go's single message for every incomplete configuration,
@@ -255,10 +221,10 @@ export class CloudfrontCDN implements CDN {
       if (
         privateCloudfrontCert === "" &&
         cdnDeps().cloudfrontKey === undefined &&
-        pemReaderUnwired()
+        localKeyPathSelected()
       ) {
         throw new PortError(
-          "CloudFront configuration is incomplete: PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM file reader seam is not wired",
+          "CloudFront configuration is incomplete: PRIVATE_CLOUDFRONT_KEY_PATH is set but the PEM key could not be read",
         );
       }
       throw new PortError("CloudFront configuration is incomplete");

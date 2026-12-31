@@ -15,16 +15,12 @@ import {
 import { Engine } from "../../database.ts";
 import { JsonSyntaxError } from "../../../gostd/encoding_json.ts";
 import { PortError } from "../../../types/errors.ts";
+import { Update, UpdateAssetMapping } from "../../../types/types.ts";
 import { Queries } from "../pgdb/db.ts";
-import type {
-  Executor,
-  QueryResult,
-  UpdateAssetMapping,
-} from "../pgdb/runtime.ts";
+import type { Executor, QueryResult } from "../pgdb/runtime.ts";
 import {
   initBackfillUpdateAssetMappingMigration,
   upBackfillUpdateAssetMapping,
-  type BucketUpdateRef,
 } from "./20260913120000_backfill_update_asset_mapping.ts";
 import { setEngine } from "./engine.ts";
 
@@ -42,7 +38,7 @@ function setup(): void {
 
 const ctx = new AbortController().signal;
 const appId = "11111111-1111-1111-1111-111111111111";
-const mapping: UpdateAssetMapping = {
+const mapping = new UpdateAssetMapping({
   launchAsset: {
     hash: "h",
     key: "k",
@@ -50,7 +46,7 @@ const mapping: UpdateAssetMapping = {
     contentType: "application/javascript",
   },
   assets: [],
-};
+});
 
 class FakeDb implements Executor {
   rows: unknown[][] = [];
@@ -94,10 +90,8 @@ test("copies valid mappings, skips corrupt and missing metadata", async () => {
   db.rows = [row(1001n), row(1002n), row(1003n), row(1004n)];
   installEngine(db);
   initBackfillUpdateAssetMappingMigration({
-    getUpdateAssetMapping: async (
-      _ctx: AbortSignal,
-      update: BucketUpdateRef,
-    ) => {
+    getUpdateAssetMapping: async (_ctx, update) => {
+      assert.ok(update instanceof Update);
       if (update.updateId === "1002") return null;
       if (update.updateId === "1003") {
         throw new JsonSyntaxError("invalid character", 1);
@@ -119,10 +113,7 @@ test("storage errors abort and keep mappings copied before the failure", async (
   db.rows = [row(1001n), row(1011n)];
   installEngine(db);
   initBackfillUpdateAssetMappingMigration({
-    getUpdateAssetMapping: async (
-      _ctx: AbortSignal,
-      update: BucketUpdateRef,
-    ) => {
+    getUpdateAssetMapping: async (_ctx, update) => {
       if (update.updateId === "1011") {
         throw new PortError("read metadata: is a directory");
       }

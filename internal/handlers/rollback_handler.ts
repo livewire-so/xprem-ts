@@ -1,7 +1,4 @@
 // Port of internal/handlers/rollback_handler.go.
-//
-// TODO(port): the deployment service comes from services_seam.ts until
-// internal/services is integrated.
 
 import { marshalUpdate } from "../types/types.marshal.ts";
 import { parsePlatform } from "../types/types.ts";
@@ -15,12 +12,9 @@ import {
   newUuidString,
   queryValue,
   serviceContext,
-} from "./http_seam.ts";
-import {
-  type DeploymentService,
-  errActiveRolloutBlocksPublish,
-  errUnauthorized,
-} from "./services_seam.ts";
+} from "../middleware/http.ts";
+import { errUnauthorized } from "../services/cli_auth_service.ts";
+import { type DeploymentService, errActiveRolloutBlocksPublish } from "../services/deployment_service.ts";
 
 export class RollbackHandler {
   deploymentService: DeploymentService;

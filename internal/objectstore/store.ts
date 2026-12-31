@@ -6,17 +6,8 @@
 // promotes it to the content-addressed key, DeletePrefix refuses the
 // whole store. None of that may weaken here.
 //
-// Seams (no cloud SDK dependency, PORTING.md sections 1/12): the data
-// plane of each cloud driver and the local filesystem sit behind the
-// injected interfaces declared in the driver files, wired once by the
-// composition root through initObjectStore. Signing is NOT a seam:
-// S3 SigV4 presign (s3.ts), GCS V4 signed URLs (gcs.ts) and Azure SAS
-// (azure.ts) are pure implementations. A driver whose seam is absent
-// fails closed with an explicit error, never a silent fallback.
-// TODO(port): runtime data-plane clients behind the S3/GCS/Azure
-// seams and a platform LocalFileSystem (internal/providers/* and
-// platform/* ports); until they land, cloud/local data operations
-// refuse instead of pretending (gap: providers not yet ported)
+// S3 has a fetch-backed data plane. Azure and GCS use injected clients,
+// and the local filesystem remains a platform seam.
 
 import { getEnv } from "../../config/config.ts";
 import { sprintf } from "../gostd/fmt.ts";
@@ -27,74 +18,34 @@ import {
 } from "../gostd/path_filepath.ts";
 import { systemClock, type Clock } from "../types/clock.ts";
 import { PortError } from "../types/errors.ts";
+import { BucketFile } from "../types/types.ts";
 import { AzureStore, type AzureClient } from "./azure.ts";
 import { GcsStore, type GcsClient } from "./gcs.ts";
 import { LocalStore, type LocalFileSystem } from "./local.ts";
-import { S3Store, type AwsCredentials, type S3Client } from "./s3.ts";
+import { S3Store } from "./s3.ts";
+import type { AwsCredentials, AwsTransportDeps, S3Client } from "../providers/aws/aws.ts";
 
-// BucketFile is types.BucketFile: a readable byte stream plus the
-// object's creation/modification time as bigint Unix nanoseconds
-// (PORTING.md section 8; zeroTime when the backend reports none).
-// TODO(port): move to internal/types/types.ts when that file ports;
-// the shape is frozen here so callers do not fork it (D-22 seam rule)
+// BucketFile is the single shared shape from internal/types (cache-redis
+// convergence): a readable byte stream plus creation/modification time as
+// bigint Unix nanoseconds, with the close contract documented on bucketFile
+// below (dataplane). Re-exported here for store consumers.
+export type { BucketFile };
+
+// Store.get returns the shared types.BucketFile with a non-null reader
+// and a creation/modification time in Unix nanoseconds (zeroTime when
+// unknown). The caller must close it after EOF, on error or when unread,
+// just as Go callers defer Reader.Close(). Repeated calls share the
+// first outcome, including cancellation or descriptor close errors.
 //
-// Close contract (Go's io.ReadCloser): the caller owns the file and
-// must call close() exactly as Go callers defer Reader.Close() —
-// after reading to EOF, after abandoning the stream unread, and on
-// every error path in between. close() is idempotent: repeated
-// calls return the same outcome and never throw a second, different
-// error. For cloud streams close() cancels the underlying body, so
-// an unread object does not pin a connection; for local files it
-// runs the seam's descriptor close. If the caller locked reader
-// with getReader(), the stream cannot be cancelled through
-// BucketFile (ReadableStream.cancel rejects while locked, even
-// after EOF or an error): close() absorbs that rejection and
-// resolves without cancelling, and the lock holder stays
-// responsible for cancelling or releasing its reader. A repeated
-// close() returns that same resolved outcome; it does not retry
-// the cancel after the lock is released. The local descriptor
-// close still runs while locked, per the LocalFileSystem seam
-// contract.
-export interface BucketFile {
-  reader: ReadableStream<Uint8Array>;
-  createdAt: bigint;
-  close(): Promise<void>;
-}
-
-// bucketFile builds a BucketFile whose close() runs closeOnce at
-// most once, defaulting to cancelling the body stream. Package-
-// internal in spirit; exported for the driver files.
+// Cloud files cancel the body unless locked. The lock holder then owns
+// cancellation, and close() resolves without retrying after unlock.
+// Local files use closeOnce to close the descriptor even while locked.
 export function bucketFile(
   reader: ReadableStream<Uint8Array>,
   createdAt: bigint,
   closeOnce?: () => Promise<void>,
 ): BucketFile {
-  let closing: Promise<void> | null = null;
-  return {
-    reader,
-    createdAt,
-    close(): Promise<void> {
-      closing ??= (async () => {
-        if (closeOnce !== undefined) {
-          await closeOnce();
-          return;
-        }
-        try {
-          await reader.cancel();
-        } catch (err) {
-          // A locked stream rejects cancel even after EOF: the
-          // lock holder owns the reader (see the BucketFile close
-          // contract), so that rejection is absorbed and close()
-          // resolves. An unlocked stream's cancel failure is a
-          // real close error and propagates, idempotently.
-          if (!reader.locked) {
-            throw err;
-          }
-        }
-      })();
-      return closing;
-    },
-  };
+  return new BucketFile({ reader, createdAt }, closeOnce);
 }
 
 // cancelBodyQuietly cancels a put body the store took ownership of
@@ -171,9 +122,9 @@ export interface Store {
   presignPut(ctx: AbortSignal, key: string): Promise<UploadRequest>;
 }
 
-// UploadRequest describes a PUT, including any per-file authorization
+// UploadRequest describes a PUT, including optional per-file authorization
 // headers. headers is null exactly when Go's map is nil (omitempty).
-// TODO(port): marshal/decode pair is D-21 generated, not hand-written
+// The D-21 generated marshal/decode pair lives in store.marshal.ts.
 export class UploadRequest {
   url: string;
   method: string;
@@ -215,18 +166,15 @@ export const modeGcs: Mode = "gcs";
 export const modeAzure: Mode = "azure";
 export const modeLocal: Mode = "local";
 
-// ObjectStoreDeps is the composition-root seam. Every field is
-// optional; absent data-plane seams fail closed per driver, while
-// signing falls back to the config environment exactly as the Go
-// providers read it.
-export interface ObjectStoreDeps {
-  // Signing clock (presign/SAS expiry); system clock by default.
-  clock?: Clock;
+// Optional composition-root overrides for storage and cloud transport.
+export interface ObjectStoreDeps extends AwsTransportDeps {
   // Platform filesystem for the local driver.
   localFs?: LocalFileSystem;
   // Cloud data-plane clients.
   s3Client?: S3Client;
   gcsClient?: GcsClient;
+  // Platform path for the well-known GCS ADC file.
+  adcFilePath?: string;
   azureClient?: AzureClient;
   // Working directory for filepath.Abs in sameLocation; mirrored
   // code cannot read it. Absent: relative locations still compare
@@ -239,13 +187,8 @@ export interface ObjectStoreDeps {
   // non-finite value also falls back to 8 rather than unbounding
   // the fan-out.
   concurrencyLimit?: number;
-  // Azure copy poll sleep; setTimeout by default. Must reject when
-  // the signal aborts.
-  sleep?: (ms: number, ctx: AbortSignal) => Promise<void>;
-  // AWS credentials beyond the static env pair (instance role, SSO):
-  // consulted only when AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY are
-  // not both set, mirroring providers/aws. Resolves null when the
-  // chain finds nothing.
+  // Static S3 env keys take precedence. Otherwise an injected provider
+  // overrides the default chain, including when it returns null.
   awsCredentialsProvider?: () => Promise<AwsCredentials | null>;
   // GCS signing credentials beyond GOOGLE_APPLICATION_CREDENTIALS_B64.
   // An empty clientEmail or privateKey is refused, exactly as the

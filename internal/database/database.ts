@@ -9,8 +9,9 @@
 // living in platform/<runtime>/. The composition root injects the
 // factory through initPostgresDriver; without it,
 // newPostgresEngine fails closed instead of pretending a pool
-// exists. TODO(port): platform driver adapters (pg/deno-postgres)
-// behind PostgresDriverFactory (gap: platform ports not yet landed)
+// exists. Platform adapters live in platform/<runtime>/postgres.ts (pg core
+// platform/postgres/pg-executor.ts, Deno platform/supabase-edge/postgres.ts);
+// the composition root calls their init*PostgresDriver.
 
 import { configLogger, getEnv } from "../../config/config.ts";
 import { sprintf } from "../gostd/fmt.ts";
@@ -34,9 +35,8 @@ export { DbError, errNoRows };
 
 // Context sentinels (Go context.Canceled / context.DeadlineExceeded)
 // for the database paths that branch on them.
-// TODO(port): move to a shared context module when one lands; the
-// providers shards carry shard-local copies with distinct identity,
-// which must be unified there (gap: no context module yet)
+// providers/aws and providers/gcp carry distinct-identity copies that
+// must be unified in a shared context module.
 export const errContextCanceled = new PortError("context canceled", {
   code: "Canceled",
 });
@@ -295,8 +295,7 @@ export async function newPostgresEngine(
   const factory = driverFactory;
   if (factory === null) {
     throw new PortError(
-      "database configuration error: no Postgres driver is wired " +
-        "(TODO(port): platform driver adapter, D-4)",
+      "database configuration error: no Postgres driver is wired",
     );
   }
   let parsedConfig: unknown;

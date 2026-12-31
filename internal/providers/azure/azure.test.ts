@@ -218,7 +218,7 @@ test("account key is encapsulated and base64 errors use the SDK wording", () => 
   );
 });
 
-test("getClient rejects a malformed service URL and fails closed by default", () => {
+test("getClient rejects a malformed service URL and defaults to the real client", () => {
   setup({
     AZURE_STORAGE_ACCOUNT_NAME: azuriteAccountName,
     AZURE_STORAGE_ACCOUNT_KEY: azuriteAccountKey,
@@ -234,11 +234,14 @@ test("getClient rejects a malformed service URL and fails closed by default", ()
   assert.throws(() => getClient(), /invalid service URL/);
 
   setAzuriteEnv();
-  assert.throws(() => getClient(), /TODO\(port\).*not implemented/);
+  const direct = getClient();
+  assert.equal(direct.serviceUrl, "http://127.0.0.1:10000/devstoreaccount1");
+  assert.equal(typeof direct.uploadStream, "function");
 
   initAzureProvider({
     clock: new FakeClock({ wallNs: 1767323345n * 1_000_000_000n }),
-    newClient: (serviceUrl, credential) => ({ serviceUrl, credential }),
+    newClient: (serviceUrl, credential) =>
+      ({ serviceUrl, credential }) as never,
   });
   assert.equal(
     getClient().serviceUrl,

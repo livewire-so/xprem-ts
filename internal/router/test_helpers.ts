@@ -19,26 +19,26 @@ import {
 import { CliCredential } from "../services/request_context.ts";
 import { PortError } from "../types/errors.ts";
 import { decodeRawTargetPath, type MuxRouter } from "./router.ts";
+import type { ApiKeyHandler } from "../handlers/dashboard/api_keys_handler.ts";
+import type { AppHandler } from "../handlers/dashboard/apps_handler.ts";
+import type { AuthHandler } from "../handlers/dashboard/auth_handler.ts";
+import type { BranchHandler } from "../handlers/dashboard/branches_handler.ts";
+import type { BundlePatchHandler } from "../handlers/dashboard/bundle_patches_handler.ts";
+import type { ChannelHandler } from "../handlers/dashboard/channels_handler.ts";
+import type { ExpoImportHandler } from "../handlers/dashboard/expo_import_handler.ts";
+import type { RolloutHandler } from "../handlers/dashboard/rollouts_handler.ts";
+import type { SettingsHandler } from "../handlers/dashboard/settings_handler.ts";
+import type { UpdateHandler } from "../handlers/dashboard/updates_handler.ts";
+import type { UsersHandler } from "../handlers/dashboard/users_handler.ts";
+import type { BranchListHandler } from "../handlers/branch_list_handler.ts";
+import type { ExpoProtocolHandler } from "../handlers/manifest_handler.ts";
+import type { RepublishHandler } from "../handlers/republish_handler.ts";
+import type { RollbackHandler } from "../handlers/rollback_handler.ts";
+import type { UploadHandler } from "../handlers/upload_handler.ts";
+import type { AppVisibilitySeam } from "./access_app.ts";
 import {
   initDependencies,
-  type ApiKeyHandler,
   type AppContainer,
-  type AppHandler,
-  type AuthHandler,
-  type BranchHandler,
-  type BranchListHandler,
-  type BundlePatchHandler,
-  type ChannelHandler,
-  type ExpoImportHandler,
-  type ExpoProtocolHandler,
-  type InitDependenciesDeps,
-  type RepublishHandler,
-  type RollbackHandler,
-  type RolloutHandler,
-  type SettingsHandler,
-  type UpdateHandler,
-  type UploadHandler,
-  type UsersHandler,
 } from "./wire.ts";
 
 export function setupConfig(env: Record<string, string> = {}): string[] {
@@ -74,9 +74,12 @@ function group<T extends object>(name: string, fields: (keyof T)[]): T {
 }
 
 export function makeContainer(
-  overrides: InitDependenciesDeps = {},
+  overrides: Partial<AppContainer> & {
+    appVisibility?: AppVisibilitySeam;
+  } = {},
 ): AppContainer {
-  const deps: InitDependenciesDeps = {
+  const { appVisibility, ...containerOverrides } = overrides;
+  const named: Partial<AppContainer> = {
     authHandler: group<AuthHandler>("authHandler", ["loginHandler", "refreshTokenHandler"]),
     dashboardAuthService: {
       async authenticateSession(_scope: unknown, token: string) {
@@ -161,10 +164,10 @@ export function makeContainer(
       "deleteChannelHandler",
       "setBranchSurfingHandler",
     ]),
-    expoProtocolHandler: group<ExpoProtocolHandler>("expoProtocolHandler", [
-      "handleManifest",
-      "handleAssets",
-    ]),
+    expoProtocolHandler: group<ExpoProtocolHandler & { handleAssets: Handler }>(
+      "expoProtocolHandler",
+      ["handleManifest", "handleAssets"],
+    ),
     rollbackHandler: group<RollbackHandler>("rollbackHandler", ["handleRollback"]),
     rolloutHandler: group<RolloutHandler>("rolloutHandler", [
       "startChannelRolloutHandler",
@@ -203,14 +206,30 @@ export function makeContainer(
       "deleteUserHandler",
     ]),
     geoMiddleware: null,
-    // The test container models a single-tenant composition root:
-    // app visibility is asserted explicitly through the seam, the
-    // way a stateless deployment must. Tests for the no-seam refusal
-    // construct FailClosedRbacService directly.
-    appVisibility: async () => true,
-    ...overrides,
+    ...containerOverrides,
   };
-  const [container] = initDependencies(deps);
+  // Infrastructure fakes: construction only assigns them, and every
+  // handler the routing matrix can reach is replaced by a named
+  // group above, so empty objects suffice. The test container
+  // models a single-tenant composition root: app visibility is
+  // asserted explicitly through the seam, the way a stateless
+  // deployment must. Tests for the no-seam refusal construct
+  // FailClosedRbacService directly.
+  const fake = {} as never;
+  const [container] = initDependencies({
+    authRepo: fake,
+    appRepo: fake,
+    branchRepo: fake,
+    channelRepo: fake,
+    updateRepo: fake,
+    blobRepo: fake,
+    blobStore: fake,
+    updateStore: fake,
+    patchStore: fake,
+    cache: fake,
+    appVisibility: appVisibility ?? (async () => true),
+    overrides: named,
+  });
   return container;
 }
 

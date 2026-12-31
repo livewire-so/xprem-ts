@@ -8,18 +8,10 @@
 // internal/update. Context is the caller's AbortSignal throughout
 // (section 7); a detached scope is a fresh never-aborting signal.
 //
-// BucketFile ownership: internal/types owns the type (types.BucketFile,
-// reader nullable, createdAt bigint Unix nanoseconds); this shard only
-// consumes it. internal/objectstore still carries a duplicate
-// interface (non-null reader, plus a close() the types shape does
-// not declare).
-// TODO(integration): converge on one BucketFile -- objectstore
-// returning types.BucketFile, with reader-close ownership settled
-// in that single shape. Until then closeBucketFile prefers the
-// store's close() when the runtime object carries one and falls
-// back to cancelling the reader, and a null reader reaching this
-// shard is a corrupt store result that fails closed
-// (requireReader), never an empty file.
+// Bucket and objectstore share internal/types.BucketFile. Its reader
+// is nullable because Go's io.ReadCloser can be nil (e.g. list pages).
+// Files returned by Store.get carry a non-null reader and transfer
+// close ownership to the caller.
 
 import type { Clock } from "../types/clock.ts";
 import { systemClock } from "../types/clock.ts";
@@ -209,23 +201,12 @@ export async function closeReader(
   }
 }
 
-// closeBucketFile is file.Reader.Close() for a whole BucketFile:
-// the store's close() when present (it may release more than the
-// stream, e.g. a connection), otherwise a reader cancel. Errors
-// are discarded as Go discards them. The reader must be unlocked
-// either way; readAllBytes/hashCheckedReader guarantee that.
+// closeBucketFile mirrors Go's deferred file.Reader.Close().
 export async function closeBucketFile(file: BucketFile): Promise<void> {
-  const close = (file as { close?: unknown }).close;
-  if (typeof close === "function") {
-    try {
-      await (close as () => Promise<void>).call(file);
-    } catch {
-      // Go discards the Close error.
-    }
-    return;
-  }
-  if (file.reader !== null) {
-    await closeReader(file.reader);
+  try {
+    await file.close();
+  } catch {
+    // Go discards the Close error.
   }
 }
 
@@ -345,15 +326,9 @@ export function setBucketInstanceForTest(bucket: Bucket | null): void {
   bucketOnceDone = true;
 }
 
-// TODO(marshal): FileUploadRequest has Go json tags
-// (requestUploadUrl/fileName/filePath/originalFileName/hash, headers
-// omitempty with null distinct from an empty map) but no generated
-// marshal/decode pair yet (D-21: bucket.marshal.ts is the
-// generator's output, never hand-written). Until it lands, callers
-// must not JSON.stringify this class -- the field names differ from
-// the wire names and a null headers map would serialize instead of
-// being omitted. The handlers/services shard that first puts this
-// on the wire owns generating the pair.
+// Callers must use marshalFileUploadRequest and decodeFileUploadRequest
+// from bucket.marshal.ts for Go JSON semantics. Never JSON.stringify
+// this class.
 export class FileUploadRequest {
   requestUploadUrl = "";
   fileName = "";
@@ -364,7 +339,7 @@ export class FileUploadRequest {
   // RequestUploadUrl. Azure Put Blob rejects requests missing
   // x-ms-blob-type, and carrying the requirement in the response keeps
   // the CLI provider-agnostic. Local uploads carry their per-file token here.
-  // null is Go's nil map, distinct from an empty map for JSON omitempty.
+  // null is Go's nil map. JSON omitempty skips both nil and empty maps.
   headers: Map<string, string> | null = null;
 
   constructor(init?: Partial<FileUploadRequest>) {

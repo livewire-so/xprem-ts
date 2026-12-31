@@ -13,20 +13,22 @@
 //   createBranch(appId, branch): Promise<void> match the branch shard's
 //   assumption exactly.
 // - makeGraphQLRequest returns the decoded body instead of filling a
-//   result out-parameter; the anonymous response structs become local
-//   structural decoders over gostd jsonUnmarshal.
-// TODO(port): replace the structural decoders with the D-21 generated
-// marshal/decode pairs when the generator lands (D-21). Until then a
-// field of the wrong JSON type reads as its zero value instead of a
-// Go decode error, except where a check below rejects it explicitly.
-// - Go's http.Client (no timeout on the GraphQL client, redirect follow
-//   up to 10) becomes fetch defaults (follow up to 20, no timeout);
+//   result out-parameter. Named structs decode through D-21 generated
+//   pairs where the generator can emit them (history/import marshal
+//   files; the generator refuses expo.go's anonymous nested
+//   RawBranchMapping.Data, a recorded generator limitation). The
+//   anonymous GraphQL envelopes decode through the strict helpers
+//   below: a field of the wrong JSON type is a decode error, exactly
+//   as Go's struct decode makes it — never a silent zero value.
+//   Missing/null fields keep Go's zero-value/no-op semantics.
+// - Redirects follow Go's http.Client explicitly (manual loop, max
+//   10, method rewriting, sensitive-header stripping cross-host);
 //   network-failure error text is the fetch TypeError's, not Go's
 //   *url.Error text (PORTING.md section 11).
-// TODO(port): operational decision — the GraphQL client inherits Go's
-// missing timeout, so a hung api.expo.dev hangs every caller that
-// passes context.Background(); decide a deadline (and which callers
-// may exceed it) before this serves production traffic
+// - No GraphQL timeout, matching Go: a hung api.expo.dev hangs
+//   callers on a never-aborting signal. Recorded operational
+//   divergence decision: parity over inventing a deadline Go does
+//   not have; callers that need a bound pass their own signal.
 // - Divergence (fail-closed): Go's expo.go callers ignore the GraphQL
 //   errors array and read zero values (createBranch even reports
 //   success for a rejected mutation). This port throws on a non-empty
@@ -35,10 +37,14 @@
 import { getAppConfig } from "../../../config/apps.ts";
 import { isTestMode } from "../../../config/config.ts";
 import { getJson, setJson } from "../../cache/json.ts";
-import { jsonQuote, jsonUnmarshal } from "../../gostd/encoding_json.ts";
+import { jsonEncodeFloat, jsonQuote, jsonUnmarshal } from "../../gostd/encoding_json.ts";
 import { sprintf } from "../../gostd/fmt.ts";
 import { stringFromUtf8, trimSpace, utf8Bytes } from "../../gostd/strings.ts";
 import { PortError } from "../../types/errors.ts";
+import { decodeChannelResolution, marshalChannelResolution } from "../../types/types.marshal.ts";
+import { ChannelResolution } from "../../types/types.ts";
+
+export { ChannelResolution };
 import {
   appNameCacheKey,
   appNameCacheTTLSeconds,
@@ -95,18 +101,6 @@ export class RawBranchMapping {
   data: { branchId: string; branchMappingLogic: string }[] | null = null;
 
   constructor(init?: Partial<RawBranchMapping>) {
-    Object.assign(this, init);
-  }
-}
-
-// ChannelResolution mirrors internal/types.ChannelResolution (types.ts is
-// another shard; rollout is never set by this provider).
-export class ChannelResolution {
-  id = "";
-  branchName = "";
-  rollout: unknown = null;
-
-  constructor(init?: Partial<ChannelResolution>) {
     Object.assign(this, init);
   }
 }
@@ -206,9 +200,8 @@ export function setAuthHeaders(
 
 // goJsonMarshal encodes a value the way Go's json.Marshal does for the
 // shapes GraphQL variables carry: map keys sorted, strings through
-// jsonQuote (HTML escaping: <, >, & become \u003c etc.).
-// TODO(port): float formatting follows JSON.stringify, not Go's
-// strconv shortest-form rules; variables here are strings and ints
+// jsonQuote (HTML escaping: <, >, & become \u003c etc.), numbers
+// through the gostd Go float encoder (strconv shortest form).
 export function goJsonMarshal(value: unknown): string {
   if (value === null || value === undefined) {
     return "null";
@@ -216,8 +209,11 @@ export function goJsonMarshal(value: unknown): string {
   if (typeof value === "string") {
     return jsonQuote(value);
   }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return JSON.stringify(value);
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (typeof value === "number") {
+    return jsonEncodeFloat(value, 64);
   }
   if (Array.isArray(value)) {
     return "[" + value.map(goJsonMarshal).join(",") + "]";
@@ -229,6 +225,90 @@ export function goJsonMarshal(value: unknown): string {
     keys.map((k) => jsonQuote(k) + ":" + goJsonMarshal(record[k])).join(",") +
     "}"
   );
+}
+
+
+// followRedirects is Go http.Client's default redirect policy over the
+// fetch seam: at most 10 redirects, 301/302/303 rewrite POST to GET
+// and drop the body (303 rewrites every method but HEAD), 307/308
+// preserve method and body, relative Location resolves against the
+// current URL, and sensitive headers (Authorization, expo-session,
+// Cookie) are stripped when the host changes — Go drops them outside
+// the original domain tree; same-host and subdomain hops keep them.
+export async function followRedirects(
+  fetchFn: (
+    input: string,
+    init: {
+      method: string;
+      headers: Record<string, string>;
+      body?: string;
+      signal: AbortSignal;
+      redirect: "manual";
+    },
+  ) => Promise<Response>,
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+    signal: AbortSignal;
+  },
+): Promise<Response> {
+  let currentUrl = url;
+  let method = init.method;
+  let body = init.body;
+  let headers = { ...init.headers };
+  for (let hop = 0; ; hop++) {
+    const resp = await fetchFn(currentUrl, {
+      method,
+      headers,
+      body,
+      signal: init.signal,
+      redirect: "manual",
+    });
+    if (![301, 302, 303, 307, 308].includes(resp.status)) {
+      return resp;
+    }
+    const location = resp.headers.get("Location");
+    if (location === null || location === "") {
+      return resp;
+    }
+    if (hop >= 10) {
+      await resp.body?.cancel().catch(() => undefined);
+      throw new PortError("stopped after 10 redirects");
+    }
+    await resp.body?.cancel().catch(() => undefined);
+    const nextUrl = new URL(location, currentUrl);
+    if (
+      (resp.status === 303 && method !== "HEAD") ||
+      ((resp.status === 301 || resp.status === 302) && method === "POST")
+    ) {
+      method = "GET";
+      body = undefined;
+      headers = { ...headers };
+      delete headers["Content-Type"];
+      delete headers["Content-Length"];
+    }
+    const currentHost = new URL(currentUrl).hostname;
+    if (
+      nextUrl.hostname !== currentHost &&
+      !nextUrl.hostname.endsWith("." + currentHost)
+    ) {
+      headers = { ...headers };
+      for (const name of Object.keys(headers)) {
+        const lower = name.toLowerCase();
+        if (
+          lower === "authorization" ||
+          lower === "expo-session" ||
+          lower === "cookie" ||
+          lower === "cookie2"
+        ) {
+          delete headers[name];
+        }
+      }
+    }
+    currentUrl = nextUrl.href;
+  }
 }
 
 // makeGraphQLRequest posts one GraphQL operation to the Expo API and
@@ -255,12 +335,11 @@ export async function makeGraphQLRequest(
     // duplicates.
     requestHeaders[canonicalHeaderName(key)] = value;
   }
-  const resp = await deps.fetch("https://api.expo.dev/graphql", {
-    method: "POST",
-    headers: requestHeaders,
-    body,
-    signal,
-  });
+  const resp = await followRedirects(
+    (input, init) => deps.fetch(input, init),
+    "https://api.expo.dev/graphql",
+    { method: "POST", headers: requestHeaders, body, signal },
+  );
   if (resp.status !== 200) {
     let responseBody: string;
     try {
@@ -337,25 +416,49 @@ function testModeHeaders(operationName: string): Record<string, string> {
   return headers;
 }
 
-// Structural decode helpers over jsonUnmarshal output. A field of the
-// wrong JSON type is a decode error in Go; here it reads as the zero
-// value, which the callers' empty checks then reject the same way.
+// Strict decode helpers over jsonUnmarshal output, mirroring Go's
+// struct decode of the anonymous GraphQL envelopes: a missing or null
+// field is the zero value (Go no-op), a field of the wrong JSON type
+// is a decode error. Fail-closed: a malformed Expo answer must never
+// degrade into empty strings a caller could mistake for real data.
+function jsonTypeName(value: unknown): string {
+  if (Array.isArray(value)) return "array";
+  if (value === null) return "null";
+  return typeof value;
+}
+
 export function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  if (value === undefined || value === null) return {};
+  if (typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  throw new PortError(
+    `json: cannot unmarshal ${jsonTypeName(value)} into struct`,
+  );
 }
 
 export function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
+  if (value === undefined || value === null) return [];
+  if (Array.isArray(value)) return value;
+  throw new PortError(
+    `json: cannot unmarshal ${jsonTypeName(value)} into slice`,
+  );
 }
 
 export function asString(value: unknown): string {
-  return typeof value === "string" ? value : "";
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  throw new PortError(
+    `json: cannot unmarshal ${jsonTypeName(value)} into string`,
+  );
 }
 
 export function asStringOrNull(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") return value;
+  throw new PortError(
+    `json: cannot unmarshal ${jsonTypeName(value)} into string`,
+  );
 }
 
 // throwIfGraphQLErrors fails closed on a GraphQL errors array (see the
@@ -492,7 +595,8 @@ export async function fetchUserAccountInformations(
     const [account, ok] = await getJson(
       deps.cache,
       cacheKey,
-      decodeUserAccount,
+      // Generated pair awaits anonymous-struct support in the generator.
+      (bytes) => decodeUserAccount(jsonUnmarshal(bytes)),
     );
     if (ok && account !== null) {
       return account;
@@ -698,8 +802,19 @@ export async function fetchAppName(
 export function decodeRawBranchMapping(raw: string): RawBranchMapping {
   const parsed = asRecord(jsonUnmarshal(utf8Bytes(raw)));
   const data = parsed["data"];
+  const version = parsed["version"];
+  if (
+    version !== undefined &&
+    version !== null &&
+    (typeof version !== "number" || !Number.isInteger(version))
+  ) {
+    throw new PortError("json: cannot unmarshal into RawBranchMapping.version");
+  }
+  if (data !== undefined && data !== null && !Array.isArray(data)) {
+    throw new PortError("json: cannot unmarshal into RawBranchMapping.data");
+  }
   return new RawBranchMapping({
-    version: typeof parsed["version"] === "number" ? parsed["version"] : 0,
+    version: typeof version === "number" ? version : 0,
     data: Array.isArray(data)
       ? data.map((entry) => {
           const record = asRecord(entry);
@@ -732,24 +847,6 @@ export function plainMappingBranchId(mapping: RawBranchMapping): string {
     }
   }
   return "";
-}
-
-function decodeChannelResolution(value: unknown): ChannelResolution {
-  const record = asRecord(value);
-  return new ChannelResolution({
-    id: asString(record["id"]),
-    branchName: asString(record["branchName"]),
-    rollout: record["rollout"] ?? null,
-  });
-}
-
-function marshalChannelResolution(resolution: ChannelResolution): string {
-  // Go marshals the struct with omitempty on rollout; this provider never
-  // sets it, so the cached payload is id+branchName only.
-  return JSON.stringify({
-    id: resolution.id,
-    branchName: resolution.branchName,
-  });
 }
 
 export async function fetchChannelMapping(

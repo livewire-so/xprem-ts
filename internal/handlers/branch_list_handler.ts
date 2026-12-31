@@ -1,7 +1,4 @@
 // Port of internal/handlers/branch_list_handler.go.
-//
-// TODO(port): the channel service and protocol error come from
-// services_seam.ts until internal/services is integrated.
 
 import { byteLength } from "../gostd/strings.ts";
 import { errNotSupportedInStatelessMode } from "../repository/errors.ts";
@@ -19,12 +16,10 @@ import {
   newUuidString,
   queryValue,
   serviceContext,
-} from "./http_seam.ts";
+} from "../middleware/http.ts";
 import { resolveAppId } from "./manifest_handler.ts";
-import {
-  type ChannelService,
-  ExpoProtocolError,
-} from "./services_seam.ts";
+import { type ChannelService } from "../services/channel_service.ts";
+import { ExpoProtocolError } from "../services/expo_protocol_service.ts";
 
 // BranchListHandler serves the branches a device may ask to be served
 // instead of the one its channel maps to. Device-facing and

@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   findUnregisteredStructFiles,
   generateForFile,
+  parseGoFile,
   renameIdent,
 } from "./generate-marshal.mjs";
 import {
@@ -271,6 +272,10 @@ test("renameIdent follows the section-1 acronym table", () => {
     UserUUIDs: "userUuids",
     IPs: "ips",
     IDsValue: "idsValue",
+    BASE_URL: "baseUrl",
+    CDN_BASE_URL: "cdnBaseUrl",
+    AWS_S3_FORCE_PATH_STYLE: "awsS3ForcePathStyle",
+    PRIVATE_CLOUDFRONT_KEY_B64: "privateCloudfrontKeyB64",
   };
   for (const [go, ts] of Object.entries(cases)) {
     assert.equal(renameIdent(go), ts, go);
@@ -453,19 +458,100 @@ test("flipping one tag turns generated output and behavior red", async (t) => {
   );
 });
 
+function runCli(...args) {
+  const cli = join(scriptDir, "generate-marshal.mjs");
+  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+}
+
 test("--check fails on stale output and passes after regeneration", async (t) => {
   const { dir, goFile } = await buildFixture(t);
-  const cli = join(scriptDir, "generate-marshal.mjs");
-  const ok = spawnSync(process.execPath, [cli, "--check", goFile], {
-    encoding: "utf8",
-  });
+  const ok = runCli("--check", goFile);
   assert.equal(ok.status, 0, ok.stderr);
   writeFileSync(join(dir, "fixture.marshal.ts"), "// tampered\n");
-  const stale = spawnSync(process.execPath, [cli, "--check", goFile], {
-    encoding: "utf8",
-  });
+  const stale = runCli("--check", goFile);
   assert.equal(stale.status, 1);
   assert.match(stale.stderr, /out of date/);
+});
+
+test("--only emits the selected pair, regeneration command and sibling imports", (t) => {
+  const { dir, goFile } = generateOnly(t, `package fixture
+type Handler struct { Worker Box[int] }
+type Box[T any] struct { Value T }
+type response struct { Item Item }
+`, { "items.go": "package fixture\ntype Item struct { ID int }" });
+  const result = runCli("--only", "response", goFile);
+  assert.equal(result.status, 0, result.stderr);
+  const generated = readFileSync(join(dir, "fixture.marshal.ts"), "utf8");
+  const path = `scripts/porting/${basename(dir)}/fixture.go`;
+  assert.deepEqual(generated.split("\n").slice(1, 4), [
+    `// ${path}. DO NOT EDIT.`,
+    `// Regenerate: node scripts/porting/generate-marshal.mjs --only response ${path}`,
+    "",
+  ]);
+  assert.match(generated, /export function marshalresponse\(/);
+  assert.match(generated, /export function decoderesponse\(/);
+  assert.doesNotMatch(generated, /Handler|Box/);
+  assert.match(generated, /import { isZeroItem, itemJsonFields, marshalItem } from "\.\/items\.marshal\.ts"/);
+});
+
+test("--only rejects unknown names, sibling declarations, aliases, generics and non-structs", (t) => {
+  const { goFile } = generateOnly(t, `package fixture
+type S struct { X int }
+type Alias = S
+type Box[T any] struct { Value T }
+type Count int
+`, { "other.go": "package fixture\ntype Other struct {}" });
+  for (const name of ["Missing", "Other", "Alias", "Box", "Count"]) {
+    const result = runCli("--only", `S,${name}`, goFile);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`unknown struct ${name}`));
+  }
+});
+
+test("--only requires exactly one file and distinct names", (t) => {
+  const { goFile } = generateOnly(t, FIXTURE_GO);
+  for (const files of [[], [goFile, goFile]]) {
+    const result = runCli("--only", "Inner", ...files);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--only requires exactly one file/);
+  }
+  const duplicate = runCli("--only", "Inner,Base,Inner", goFile);
+  assert.equal(duplicate.status, 1);
+  assert.match(duplicate.stderr, /duplicate .*Inner/);
+});
+
+test("--check --only compares just the selected output and detects tampering", (t) => {
+  const { dir, goFile } = generateOnly(t, FIXTURE_GO, {
+    "extra.go": "package fixture\ntype Extra struct { X int }",
+  });
+  const args = ["--only", "Inner", goFile];
+  const write = runCli(...args);
+  assert.equal(write.status, 0, write.stderr);
+  const fresh = runCli("--check", ...args);
+  assert.equal(fresh.status, 0, fresh.stderr);
+  writeFileSync(join(dir, "fixture.marshal.ts"), "// tampered\n");
+  const stale = runCli("--check", ...args);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /out of date/);
+});
+
+test("--only keeps argument order in the header and declaration order in the body", (t) => {
+  const { dir, goFile } = generateOnly(t, `package fixture
+type First struct {}
+type (
+  Second struct {}
+  Third struct {}
+)
+`);
+  const result = runCli("--only", "Third,Second,First", goFile);
+  assert.equal(result.status, 0, result.stderr);
+  const generated = readFileSync(join(dir, "fixture.marshal.ts"), "utf8");
+  assert.match(generated, /Regenerate: .* --only Third,Second,First /);
+  assert.deepEqual(generated.match(/export function marshal\w+/g), [
+    "export function marshalFirst",
+    "export function marshalSecond",
+    "export function marshalThird",
+  ]);
 });
 
 test("judge go-json vectors against the marshal primitives", () => {
@@ -927,6 +1013,80 @@ type S struct {
   assert.throws(() => generateOnly(t, ptrEmbed).generate(), /embeds \*Inner; embedded pointers need a json name/);
 });
 
+test("package loading tolerates opaque generics outside the target file", (t) => {
+  const { dir, generate } = generateOnly(t, "package fixture\ntype S struct { X int }", {
+    "worker.go": "package fixture\ntype worker struct { river.WorkerDefaults[Box[int]] }",
+    "box.go": "package fixture\ntype Box[T any] struct { Value T }",
+    "pair.go": "package fixture\ntype (\n Pair[K, V any] struct { Key K; Value V }\n)",
+  });
+  assert.match(generate(), /marshalS/);
+  for (const file of ["box.go", "pair.go"]) {
+    assert.throws(
+      () => generateForFile(join(dir, file)),
+      /fixture\.(Box|Pair): generic types are not supported/,
+    );
+  }
+});
+
+test("generic arguments stay opaque inside map keys and nested values", () => {
+  const args = 'pkg.Pair[[]*Box[int], map[string]struct { X interface{}; Y int `json:"]"` }]';
+  const { decls } = parseGoFile(`package fixture
+type Index map[Box[int]][]*${args}
+`, "fixture.go");
+  const { key, value } = decls.get("Index").ast;
+  assert.equal(key.goType, "Box[int]");
+  assert.equal(value.kind, "slice");
+  assert.equal(value.elem.kind, "ptr");
+  assert.equal(value.elem.elem.kind, "unsupported");
+  assert.equal(value.elem.elem.unsupportedKind, "generic");
+  assert.equal(value.elem.elem.goType, args);
+});
+
+test("generated pairs reject generic JSON fields, including embedded types", (t) => {
+  for (const type of [
+    "Box[int]", "*pkg.Box[int]", "[]Box[int]", "[2]Box[int]",
+    "map[string]channels.Box[int]", "map[Box[int]]string", "Alias",
+  ]) {
+    const go = `package fixture
+type Box[T any] struct { Data T }
+type Alias = Box[int]
+type S struct { Value ${type} }
+`;
+    assert.throws(
+      generateOnly(t, go).generate,
+      /S field Value: generic types are not supported for generated marshal pairs/,
+      type,
+    );
+  }
+  const embedded = "package fixture\ntype S struct { *pkg.Box[int] }";
+  assert.throws(
+    generateOnly(t, embedded).generate,
+    /S: unsupported embedded type Box: generic types are not supported/,
+  );
+});
+
+test("ignored generic values allow JSON generation but cannot be inspected by IsZero", async (t) => {
+  const go = `package fixture
+type S struct {
+	Hidden Box[int] \`json:"-"\`
+	private Box[int]
+	Keep string
+}
+`;
+  const { mod, classes } = await buildFixture(t, go, 'export class S { keep = "ok"; }');
+  assert.equal(mod.marshalS(new classes.S()), '{"Keep":"ok"}');
+  assert.throws(() => mod.isZeroS(new classes.S()), /generic types are not supported/);
+
+  const outer = 'package fixture\ntype Outer struct { Inner S `json:",omitzero"` }';
+  assert.throws(
+    generateOnly(t, outer, { "inner.go": go }).generate,
+    /Outer field Inner .*omitzero.*generic types are not supported/,
+  );
+  // A pointer's zero check only needs to know whether it is nil.
+  const safe = 'package fixture\ntype S struct { private *Box[int] }';
+  assert.match(generateOnly(t, outer, { "inner.go": safe }).generate(), /marshalOuter/);
+});
+
 test("package loading: duplicates and function-local types are explicit", (t) => {
   const dupType = `package fixture
 
@@ -1064,14 +1224,11 @@ test("referenced other-package structs must be registered targets", (t) => {
     ]),
     [],
   );
-  // --check fails on the missing registration, not just on
-  // stale generated bytes.
-  const cli = join(scriptDir, "generate-marshal.mjs");
-  const check = spawnSync(process.execPath, [cli, "--check", goFile], {
-    encoding: "utf8",
-  });
-  assert.equal(check.status, 1);
-  assert.match(check.stderr, /other\/other\.go .*not registered/);
+  // Explicit-file checks compare bytes even with unregistered dependencies.
+  const generated = runCli(goFile);
+  assert.equal(generated.status, 0, generated.stderr);
+  const check = runCli("--check", goFile);
+  assert.equal(check.status, 0, check.stderr);
 });
 
 test("omitzero IsZero detection: pointer and interface fields", (t) => {

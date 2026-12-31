@@ -1,7 +1,4 @@
 // Port of internal/repository/server_instance_bucket.go.
-// TODO(port): internal/bucket/instance.ts is the bucket shard, not
-// yet merged into this base; the import path is the Go signature's
-// path.
 
 import type { InstanceStore } from "../bucket/instance.ts";
 import type { Cache } from "../cache/cache.ts";

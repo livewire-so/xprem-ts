@@ -1,18 +1,13 @@
-// Port of internal/cache/redisCache.go. The Redis wire client is a
-// dependency decision (D-18), not a file decision: no client library is
-// added here, and the semantics below run over the injected RedisClient
-// interface. Until a runtime client lands behind that interface,
-// CACHE_MODE=redis refuses startup instead of falling back to local.
-// TODO(port): runtime Redis wire client behind the RedisClient seam —
-// Node/Bun redis+Sentinel, Vercel redis only, Workers/Supabase Edge
-// refuse CACHE_MODE=redis (D-18)
+// Port of internal/cache/redisCache.go. redisWire.ts implements RedisClient
+// over platform socket adapters (D-18). CACHE_MODE=redis refuses startup
+// when the composition root supplies no factory (cache.ts).
 //
-// Seam contract for whoever implements RedisClient. The Go side is
+// RedisClient seam contract. The Go side is
 // go-redis v9 with zero-value Options/FailoverOptions apart from the
 // fields this file sets, so the client must reproduce go-redis defaults,
 // not invent its own:
 // - Connection: RESP3 (Protocol defaults to 3, HELLO handshake), dial
-//   timeout 5s with 5 dial retries at 100ms, pool size 10*GOMAXPROCS
+//   timeout 5s with 5 total dial attempts at 100ms, pool size 10*GOMAXPROCS
 //   equivalent, pool timeout readTimeout+1s, conn max idle 30m.
 // - Commands: read timeout 3s, write timeout = read timeout, max retries
 //   3 with backoff 8ms..512ms on retryable errors. AUTH with username
@@ -33,7 +28,7 @@
 // - TTL arguments arrive as whole seconds (normalized at the Cache
 //   boundary). ttl <= 0 keeps go-redis/Redis semantics exactly: set with
 //   expiration <= 0 stores with no expiry (plain SET); setNx with 0 is
-//   SETNX with no expiry, with a negative ttl it is SET ... EX <negative>
+//   SET ... NX with no expiry, with a negative ttl it is SET ... EX <negative>
 //   NX and Redis answers an invalid-expire-time error; expire with
 //   ttl <= 0 deletes the key immediately; the incr script's EXPIRE with
 //   ttl <= 0 likewise deletes the counter after incrementing. The client
@@ -60,6 +55,7 @@ export interface RedisOptions {
   addr: string;
   password: string;
   username: string;
+  db?: number;
   tlsConfig: RedisTlsConfig | null;
 }
 
@@ -69,6 +65,7 @@ export interface RedisFailoverOptions {
   password: string;
   sentinelPassword: string;
   username: string;
+  db?: number;
   tlsConfig: RedisTlsConfig | null;
 }
 

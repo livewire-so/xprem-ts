@@ -134,11 +134,8 @@ const protocolVersion20250618 = "2025-06-18";
 const protocolVersion20251125 = "2025-11-25";
 const protocolVersion20260728 = "2026-07-28";
 
-// Body bounds the SDK leaves to MaxRequestBodyBytes (unset in Go):
-// a hard cap here keeps a single POST from exhausting memory, and
-// the batch cap bounds per-request fan-out on legacy versions.
+// The SDK defaults MaxRequestBodyBytes to 4 MiB.
 const maxMcpRequestBody = 4 * 1024 * 1024;
-const maxMcpBatchMessages = 100;
 
 interface MethodInfo {
   notification: boolean;
@@ -255,12 +252,6 @@ export class McpService {
         `JSON-RPC batching is not supported in ${protocolVersion20250618} and later (request version: ${protocolVersion})`,
       );
     }
-    if (incoming.length > maxMcpBatchMessages) {
-      return httpError(
-        400,
-        `JSON-RPC batch exceeds ${maxMcpBatchMessages} messages`,
-      );
-    }
     for (const message of incoming) {
       const problem = checkRequest(message);
       if (problem !== null) return httpError(400, problem);
@@ -366,9 +357,7 @@ export class McpService {
         });
       case "tools/list": {
         const tools = [...server.tools.values()]
-          .sort((a, b) =>
-            a.tool.name < b.tool.name ? -1 : a.tool.name > b.tool.name ? 1 : 0,
-          )
+          .sort((a, b) => compareUtf8(a.tool.name, b.tool.name))
           .map(({ tool }) => toolEntry(tool));
         return rpcResult(id, {
           ttlMs: 0,
@@ -397,9 +386,7 @@ export class McpService {
       case "logging/setLevel":
         return rpcResult(id, {});
       case "completion/complete": {
-        // No completion handler is registered (Go's would answer
-        // method-not-found); the empty completion is the recorded
-        // divergence that keeps probing clients working.
+        // No completion handler is registered.
         if (record["ref"] === undefined || record["ref"] === null) {
           return rpcError(
             id,
@@ -421,7 +408,7 @@ export class McpService {
             "invalid params: missing required 'argument.name' field",
           );
         }
-        return rpcResult(id, { completion: { values: [] } });
+        return rpcError(id, -32601, "method not found");
       }
       case "tools/call":
         return this.callTool(server, principal, context, id, record);
@@ -481,7 +468,7 @@ export class McpService {
     }
     const args = (rawArguments ?? {}) as Record<string, unknown>;
     const schema = registered.tool.inputSchema ?? { type: "object" };
-    const validationError = validateAgainstSchema(schema, args, "");
+    const validationError = checkSchema(schema) ?? validateAgainstSchema(schema, args, "");
     if (validationError !== null) {
       return toolErrorResult(
         id,
@@ -675,7 +662,7 @@ function decodeMessage(value: unknown): RpcMessage {
     if (!hasId) throw new PortError("invalid request");
     return {
       id,
-      hasId,
+      hasId: false,
       method: "notifications/cancelled",
       params: null,
       hasParams: false,
@@ -787,7 +774,49 @@ function rpcError(
   return `{"jsonrpc":"2.0","id":${jsonEncodeAny(id)},"error":{"code":${code},"message":${jsonQuote(message)}}}`;
 }
 
+function compareUtf8(a: string, b: string): number {
+  const encoder = new TextEncoder();
+  const left = encoder.encode(a);
+  const right = encoder.encode(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return left.length - right.length;
+}
+
 // --- Input-schema validation (subset) --------------------------------
+
+// Reject unsupported and malformed schemas before evaluating any branch.
+function checkSchema(schema: unknown): string | null {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return "unsupported schema";
+  const record = schema as Record<string, unknown>;
+  const allowed = new Set(["type", "required", "properties", "items", "enum", "const", "additionalProperties", "allOf", "anyOf", "oneOf", "minItems", "maxItems", "minLength", "maxLength", "pattern", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "description", "title", "default"]);
+  for (const key of Object.keys(record)) if (!allowed.has(key)) return "unsupported schema";
+  const types = ["object", "array", "string", "boolean", "number", "integer", "null"];
+  if ("type" in record) {
+    const t = record["type"];
+    if (!(typeof t === "string" && types.includes(t)) && !(Array.isArray(t) && t.length > 0 && t.every(x => typeof x === "string" && types.includes(x)) && new Set(t).size === t.length)) return "unsupported schema";
+  }
+  if ("required" in record && !(Array.isArray(record["required"]) && record["required"].every(x => typeof x === "string") && new Set(record["required"]).size === record["required"].length)) return "unsupported schema";
+  if ("enum" in record && !(Array.isArray(record["enum"]) && record["enum"].length > 0)) return "unsupported schema";
+  for (const key of ["allOf", "anyOf", "oneOf"]) if (key in record) {
+    const subs = record[key];
+    if (!Array.isArray(subs) || subs.length === 0 || subs.some(sub => checkSchema(sub) !== null)) return "unsupported schema";
+  }
+  if ("properties" in record) {
+    const props = record["properties"];
+    if (props === null || typeof props !== "object" || Array.isArray(props) || Object.values(props).some(sub => checkSchema(sub) !== null)) return "unsupported schema";
+  }
+  if ("items" in record && checkSchema(record["items"]) !== null) return "unsupported schema";
+  if ("additionalProperties" in record && typeof record["additionalProperties"] !== "boolean" && checkSchema(record["additionalProperties"]) !== null) return "unsupported schema";
+  for (const key of ["minItems", "maxItems", "minLength", "maxLength"]) if (key in record && !(typeof record[key] === "number" && Number.isInteger(record[key]) && (record[key] as number) >= 0)) return "unsupported schema";
+  for (const key of ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"]) if (key in record && !(typeof record[key] === "number" && Number.isFinite(record[key]))) return "unsupported schema";
+  if ("pattern" in record) {
+    if (typeof record["pattern"] !== "string") return "unsupported schema";
+    try { new RegExp(record["pattern"]); } catch { return "unsupported schema"; }
+  }
+  return null;
+}
 
 function validateAgainstSchema(
   schema: Record<string, unknown>,
@@ -856,7 +885,7 @@ function validateAgainstSchema(
     const required = schema["required"];
     if (Array.isArray(required)) {
       for (const key of required) {
-        if (typeof key === "string" && !(key in record)) {
+        if (typeof key === "string" && !Object.hasOwn(record, key)) {
           return `${where}: missing required property ${jsonQuote(key)}`;
         }
       }
@@ -868,7 +897,7 @@ function validateAgainstSchema(
         ? (schema["properties"] as Record<string, unknown>)
         : {};
     for (const [key, entry] of Object.entries(record)) {
-      const sub = properties[key];
+      const sub = Object.hasOwn(properties, key) ? properties[key] : undefined;
       if (
         sub !== null &&
         typeof sub === "object" &&

@@ -17,7 +17,7 @@ import {
   renderJson as handlersRenderJson,
   renderThrottled as handlersRenderThrottled,
 } from "../handlers/errors.ts";
-import { newRequestScope as newHandlersRequestScope } from "../handlers/http_seam.ts";
+import { newRequestScope } from "../middleware/http.ts";
 import { clientIp } from "../helpers/client_ip.ts";
 import {
   limiterCheckOAuthToken,
@@ -597,10 +597,8 @@ function renderTokenError(error: string, description: string): Response {
 // scope, and preset no headers of their own (CORS is merged by
 // withCors, scope headers by the router), so the delegated
 // renderers get an empty-preset scope. They copy the preset and
-// never mutate the scope, so one shared instance is safe. When the
-// RequestScope shapes unify (handlers http_seam), the router's
-// real scope threads through and this adapter goes.
-const renderScope = newHandlersRequestScope();
+// never mutate the scope, so one shared instance is safe.
+const renderScope = newRequestScope();
 
 // renderJson is handlers.RenderJSON: the payload marshals inside
 // the thunk (map keys sorted by Go's map marshal), so a marshal

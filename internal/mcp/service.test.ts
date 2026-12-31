@@ -286,7 +286,7 @@ test("empty list methods, setLevel, complete, discover", async () => {
       argument: { name: "a", value: "" },
     },
   });
-  assert.deepEqual(resultOf(complete), { completion: { values: [] } });
+  assert.equal(errorOf(complete)["code"], -32601);
 
   const discover = await rpc(h, {
     jsonrpc: "2.0",
@@ -383,7 +383,7 @@ test("malformed, empty, unknown, missing params/id are 400 plain text", async ()
   assert.equal(fracId.json["id"], 1);
 });
 
-test("batch: legacy version ok, 2025-06-18 rejected, cap enforced", async () => {
+test("batch: legacy version ok, 2025-06-18 rejected", async () => {
   const h = handler();
   const batch = [
     { jsonrpc: "2.0", id: 1, method: "ping" },
@@ -410,7 +410,8 @@ test("batch: legacy version ok, 2025-06-18 rejected, cap enforced", async () => 
   const capped = await rpc(h, huge, user, {
     "mcp-protocol-version": "2025-03-26",
   });
-  assert.equal(capped.status, 400);
+  assert.equal(capped.status, 200);
+  assert.equal(capped.text.split("event: message").length - 1, 101);
 });
 
 test("notification 202, no session id", async () => {
@@ -422,4 +423,63 @@ test("notification 202, no session id", async () => {
   assert.equal(notification.status, 202);
   assert.equal(notification.headers.get("mcp-session-id"), null);
   assert.equal(notification.text, "");
+});
+
+
+test("unsupported or malformed schemas fail closed in every branch", async () => {
+  let calls = 0;
+  for (const schema of [
+    { type: "object", minProperties: 1 },
+    { type: "object", properties: { unused: { format: "email" } } },
+    { type: "object", anyOf: [{}, { type: 4 }] },
+    { type: "object", required: "name" },
+    { type: "object", properties: { x: { pattern: "[" } } },
+    { type: "object", properties: { x: false } },
+  ]) {
+    const h = new McpHandler(new McpService((_ctx, _principal, server) => {
+      server.addTool(new McpTool({ name: "guarded", inputSchema: schema }), async () => { calls++; return "ok"; });
+    }));
+    const outcome = await rpc(h, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "guarded", arguments: {} } });
+    assert.equal(resultOf(outcome)["isError"], true);
+  }
+  assert.equal(calls, 0);
+});
+
+test("servers are fresh per request and receive the principal and context", async () => {
+  const seen: DashboardPrincipal[] = [];
+  const h = new McpHandler(new McpService((context, principal, server) => {
+    assert.equal(context.principal, principal);
+    if (principal) seen.push(principal);
+    server.addTool(new McpTool({ name: principal?.userId ?? "none" }), async (context, request) => {
+      assert.equal(request.principal, context.principal);
+      assert.equal(request.signal, context.signal);
+      return "ok";
+    });
+  }));
+  const other = new DashboardPrincipal({ userId: "other" });
+  for (const principal of [user, other]) {
+    const listed = await rpc(h, { jsonrpc: "2.0", id: 1, method: "tools/list" }, principal);
+    assert.deepEqual((resultOf(listed)["tools"] as Array<Record<string, unknown>>).map(t => t["name"]), [principal.userId]);
+    await rpc(h, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: principal.userId } }, principal);
+  }
+  assert.deepEqual(seen, [user, user, other, other]);
+});
+
+test("tool names sort by UTF-8 bytes", async () => {
+  const h = new McpHandler(new McpService((_ctx, _principal, server) => {
+    for (const name of ["𐀀", "\ue000"]) server.addTool(new McpTool({ name }), async () => "ok");
+  }));
+  const listed = await rpc(h, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+  assert.deepEqual((resultOf(listed)["tools"] as Array<Record<string, unknown>>).map(t => t["name"]), ["\ue000", "𐀀"]);
+});
+
+
+test("required properties must be present as own properties", async () => {
+  let calls = 0;
+  const h = new McpHandler(new McpService((_ctx, _principal, server) => {
+    server.addTool(new McpTool({ name: "guarded", inputSchema: { type: "object", required: ["toString"] } }), async () => { calls++; return "ok"; });
+  }));
+  const outcome = await rpc(h, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "guarded", arguments: {} } });
+  assert.equal(resultOf(outcome)["isError"], true);
+  assert.equal(calls, 0);
 });

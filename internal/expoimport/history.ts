@@ -716,7 +716,11 @@ export async function storeHistoryBlobs(
     }
     if (seenUrls.has(asset.url)) continue;
     seenUrls.add(asset.url);
-    const headers = served.assetRequestHeaders?.[asset.key] ?? {};
+    // assetRequestHeaders is a Go map[string]map[string]string (Map in TS);
+    // ensureHistoryBlob takes the header record fetch consumes.
+    const headerMap = served.assetRequestHeaders?.get(asset.key);
+    const headers: Record<string, string> =
+      headerMap == null ? {} : Object.fromEntries(headerMap);
     void group.go(async (groupCtx) => {
       const hash = await ensureHistoryBlob(
         service,

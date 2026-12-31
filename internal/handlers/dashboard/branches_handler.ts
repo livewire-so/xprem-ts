@@ -1,7 +1,4 @@
 // Port of internal/handlers/dashboard/branches_handler.go.
-//
-// TODO(port): the branch service comes from ../services_seam.ts until
-// internal/services is integrated.
 
 import {
   computeGetBranchesCacheKey,
@@ -35,8 +32,8 @@ import {
   maxApiBodyBytes,
   noContentResponse,
   serviceContext,
-} from "../http_seam.ts";
-import type { BranchService } from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { BranchService } from "../../services/branch_service.ts";
 import { createBranchResponse } from "./responses.ts";
 import { marshalcreateBranchResponse } from "./responses.marshal.ts";
 

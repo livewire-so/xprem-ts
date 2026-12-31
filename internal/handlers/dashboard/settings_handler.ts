@@ -1,12 +1,6 @@
 // Port of internal/handlers/dashboard/settings_handler.go.
-//
-// TODO(port): the app service comes from ../services_seam.ts until
-// internal/services is integrated, and SettingsEnv has no generated
-// marshaler yet (the generator cannot load this file's imports), so
-// its JSON is assembled from gostd primitives in Go field order.
 
 import type { AppDescriptor } from "../../../config/apps.ts";
-import { marshalAppDescriptor } from "../../../config/apps.marshal.ts";
 import {
   getEnv,
   isBundleDiffingEnabled,
@@ -15,19 +9,18 @@ import {
 } from "../../../config/config.ts";
 import { resolvedType } from "../../cdn/cdn.ts";
 import { resolveCdnBaseUrl } from "../../cdn/generic.ts";
-import { jsonEncodeBool, jsonQuote } from "../../gostd/encoding_json.ts";
 import { maskSecret } from "../../helpers/auth.ts";
 import { fetchSelfUsername } from "../../providers/expo/expo.ts";
 import { version } from "../../version/version.ts";
 import { renderError, requireDashboardPrincipal } from "../errors.ts";
 import {
   type Handler,
-  type ServiceContext,
   jsonResponse,
-  marshalSlice,
   serviceContext,
-} from "../http_seam.ts";
-import type { AppService } from "../services_seam.ts";
+} from "../../middleware/http.ts";
+import { AppService } from "../../services/app_service.ts";
+import type { ServiceContext } from "../../services/request_context.ts";
+import { marshalSettingsEnv } from "./settings_handler.marshal.ts";
 import type { AppVisibilityFilter } from "./apps_handler.ts";
 
 export class SettingsHandler {
@@ -207,41 +200,4 @@ export class SettingsEnv {
   constructor(init?: Partial<SettingsEnv>) {
     Object.assign(this, init);
   }
-}
-
-function marshalSettingsEnv(settings: SettingsEnv): string {
-  const fields: string[] = [
-    `"BASE_URL":${jsonQuote(settings.baseUrl)}`,
-    `"SERVER_VERSION":${jsonQuote(settings.serverVersion)}`,
-    `"CONTROL_PLANE_ENABLED":${jsonEncodeBool(settings.controlPlaneEnabled)}`,
-    `"BUNDLE_DIFFING":${jsonEncodeBool(settings.bundleDiffing)}`,
-    `"UPLOAD_SOURCEMAPS":${jsonEncodeBool(settings.uploadSourcemaps)}`,
-    `"CACHE_MODE":${jsonQuote(settings.cacheMode)}`,
-    `"REDIS_HOST":${jsonQuote(settings.redisHost)}`,
-    `"REDIS_PORT":${jsonQuote(settings.redisPort)}`,
-    `"REDIS_SENTINEL_ADDRS":${jsonQuote(settings.redisSentinelAddrs)}`,
-    `"REDIS_SENTINEL_MASTER_NAME":${jsonQuote(settings.redisSentinelMasterName)}`,
-    `"STORAGE_MODE":${jsonQuote(settings.storageMode)}`,
-    `"S3_BUCKET_NAME":${jsonQuote(settings.s3BucketName)}`,
-    `"CDN_BASE_URL":${jsonQuote(settings.cdnBaseUrl)}`,
-    `"GCS_BUCKET_NAME":${jsonQuote(settings.gcsBucketName)}`,
-    `"AZURE_BLOB_CONTAINER_NAME":${jsonQuote(settings.azureBlobContainerName)}`,
-    `"AZURE_STORAGE_ACCOUNT_NAME":${jsonQuote(settings.azureStorageAccountName)}`,
-    `"LOCAL_BUCKET_BASE_PATH":${jsonQuote(settings.localBucketBasePath)}`,
-    `"AWS_REGION":${jsonQuote(settings.awsRegion)}`,
-    `"AWS_BASE_ENDPOINT":${jsonQuote(settings.awsBaseEndpoint)}`,
-    `"AWS_S3_FORCE_PATH_STYLE":${jsonQuote(settings.awsS3ForcePathStyle)}`,
-    `"AWS_ACCESS_KEY_ID":${jsonQuote(settings.awsAccessKeyId)}`,
-    `"CLOUDFRONT_DOMAIN":${jsonQuote(settings.cloudfrontDomain)}`,
-    `"CLOUDFRONT_KEY_PAIR_ID":${jsonQuote(settings.cloudfrontKeyPairId)}`,
-    `"PRIVATE_CLOUDFRONT_KEY_B64":${jsonQuote(settings.privateCloudfrontKeyB64)}`,
-    `"AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID":${jsonQuote(settings.awssmCloudfrontPrivateKeySecretId)}`,
-    `"PRIVATE_CLOUDFRONT_KEY_PATH":${jsonQuote(settings.privateCloudfrontKeyPath)}`,
-    `"PROMETHEUS_ENABLED":${jsonQuote(settings.prometheusEnabled)}`,
-    `"CDN_TYPE":${jsonQuote(settings.cdnType)}`,
-    `"EXPO_ACCOUNT_USERNAME":${jsonQuote(settings.expoAccountUsername)}`,
-    `"SSO_ENABLED":${jsonEncodeBool(settings.ssoEnabled)}`,
-    `"APPS":${marshalSlice(settings.apps, marshalAppDescriptor)}`,
-  ];
-  return `{${fields.join(",")}}`;
 }

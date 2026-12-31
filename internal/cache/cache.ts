@@ -101,7 +101,7 @@ export function parseSentinelAddrs(addrs: string): string[] {
 
 // CacheDeps is the composition-root seam: the clock and build version the
 // local cache needs, the print/log sinks, and the Redis wire client factory
-// (absent until a runtime client lands; see redisCache.ts). version is
+// (redisWire.ts with a platform adapter where supported). version is
 // required: Go reads internal/version.Version, whose zero-build value is
 // "development", and defaulting to it here would silently enable the
 // development-only local clear() in a production build that forgot to

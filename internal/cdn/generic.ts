@@ -55,16 +55,16 @@ function escapedPath(url: Url): string {
   return url.rawPath !== "" ? url.rawPath : escapePathMode(url.path);
 }
 
-// joinPath is net/url.JoinPath, which gostd does not carry yet: the
-// elements join the base's escaped path with path.Join cleaning
-// (dot segments resolve, duplicate slashes collapse), a trailing
-// slash on the last element survives, and query/fragment/userinfo
-// carry over. Elements are treated as escaped segments: "%2F" stays
-// an escaped slash while a literal space is encoded on output.
-// TODO(port): this lives in generic.ts only because the gostd
-// shard owns internal/gostd/net_url.ts; move joinPath there (the
-// D-20 surface, beside parseUrl/urlString) when that shard lands,
-// and import it here — do not grow a second copy meanwhile.
+// joinPath is net/url.JoinPath: the elements join the base's escaped
+// path with path.Join cleaning (dot segments resolve, duplicate
+// slashes collapse), a trailing slash on the last element survives,
+// and query/fragment/userinfo carry over. Elements are treated as
+// escaped segments: "%2F" stays an escaped slash while a literal
+// space is encoded on output. Recorded placement: gostd net_url does
+// not carry JoinPath (D-20 surface is gostd-owner territory) and cdn
+// is its only caller, so the implementation lives here permanently
+// rather than growing the gostd surface for one call site; golden
+// cases in cdn.test.ts were produced by the Go original.
 export function joinPath(base: string, ...elem: string[]): string {
   const url = parseUrl(base);
   if (elem.length > 0) {

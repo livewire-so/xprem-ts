@@ -7,32 +7,24 @@
 // init().
 
 import { configLogger } from "../../../../config/config.ts";
+import { requireBucket, requireUpdateStore } from "../../../bucket/bucket.ts";
 import { sprintf } from "../../../gostd/fmt.ts";
 import {
   JsonSyntaxError,
   JsonUnmarshalTypeError,
 } from "../../../gostd/encoding_json.ts";
+import {
+  type BucketUpdateRepository,
+  newBucketUpdateRepository,
+} from "../../../repository/update_bucket.ts";
 import { PortError, errorsAs } from "../../../types/errors.ts";
+import { Update, type UpdateAssetMapping } from "../../../types/types.ts";
 import type { MigrationUnit } from "../migrations.ts";
 import { SetUpdateAssetMappingParams } from "../pgdb/queries.sql.ts";
-import type {
-  Executor,
-  UpdateAssetMapping,
-} from "../pgdb/runtime.ts";
+import type { Executor } from "../pgdb/runtime.ts";
 import { dbEngine } from "./engine.ts";
 
 const backfillProgressInterval = 100;
-
-// BucketUpdateRef is types.Update reduced to the fields this
-// migration passes to the bucket repository.
-// TODO(port): move to internal/types/types.ts when that file
-// ports (gap: types.go not yet ported)
-export interface BucketUpdateRef {
-  appId: string;
-  branch: string;
-  runtimeVersion: string;
-  updateId: string;
-}
 
 // BackfillDeps is the bucket-repository seam
 // (repository.NewBucketUpdateRepository over bucket.GetBucket()).
@@ -42,8 +34,18 @@ export interface BucketUpdateRef {
 export interface BackfillDeps {
   getUpdateAssetMapping: (
     ctx: AbortSignal,
-    update: BucketUpdateRef,
+    update: Update,
   ) => Promise<UpdateAssetMapping | null>;
+}
+
+export function defaultBackfillDeps(): BackfillDeps {
+  let updates: BucketUpdateRepository | undefined;
+  return {
+    async getUpdateAssetMapping(ctx, update) {
+      updates ??= newBucketUpdateRepository(requireUpdateStore(requireBucket()));
+      return updates.getUpdateAssetMapping(ctx, update);
+    },
+  };
 }
 
 let deps: BackfillDeps | null = null;
@@ -81,8 +83,7 @@ export async function upBackfillUpdateAssetMapping(
   }
   if (deps === null) {
     throw new PortError(
-      "backfill update asset mapping: no bucket update repository is wired " +
-        "(TODO(port): bucket/repository ports)",
+      "backfill update asset mapping: no bucket update repository is wired",
     );
   }
   const updateRepository = deps;
@@ -100,12 +101,12 @@ export async function upBackfillUpdateAssetMapping(
         rows.length,
       );
     }
-    const update: BucketUpdateRef = {
+    const update = new Update({
       appId: row.appId ?? "",
       branch: row.branch,
       runtimeVersion: row.runtimeVersion,
       updateId: row.id.toString(),
-    };
+    });
     let mapping: UpdateAssetMapping | null;
     try {
       mapping = await updateRepository.getUpdateAssetMapping(ctx, update);

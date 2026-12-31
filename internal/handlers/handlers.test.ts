@@ -37,7 +37,7 @@ import {
   readBodyCapped,
   redirectResponse,
   type RequestScope,
-} from "./http_seam.ts";
+} from "../middleware/http.ts";
 import {
   ExpoProtocolHandler,
   manifestParams,
@@ -47,22 +47,11 @@ import {
 } from "./manifest_handler.ts";
 import { RepublishHandler } from "./republish_handler.ts";
 import { RollbackHandler } from "./rollback_handler.ts";
-import {
-  ExpoAssetResult,
-  ExpoProtocolError,
-  GroupOperationResult,
-  ManifestRequestParams,
-  RequestUploadUrlResponse,
-  UpdateDecision,
-  errActiveRolloutBlocksPublish,
-  errNoChangesDetected,
-  errPublishGroupNotFound,
-} from "./services_seam.ts";
-import type {
-  ChannelService,
-  DeploymentService,
-  ExpoProtocolService,
-} from "./services_seam.ts";
+import { GroupOperationResult, RequestUploadURLResponse, errActiveRolloutBlocksPublish, errNoChangesDetected, errPublishGroupNotFound } from "../services/deployment_service.ts";
+import { ExpoAssetResult, ExpoProtocolError, ManifestRequestParams, UpdateDecision } from "../services/expo_protocol_service.ts";
+import { ChannelService } from "../services/channel_service.ts";
+import { DeploymentService } from "../services/deployment_service.ts";
+import { ExpoProtocolService } from "../services/expo_protocol_service.ts";
 import {
   UploadHandler,
   parsePublishGroup,
@@ -70,7 +59,7 @@ import {
   validateUploadFiles,
 } from "./upload_handler.ts";
 import { setUploadedContentHeaders } from "./uploaded_content.ts";
-import { FileUploadItem } from "./services_seam.ts";
+import { FileUploadItem } from "../services/deployment_service.ts";
 
 function initConfig(env: Record<string, string> = {}): void {
   resetConfigForTest();
@@ -313,7 +302,7 @@ function fakeProtocol(
     putRawResponse: async () => new Response("raw"),
     signContentBytes: async () => "",
     ...overrides,
-  };
+  } as unknown as ExpoProtocolService;
 }
 
 test("handleManifest merges preset CSP under the service response", async () => {
@@ -389,10 +378,10 @@ test("handleManifest blocked surf carries the verdict header", async () => {
       newHeaderDictionary: () => {
         const members = new Map<string, string>();
         return {
-          set: (k, v) => members.set(k, v),
+          set: (k: string, v: string) => members.set(k, v),
           encode: () =>
             [...members].map(([k, v]) => `${k}="${v}"`).join(", "),
-        };
+        } as never;
       },
       setSurfBlocked: (dict, carried, token) =>
         dict.set("xprem-surf-blocked", carried === "" ? token : `${token},${carried}`),
@@ -407,7 +396,7 @@ test("handleManifest blocked surf carries the verdict header", async () => {
   );
 });
 
-test("handleManifest without surf seam refuses instead of dropping verdict", async () => {
+test("handleManifest blocked surf encodes verdict with default dictionary", async () => {
   const handler = new ExpoProtocolHandler(
     fakeProtocol({
       resolveUpdateForDevice: async () =>
@@ -418,7 +407,11 @@ test("handleManifest without surf seam refuses instead of dropping verdict", asy
     }),
   );
   const response = await handler.handleManifest(validManifestRequest(), scope());
-  assert.equal(response.status, 500);
+  assert.equal(response.status, 200);
+  assert.match(
+    response.headers.get("expo-server-defined-headers") ?? "",
+    /tok/,
+  );
 });
 
 // --- assets handler ---
@@ -563,13 +556,13 @@ function fakeDeployment(
   return {
     processUploadedUpdate: async () => "uuid-1",
     requestUploadLocalFile: async () => {},
-    requestUploadUrls: async () => new RequestUploadUrlResponse(),
+    requestUploadUrls: async () => new RequestUploadURLResponse(),
     createRollback: async () => new Update({ updateId: "99" }),
     republishUpdateById: async () => new Update({ updateId: "100" }),
     republishPublishGroup: async () => new GroupOperationResult(),
     republishUpdate: async () => new Update({ updateId: "101" }),
     ...overrides,
-  };
+  } as unknown as DeploymentService;
 }
 
 test("handleRollback success is Encoder JSON; conflict is the CLI message", async () => {
@@ -762,7 +755,7 @@ test("requestUploadUrl 406 no-changes shape and success echo", async () => {
   const ok = new UploadHandler(
     fakeDeployment({
       requestUploadUrls: async () =>
-        new RequestUploadUrlResponse({
+        new RequestUploadURLResponse({
           updateId: 123n,
           uploadRequests: [
             new FileUploadRequest({
@@ -1288,7 +1281,7 @@ test("local upload token app must match route app", async () => {
 });
 
 test("republish and rollback map errUnauthorized and nil update", async () => {
-  const { errUnauthorized } = await import("./services_seam.ts");
+  const { errUnauthorized } = await import("../services/cli_auth_service.ts");
   const rollback = new RollbackHandler(
     fakeDeployment({
       createRollback: async () => {

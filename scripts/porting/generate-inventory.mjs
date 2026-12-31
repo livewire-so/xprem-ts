@@ -121,6 +121,49 @@ const TS_ONLY = [
   "internal/database/postgres/pgdb/runtime.test.ts",
   "internal/database/postgres/pgdb/queries.ts",
   "internal/repository/test_helpers.ts",
+  // Stage-5 wave-2 port-only artifacts.
+  "internal/cache/redisWire.test.ts",
+  "internal/cache/redisWire.ts",
+  "internal/gostd/crypto_sha1.test.ts",
+  "internal/gostd/crypto_sha1.ts",
+  "internal/handlers/dashboard/bundle_patches_handler.marshal.ts",
+  "internal/handlers/dashboard/settings_handler.marshal.ts",
+  "internal/handlers/dashboard/updates_handler.marshal.ts",
+  "internal/handlers/dashboard/users_handler.marshal.ts",
+  "internal/handlers/republish_handler.marshal.ts",
+  "internal/handlers/upload_handler.marshal.ts",
+  "internal/objectstore/store.marshal.ts",
+  "internal/providers/aws/aws_dataplane.test.ts",
+  "internal/providers/azure/azure_dataplane.test.ts",
+  "internal/providers/expo/history.marshal.ts",
+  "internal/providers/expo/import.marshal.ts",
+  "internal/providers/gcp/gcp_dataplane.test.ts",
+  "internal/services/deployment_service.marshal.ts",
+  "platform/bun/postgres.ts",
+  "platform/bun/redisSocket.test.ts",
+  "platform/bun/redisSocket.ts",
+  "platform/node/migrations.test.ts",
+  "platform/node/migrations.ts",
+  "platform/node/pgtest.ts",
+  "platform/node/postgres.ts",
+  "platform/node/redisSocket.test.ts",
+  "platform/node/redisSocket.ts",
+  "platform/node/redisTestServer.ts",
+  "platform/postgres/pg-executor.test.ts",
+  "platform/postgres/pg-executor.ts",
+  "platform/supabase-edge/deno.json",
+  "platform/supabase-edge/jsr-postgres.d.ts",
+  "platform/supabase-edge/postgres.test.ts",
+  "platform/supabase-edge/postgres.ts",
+  "platform/supabase-edge/redisSocket.ts",
+  "platform/vercel/postgres.ts",
+  "platform/workers/cloudflare-sockets.d.ts",
+  "platform/workers/postgres.ts",
+  "platform/workers/redisSocket.ts",
+  "scripts/porting/async-inventory.tsv",
+  "scripts/porting/check-async-inventory.mjs",
+  "scripts/porting/check-async-inventory.test.mjs",
+  "test/expo_multipart_parser.test.ts",
 ];
 
 function tsOnlyNotes(path) {
@@ -308,7 +351,7 @@ if (!process.argv.includes("--refresh-classification") && existsSync(join(root, 
   for (const r of rows) {
     const c = prev.get(r.go_path || r.ts_path);
     if (!c) continue;
-    if (["ported", "stub"].includes(c[idx.status])) r.status = c[idx.status];
+    if (["ported", "stub", "excluded"].includes(c[idx.status])) r.status = c[idx.status];
     for (const col of ["divergence", "notes", "difficulty", "last_synced_sha"]) {
       if (c[idx[col]] && c[idx[col]] !== r[col]) r[col] = c[idx[col]];
     }

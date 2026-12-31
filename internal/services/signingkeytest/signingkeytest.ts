@@ -110,7 +110,11 @@ export function useAwsSecrets(): (name: string, value: string) => void {
     fetch: async (_input, init) => {
       let secretId = "";
       try {
-        const parsed: unknown = JSON.parse(init?.body ?? "{}");
+        const bodyText =
+          typeof init?.body === "string"
+            ? init.body
+            : new TextDecoder().decode(init?.body ?? new Uint8Array());
+        const parsed: unknown = JSON.parse(bodyText === "" ? "{}" : bodyText);
         if (typeof parsed === "object" && parsed !== null && "SecretId" in parsed) {
           const value = (parsed as { SecretId: unknown }).SecretId;
           if (typeof value === "string") secretId = value;

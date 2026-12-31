@@ -93,9 +93,9 @@ function makeFakes(): Fakes {
         url: "https://assets.example/launch",
       }),
       assets: [],
-      extra: { expoClient: { name: "app" } },
+      extra: new Map([["expoClient", { name: "app" }]]),
     }),
-    assetRequestHeaders: {},
+    assetRequestHeaders: new Map(),
   });
   const apps = {
     getAppById: async (_ctx: ServiceContext, id: string) => {
@@ -187,10 +187,10 @@ test("plan: reserved branch skipped, orphan channel unmapped with warning", () =
       ],
     }),
   );
-  assert.equal(plan.branches[1].skipReason.includes("reserved"), true);
-  assert.equal(plan.channels[0].mappedBranch, "main");
-  assert.equal(plan.channels[1].mappedBranch, "");
-  assert.match(plan.channels[1].warning, /not imported/);
+  assert.equal(plan.branches?.[1].skipReason.includes("reserved"), true);
+  assert.equal(plan.channels?.[0].mappedBranch, "main");
+  assert.equal(plan.channels?.[1].mappedBranch, "");
+  assert.match(plan.channels?.[1].warning ?? "", /not imported/);
 });
 
 test("import executes plan; history limit validated; rollback on failure", async () => {

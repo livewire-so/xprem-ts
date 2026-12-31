@@ -4,8 +4,8 @@
 // pure subset this file uses (boundary split, part headers, disposition
 // name); the asset HTTP client keeps its 5-minute timeout as an
 // AbortSignal composed with the caller's signal.
-// TODO(port): replace the structural manifest decoders with the D-21
-// generated marshal/decode pairs when the generator lands (D-21)
+// Manifest decoding uses the D-21 generated pair in history.marshal.ts;
+// class map fields follow the D-21 type table (Map, not Record).
 
 import { isTestMode } from "../../../config/config.ts";
 import { jsonUnmarshal } from "../../gostd/encoding_json.ts";
@@ -18,10 +18,12 @@ import {
   asString,
   canonicalHeaderName,
   dataAppById,
+  followRedirects,
   makeGraphQLRequest,
   statusText,
   type Auth,
 } from "./expo.ts";
+import { decodeHistoryManifest } from "./history.marshal.ts";
 import { expoProviderDeps } from "./expo_cache.ts";
 import { apiErrorFromGraphQLErrors, decodeGraphQLErrors, APIError } from "./import.ts";
 
@@ -42,7 +44,7 @@ export class HistoryAsset {
 export class HistoryManifest {
   launchAsset: HistoryAsset = new HistoryAsset();
   assets: HistoryAsset[] | null = null;
-  extra: Record<string, unknown> | null = null;
+  extra: Map<string, unknown> | null = null;
 
   constructor(init?: Partial<HistoryManifest>) {
     Object.assign(this, init);
@@ -52,7 +54,7 @@ export class HistoryManifest {
     if (this.extra === null) {
       return null;
     }
-    const expoClient = this.extra["expoClient"];
+    const expoClient = this.extra.get("expoClient");
     if (
       typeof expoClient !== "object" ||
       expoClient === null ||
@@ -98,36 +100,11 @@ export class HistoryUpdate {
 export class ServedManifest {
   manifest: HistoryManifest = new HistoryManifest();
   // assetRequestHeaders is keyed by asset key.
-  assetRequestHeaders: Record<string, Record<string, string>> | null = null;
+  assetRequestHeaders: Map<string, Map<string, string> | null> | null = null;
 
   constructor(init?: Partial<ServedManifest>) {
     Object.assign(this, init);
   }
-}
-
-function decodeHistoryAsset(value: unknown): HistoryAsset {
-  const record = asRecord(value);
-  return new HistoryAsset({
-    key: asString(record["key"]),
-    hash: asString(record["hash"]),
-    contentType: asString(record["contentType"]),
-    fileExtension: asString(record["fileExtension"]),
-    url: asString(record["url"]),
-  });
-}
-
-function decodeHistoryManifest(bytes: Uint8Array): HistoryManifest {
-  const record = asRecord(jsonUnmarshal(bytes));
-  const assets = record["assets"];
-  const extra = record["extra"];
-  return new HistoryManifest({
-    launchAsset: decodeHistoryAsset(record["launchAsset"]),
-    assets: Array.isArray(assets) ? assets.map(decodeHistoryAsset) : null,
-    extra:
-      typeof extra === "object" && extra !== null && !Array.isArray(extra)
-        ? (extra as Record<string, unknown>)
-        : null,
-  });
 }
 
 // parseMediaType is the mime.ParseMediaType subset used here: lowercased
@@ -336,11 +313,15 @@ export async function fetchServedManifest(
   const deps = expoProviderDeps();
   let resp: Response;
   try {
-    resp = await deps.fetch(permalink, {
-      method: "GET",
-      headers: { Accept: "multipart/mixed" },
-      signal: assetSignal(signal),
-    });
+    resp = await followRedirects(
+      (input, init) => deps.fetch(input, init),
+      permalink,
+      {
+        method: "GET",
+        headers: { Accept: "multipart/mixed" },
+        signal: assetSignal(signal),
+      },
+    );
   } catch (err) {
     throw wrapError(
       sprintf("could not fetch the update manifest: %v", errorMessage(err)),
@@ -458,7 +439,7 @@ export async function fetchServedManifest(
 // map).
 export function decodeAssetRequestHeaders(
   value: unknown,
-): Record<string, Record<string, string>> | null {
+): Map<string, Map<string, string> | null> | null {
   if (value === undefined || value === null) {
     return null;
   }
@@ -467,7 +448,7 @@ export function decodeAssetRequestHeaders(
       "json: cannot unmarshal assetRequestHeaders: not an object",
     );
   }
-  const out: Record<string, Record<string, string>> = {};
+  const out = new Map<string, Map<string, string> | null>();
   for (const [key, inner] of Object.entries(
     value as Record<string, unknown>,
   )) {
@@ -479,7 +460,7 @@ export function decodeAssetRequestHeaders(
         ),
       );
     }
-    const headers: Record<string, string> = {};
+    const headers = new Map<string, string>();
     for (const [name, headerValue] of Object.entries(
       inner as Record<string, unknown>,
     )) {
@@ -492,9 +473,9 @@ export function decodeAssetRequestHeaders(
           ),
         );
       }
-      headers[name] = headerValue;
+      headers.set(name, headerValue);
     }
-    out[key] = headers;
+    out.set(key, headers);
   }
   return out;
 }
@@ -512,11 +493,15 @@ export async function downloadAsset(
   }
   let resp: Response;
   try {
-    resp = await deps.fetch(url, {
-      method: "GET",
-      headers: requestHeaders,
-      signal: assetSignal(signal),
-    });
+    resp = await followRedirects(
+      (input, init) => deps.fetch(input, init),
+      url,
+      {
+        method: "GET",
+        headers: requestHeaders,
+        signal: assetSignal(signal),
+      },
+    );
   } catch (err) {
     throw wrapError(
       sprintf("could not download %s: %v", url, errorMessage(err)),
@@ -599,7 +584,7 @@ export async function fetchUpdateGroups(
     // Go's limit is an int; a fractional or non-finite value is a
     // caller bug, never silently truncated into the GraphQL variable.
     throw new APIError({
-      statusHint: 400,
+      statusHint: 400n,
       messageText: "limit must be an integer",
     });
   }
@@ -624,7 +609,7 @@ export async function fetchUpdateGroups(
     );
   } catch (err) {
     throw new APIError({
-      statusHint: 502,
+      statusHint: 502n,
       messageText: sprintf(
         "could not reach the Expo API: %v",
         errorMessage(err),
@@ -638,7 +623,7 @@ export async function fetchUpdateGroups(
   const byId = asRecord(dataAppById(resp));
   if (asString(byId["id"]) === "") {
     throw new APIError({
-      statusHint: 404,
+      statusHint: 404n,
       messageText:
         "this Expo project does not exist or is not accessible with this access token",
     });

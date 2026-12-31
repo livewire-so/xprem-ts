@@ -1,8 +1,4 @@
 // Port of internal/repository/oauth_client_postgres.go.
-// TODO(port): internal/database/database.ts and the generated
-// internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the database
-// shard's actual scalar contract this file is adapted to. Import paths are the Go signatures' paths.
 
 import { isNoRows, type Engine } from "../database/database.ts";
 import { errorf } from "../gostd/fmt.ts";
