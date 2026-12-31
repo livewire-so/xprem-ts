@@ -58,8 +58,9 @@ or `bun test scripts/porting/pilot/test/ scripts/porting/pilot/integration.test.
 (Integration: cross-package composition + real-Postgres repository
 tests; see `docs/porting/stage3.md`. The Postgres test skips with a
 stated reason when no local Postgres binaries exist.)
-(2026-12-31: Node 24 and Bun 1.4.4 both 115 pass, 2 skipped known
-idiomatic divergences, 0 fail.)
+(2026-12-31, post-integration re-run: Node 24 — 156 pass, 2 skipped
+known idiomatic divergences, 0 fail; Bun 1.4.4 — 149 pass, 2 skipped,
+0 fail. See `docs/porting/stage3.md` §8.)
 
 Measurement: `docs/porting/pilot/ledger-d2.tsv`.
 Double-translation classification: `docs/porting/pilot/double-d2.md`.
@@ -114,3 +115,30 @@ Rulebook defects found by this shard (amendment candidates; detail in
 - §3 missing: `%q` printability table for non-ASCII/control runes.
 - Runtime conformance: Bun 1.4.4 `String.raw` escapes non-ASCII
   literally — avoid `String.raw` with non-ASCII in ported code/tests.
+
+# Do not copy into fan-out (known pilot defects)
+
+The pilot is throwaway: it is discarded after the stage-3 PR merges,
+its tests and `judge-d3.mjs` are deliberately not wired into CI, and
+stage 4 replaces them with a judge over the real translated code.
+The following pilot defects are recorded here instead of fixed in
+throwaway code — fan-out code must not copy these behaviors:
+
+- `toPgUUID` (rollout_postgres pilot) accepts any 38-character ASCII
+  input by slicing off the first/last character without checking they
+  are `{`/`}` braces, so a fake-brace input (`x<36-char uuid>y`) is
+  accepted where Go's `uuid.Parse` rejects it. The stage-4 §10
+  generated-layer type table should carry a fake-brace vector.
+- `decodePEM` (crypto pilot) does not recognize a PEM block preceded
+  by leading whitespace on the `-----BEGIN` line; Go's `pem.Decode`
+  skips leading non-PEM text. Fan-out PEM parsing must match Go's
+  leading-text/whitespace behavior.
+- Certificate serial (crypto pilot) checks negativity only, with no
+  upper bound; Go `x509` serials are positive and bounded (≤20
+  octets). Fan-out certificate minting must enforce the bound.
+- Crypto lone-surrogate rejection (crypto pilot) throws `PortError`;
+  PORTING.md §3 requires `TypeError` on hashing/signing paths.
+- `queryEscape` (updates pilot) is built on `encodeURIComponent`,
+  which throws `URIError` on lone surrogates instead of the §3
+  `TypeError` shape (and Go escapes bytes). Fan-out URL escaping is
+  the ported escaper of §3, not `encodeURIComponent` with patches.

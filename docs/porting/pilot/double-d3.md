@@ -94,10 +94,12 @@ amendments are the coordinator's merge, and other shards own those files).
 
 ## Style-only
 
-- Rulebook editions are ~1.9× the idiomatic LOC (declaration order,
-  explicit error types, verbose stubs): crypto 615 vs 319, handler 503
-  vs 223, repository 433 vs 168, bucketing 40 vs 26, updates 940 vs 440. This is the
-  measured cost of 1:1 shape at D3, not a defect.
+- Rulebook editions are 2.15× the idiomatic LOC (2,531 vs 1,176 over
+  the 5 files; declaration order, explicit error types, verbose
+  stubs): crypto 615 vs 319, handler 503 vs 223, repository 433 vs
+  168, bucketing 40 vs 26, updates 940 vs 440. Idiomatic is 0.84× the
+  Go LOC (1,176 vs 1,402). This is the measured cost of 1:1 shape at
+  D3, not a defect.
 - Naming: mechanical camelCase produced identical export names in both
   editions (judge contract forced it); acronym handling
   (`convertSHA256HashToUUID`, `signRSASHA256`) matched §1.

@@ -1,13 +1,16 @@
-# D-19 difficulty regrade: proposal
+# D-19 difficulty regrade: applied
 
 Stage-3 prerequisite, 2026-12-31. Decision item D-19 (`PORTING.md`): only
-8 MIT production Go files are graded D1 in `MAPPING.tsv`, so a D1 pilot
-sample exhausts the population and per-grade unit costs extrapolate to
-almost nothing; two of the eight (`types.go`, `metrics.go`) are also
-implausible leaves. This document proposes a regrade that makes D1 a
-representative leaf population. **Proposal only: `MAPPING.tsv` is not
-modified.** Applying it (and re-drawing the pilot D1 sample from the new
-population) is a coordinator decision.
+8 MIT production Go files were graded D1 in `MAPPING.tsv`, so a D1 pilot
+sample exhausted the population and per-grade unit costs extrapolated to
+almost nothing; two of the eight (`types.go`, `metrics.go`) were also
+implausible leaves. This document proposed a regrade that makes D1 a
+representative leaf population. **Status: applied** — the proposal was
+written into `MAPPING.tsv` in the stage-3 integration shard (see
+"Applied" at the end); the proposal text below is kept as the record of
+the criteria. Median LOC figures in this document use the script's
+upper-median convention (`sorted[n >> 1]`, so for even n the upper of
+the two middle values), not the conventional averaged median.
 
 Reproduce with:
 
@@ -201,5 +204,5 @@ translation is partial-by-design and already budgeted under
 test-translation/judge work; counting them in both places would
 double-count. They keep their D3 grade in `MAPPING.tsv` (the grade
 still describes their difficulty when someone does port them), and
-the stage-3 report states the extrapolated D3 population as
-71 files with a sensitivity line for 68 production-only files.
+the stage-3 report extrapolates on the 68 production-only files as
+the basis, with the full 71 files as the sensitivity line.

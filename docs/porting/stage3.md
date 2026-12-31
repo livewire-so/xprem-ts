@@ -8,12 +8,17 @@ Rulebook amendments from those findings are applied in `PORTING.md`
 (marked *(pilot: …)*); D-19 regrade is applied to `MAPPING.tsv`
 (`docs/porting/difficulty-regrade.md`).
 
-**Judgment up front: no structural blocker found. Fan-out may start
-after the stage-4 interface freeze (D-20/D-21/D-22), not before.**
-Every probe/integration that needs a hosted runtime, a real device,
-or the live Go oracle is still **blocked** on that environment, with
-local evidence stated separately; nothing below upgrades a local
-result into a release-gate pass.
+**Judgment up front: no blocker found in the translation structure
+itself. Fan-out may start after the stage-4 interface freeze
+(D-20/D-21/D-22), not before.** That is narrower than "no structural
+blocker": the service/keyStore logic (proven only through glue
+reimplementation, §1), hosted/device behavior, the bzip2 codec,
+history-import memory, and the D-5 session-lock replacement are all
+**unproven**. Every probe/integration that needs a hosted runtime or
+a real device is still **blocked** on that environment, with local
+evidence stated separately; nothing below upgrades a local result
+into a release-gate pass. (The live judge's 32 cases have since
+passed in CI — §7 item 4 — so that one item is live-proven.)
 
 ## 1. Per-file verdicts
 
@@ -68,21 +73,29 @@ cost; the cap in §4 carries margin for this class.
 | 2 | crypto + sealed key store (AAD) + pre-sign/rotation | **pass** (Node + Bun, 2 tests) | Main-key AAD (`<appId>\|<half>`) vs additional-key AAD (`<appId>\|<keyId>\|<half>`) cross-context blobs refuse to open (wrong app/half/key-id and the "fixed" main shape all rejected); rotation key added after publish signs at request time and verifies only under the new key; unknown key 406, retired key 406, corrupt sealed blob 500 — no unsigned body in any failure. |
 | 3 | channel_postgres + rollout_postgres on real Postgres | **pass** (Node + Bun, 1 test, local PG 16) | Executed SQL from both pilot repositories run against a schema built from 6 upstream migration files (init, progressive rollouts, publish group, branch surfing ×2, signing keys): channel insert/unique-violation→domain error, mapping/surfing reads, malformed app id binds NULL and matches nothing, channel rollout create/read/percentage, `getChannels` join shape, transaction rollback after repoint leaves mapping + rollout intact, promote commits repoint+delete together, empty promote commits, delete-rollout rollback path, per-update rollout monotonic guard (decrease = 0 rows) and clear. |
 
+Planned but **not done** (recorded as gates in §7, not silently
+dropped): integration 2's Go↔TS cross-verify (a Go-sealed blob opened
+by TS and vice versa — only TS-sealed/TS-opened AAD refusal is proven
+above), and integration 3's job enqueue, Go-writes→TS-reads, and
+pooler-path variants (only TS repository SQL on a locally built
+schema is proven).
+
 Integration limits, stated plainly: the service/key-registry/multipart
 assembly in integration 1–2 is glue standing in for untranslated
 `internal/services` + `internal/keyStore`; the DB driver in
 integration 3 is a psql-session stub (textual parameter literals,
 timestamptz text normalization), so it proves SQL/schema/transaction
 behavior on the Go schema, **not** a real driver's type mapping
-(D-4), pooler behavior, or the full 57-migration chain (needs the Go
-goose runner). Glue/stub cost is separated: the integration file is
+(D-4), pooler behavior, or the full 52-unit migration chain
+(57 files; needs the Go goose runner). Glue/stub cost is separated: the integration file is
 1,144 LOC of glue + tests, Claude-authored, tokens unknown.
 
 ### Portability probes (5)
 
-All five **blocked** on hosted/device environments, local sub-results
-pass, no structural blocker (`probes.md`): signed manifest (Node+Bun
-pass; Workers/Vercel/Supabase Edge + real device not run), Postgres
+All five **blocked** on hosted/device environments; local
+sub-results pass and none exposed a translation-structure blocker
+(`probes.md`), which does not prove the hosted/device behavior:
+signed manifest (Node+Bun pass; Workers/Vercel/Supabase Edge + real device not run), Postgres
 pooler (local PgBouncer pass incl. demonstrated session-advisory-lock
 leak; Supavisor/Hyperdrive not run), large transfer interruption
 (streaming/hash spikes pass; real store/device not run),
@@ -98,10 +111,22 @@ bundle overhead is understated for small files). Wall time is
 implementer execution, not coordinator/review time. p80 is
 nearest-rank. "Accepted LOC" = Go LOC of accepted files.
 
+**Measurement limits — a shortfall against the pilot plan, declared:**
+quota before/after each shard was not captured (ledgers record quota
+% as unknown), context composition per bundle (rulebook excerpts vs
+stub signatures vs source) was not broken out, the input/output token
+split is unknown in the ledgers, and reviewer (opposite-family /
+coordinator) tokens were not metered at all. The rates below
+therefore support the translation cap in §4 but cannot validate the
+all-in cap's review multiplier; fan-out ledgers must capture all
+four (quota delta, context components, in/out split, reviewer
+tokens) from the first batch, or the 100-file checkpoint in §4
+cannot re-estimate the all-in cap.
+
 | Grade (basis) | n | Tokens/file median | p80 | Wall/file median | p80 | Tokens/accepted Go LOC | First-pass | Rework |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | D1 regraded subset (version, helpers ×3, cursor) | 5 | 4,346 | 5,368 | 0.19 min | 0.24 min | 256 | 4/5 | 0/5 files |
-| D1 all production sampled | 8 | 10,737 | 38,884 | 0.47 min | 1.42 min | 132 | 5/8 | 2/8, 2 rounds |
+| D1 all production sampled | 8 | 10,737 | 38,884 | 0.48 min | 1.42 min | 132 | 5/8 | 2/8, 2 rounds |
 | D1 test files | 2 | 14,336 | 20,707 | 0.38 min | 0.55 min | 319 | 2/2 | 0/2 |
 | D2 rulebook | 8 | 51,416 | 72,470 | 3.82 min | 5.18 min | 248 | 8/8 | 1/8, 1 round (test-side) |
 | D3 rulebook | 5 | 43,565 | 47,695 | 3.20 min | 4.88 min | 142 | 3/5 | 2/5, 2 rounds |
@@ -123,8 +148,9 @@ Reading notes:
   (binary sign input, pgtype NULL), now §9/§10 rules. That is the
   double-translation instrument working as designed.
 - TS expansion: D1 production 1.49x, D2 1.77x, D3 rulebook 1.80x
-  (idiomatic D3 ~0.95x of Go LOC; the 1:1 shape costs ~1.9x the
-  idiomatic LOC at D3 — measured, not a defect).
+  (idiomatic D3 0.84x of Go LOC — 1,176 idiomatic TS LOC vs 1,402 Go
+  LOC over the 5 D3 files; rulebook/idiomatic = 2,531/1,176 = 2.15x
+  at D3 — measured, not a defect).
 - `any` count 0 in all pilot translations. `TODO(port)`: D1 2, D2
   3–7/file (seams for undecided D-items), D3 0.
 - Stub/judge cost, separated: D1 stubs 939 LOC + judge tests 593 LOC
@@ -137,8 +163,11 @@ Reading notes:
 Double translation classified 21 D2 findings (7 rulebook-correct, 10
 missing, 2 wrong — one root cause, §11 SkipClean — 2 style) and 8 D3
 missing + 0 wrong; D1 notes list 10 rulebook defects. Judge detection
-at first submission caught the 3 D1 failures, both D3 rulebook gaps
-(in both editions), and the idiomatic lone-surrogate bug. These are
+at first submission caught the 3 D1 failures and both D3 rulebook
+gaps (in both editions). The idiomatic lone-surrogate bug was **not**
+a first-submission detection: it surfaced only after a judge check
+was added during rework (`double-d3.md` missing 3), so it must not be
+counted in any first-pass catch rate. These are
 **provisional** detection numbers: the follow-up adversarial review
 of the pilot shards has not run yet, so defects neither judge nor
 double translation caught are uncounted by construction. Do not cite
@@ -164,12 +193,17 @@ Median-sum method (grade median tokens/file × population):
 | **Total translation** | **6.93M** | **8.78M** |
 
 Sensitivity: D3 at 71 files → 7.06M median / 8.93M p80. LOC-rate
-cross-check (tokens/accepted-LOC × population LOC): D1 0.69M + D2
-3.54M + D3 1.86M = **6.10M**, inside the median–p80 band. The two
-methods disagree per grade for known reasons (D1 allocation artifact
+cross-check (tokens/accepted-LOC × population LOC): D1 256 × 2,711
+= 0.69M + D2 248 × 14,293 = 3.54M + D3 142 × 13,152 = 1.86M =
+**6.10M**, inside the median–p80 band. The D3 LOC premise is
+13,152 = 13,956 population LOC − 804 test-support LOC (the same
+68-file production basis as the median-sum; at the full 13,956 LOC
+the D3 term would be 1.98M and the total 6.22M). The two methods
+disagree per grade for known reasons (D1 allocation artifact
 understates the median method; D2/D3 samples are larger than their
-population medians — sample median LOC 202/287 vs population
-164/140 — overstating it), and bracket the same total.
+population medians — sample median LOC 187/287 (conventional median
+of the 8/5 sampled files) vs population upper-median 164/140 —
+overstating it), and bracket the same total.
 
 Implementer wall time, same method: median-sum ≈ 8.4 h serial,
 p80 ≈ 12.0 h serial. Translation execution is not the calendar
@@ -206,12 +240,25 @@ bottleneck; review, integration, and gates are.
   review + fix rounds × ~1.25 for test translation, generator,
   platform, and glue ≈ 16.5M, rounded up with failed-attempt margin.
   The multipliers are estimates, not measurements — the pilot's
-  review side was Claude and unmetered. Condition: fan-out ledgers
-  must meter the Claude side (session token reports per shard) or
-  the cap only binds half the spend. Re-estimate at the stage-4 exit
-  and at the translation checkpoint; exceeding 12M before core
-  parity is demonstrably close triggers a scope/pace decision, not
-  silent continuation.
+  review side was Claude and unmetered (§2 measurement limits).
+  **Test-translation scope inside this cap is the plan §4.3 scope
+  only:** in core parity, only the P0 core packages' tests
+  (protocol/bucketing/signing/publishing) are ported to `*.test.ts`;
+  the rest are replaced by the blackbox judge, with a replacement or
+  exclusion reason recorded per excluded test. Translating the whole
+  MIT test population (153 files / 27,950 LOC) is **outside** the
+  cap: at the pilot's measured test rate (319 tokens/LOC, §2) it
+  alone would cost ≈8.9M tokens. If that scope is ever wanted, it
+  needs its own cap decision, not absorption into the 18M.
+  Condition: fan-out ledgers must meter the Claude side (session
+  token reports per shard) or the cap only binds half the spend.
+  **Cap verification condition:** at the 100-file checkpoint (or
+  4.5M translation tokens, whichever first), re-estimate both caps
+  from fan-out ledgers *including the test-translation scope actually
+  being ported* and the now-metered reviewer tokens, before spending
+  the second half; re-estimate again at the stage-4 exit. Exceeding
+  12M before core parity is demonstrably close triggers a scope/pace
+  decision, not silent continuation.
 - For scale: this replaces the plan's pre-pilot Astra range (core
   26M–96M tokens) with a measured basis roughly 3–5x lower, mostly
   because per-file implementation cost measured far below the
@@ -252,14 +299,20 @@ suspected. Quota bands unchanged.
 
 ## 7. Structural blockers and remaining gates
 
-**Structural blockers: none found.** Bucketing, signing (incl.
-sealed-key AAD asymmetry and rotation fallback), manifest composition
-with surf stamp, channel/rollout SQL on the Go schema with
-transaction atomicity, bsdiff diff core, stateless wiring, and
-pooler transaction semantics all have local evidence. The one
-demonstrated failure mode (session advisory lock leaking through a
-transaction pooler) is the already-inventoried G-05, with D-5 as its
-decision item — a design constraint, not a blocker.
+**Translation-structure blockers: none found. That is the whole
+claim.** Bucketing, signing (incl. sealed-key AAD asymmetry and
+rotation fallback), manifest composition with surf stamp,
+channel/rollout SQL on the Go schema with transaction atomicity,
+bsdiff diff core, stateless wiring, and pooler transaction semantics
+all have local evidence. Unproven, and not covered by that claim:
+service/keyStore logic (integration 1–2 ran on glue reimplementation
+standing in for the untranslated packages), hosted/device behavior,
+the bzip2 codec (G-17, undecided), history-import memory at real
+scale, and the D-5 session-lock replacement. The one demonstrated
+failure mode (session advisory lock leaking through a transaction
+pooler) is the already-inventoried G-05, with D-5 as its decision
+item — a design constraint whose replacement is still unproven, not
+a resolved non-blocker.
 
 Remaining gates before/within stage 4–6:
 
@@ -272,11 +325,23 @@ Remaining gates before/within stage 4–6:
    staged-upload kill/retry against a real store.
 3. **Real devices** — iOS + Android apply an update from at least the
    edge deployment; download interruption on device.
-4. **Live judge 32 cases** — `scripts/judge/live.mjs` against the Go
-   oracle + Postgres; the 8 rollout/surf cases are handler-derived
-   and self-test-pinned but not yet live-verified, so rollout/surfing
-   coverage claims wait for this. Also the full 57-migration chain
-   under the goose runner and the D-17 fail-closed fixtures.
+4. **Live judge 32 cases — live-proven.** `scripts/judge/live.mjs`
+   against the Go oracle + Postgres passes all 32 cases in CI
+   (including the 8 rollout/surf cases), so rollout/surfing coverage
+   no longer waits on this. Still open beside it: the full 52-unit
+   migration chain (57 files) under the goose runner and the D-17
+   fail-closed fixtures.
+6. **Integration cross-verify and shared-DB direction** (planned,
+   not done in the pilot): Go-sealed key blob opened by TS and
+   TS-sealed opened by Go (integration 2 cross-verify); job enqueue
+   through the real queue path, Go-writes→TS-reads on a shared
+   database, and integration 3 repeated through a transaction
+   pooler (integration 3 remainder).
+7. **Unproven subsystems** named in the judgment above: real
+   `internal/services` + `internal/keyStore` translation replacing
+   the integration glue, bzip2 codec choice (G-17) with
+   history-import memory measured at real scale, and the D-5
+   session-lock replacement proven on a pooled path.
 5. **Stage-4 freezes** — stdlib home/API (D-20), marshal/decode
    generation (D-21), async-coloring inventory (D-22), driver choice
    (D-4), router implementation (D-6), River replacement (D-10),
@@ -300,3 +365,8 @@ at scale.
   mutations 18/18 detected. Black-box self-test: 45/45 GREEN.
 - No regression from the integration shard (it added tests and docs;
   pilot translations untouched).
+- Pilot tests and `judge-d3.mjs` are deliberately **not** wired into
+  CI: the pilot is throwaway, discarded after this PR merges, and
+  stage 4 replaces it with a judge over the real translated code.
+  Known pilot defects that must not be copied into fan-out code are
+  listed in `scripts/porting/pilot/README.md` ("Do not copy").
