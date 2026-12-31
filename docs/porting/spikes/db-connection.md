@@ -298,3 +298,66 @@ connection-path defect, never a reason to edit SQL silently.
 6. Does any deployment need session mode at all, or is
    direct-for-migrations + transaction-pooler-for-requests sufficient
    everywhere?
+
+## 7. Measured: Postgres-backed contract harness (2026-12-31)
+
+Gate 3 is implemented as `scripts/porting/postgres-contract/run.mjs`
+(CI: `.github/workflows/postgres-contract.yml`, Postgres 16 service +
+transaction-mode PgBouncer). Migrations run through goose exactly as
+production does (`migrate/main.go`: advisory lock, `WithAllowMissing`,
+NO TRANSACTION honored); everything else goes through node-postgres.
+Local run against PostgreSQL 16.16 + PgBouncer 1.22: **30/30 checks,
+~12 s**. Covered: fresh apply (52/52 recorded), replay no-op, catalog
+snapshot vs committed baseline (30 tables incl. `goose_db_version`,
+242 columns, 78 constraints, 76 indexes, 8 sequences), seeded upgrade
+from `20260724120000` with rows surviving and catalog identical to
+fresh, explicit + error-mid-transaction rollback, SQLSTATEs
+23505/23503, advisory-lock and `FOR UPDATE` contention (55P03),
+driver type round-trips, named prepared statements ×200 on a pool of
+4, and through the transaction pooler: atomicity, `FOR UPDATE`
+contention, named prepared statements ×50 across transactions
+(`max_prepared_statements=200`).
+
+Findings that change earlier estimates:
+
+- **Concurrent migrators deadlock upstream [measured].** Two runners
+  on a fresh DB: the holder reaches a NO TRANSACTION
+  `CREATE INDEX CONCURRENTLY`, which waits for every open transaction;
+  the waiter's blocking `pg_advisory_lock` is itself an open
+  transaction, so each waits for the other (`advisory` vs
+  `virtualxid` waits in `pg_stat_activity`). Production resolves it
+  only via the 5-minute `advisoryLockWaitTimeout`, after which the
+  waiter exits non-zero and the holder completes; a waiter retry is
+  then a no-op. `pgtest` already documents this cycle and polls
+  `pg_try_advisory_lock`; the production migration lock does not.
+  Exactly-once application holds, but "the rest wait then no-op"
+  (the `AcquireMigrationLock` comment) is not what happens when the
+  holder runs a concurrent-index migration. The harness asserts this
+  measured semantics (simulating the timeout by terminating the
+  waiter backend) and passes the both-succeed branch if upstream
+  fixes the lock. DB code stays unchanged; single-migrator
+  enforcement (open question 5) is therefore load-bearing, not
+  cosmetic.
+- **Session advisory lock through transaction pooling is not just
+  unsupported, it is silently wrong [measured]:** a second client
+  `pg_try_advisory_lock` returned `true` (re-entered on the same
+  pooled server connection) while the first client believed it held
+  the lock exclusively.
+- **Driver types [measured, node-postgres defaults]:** `int8` returns
+  a string (exact beyond 2^53 — the port must not coerce to Number);
+  `numeric` returns an exact string; `timestamptz` returns a JS Date
+  at millisecond precision while the server preserves microseconds
+  (µs are lost client-side); `bytea` returns a Buffer; jsonb `'null'`
+  and SQL NULL both map to JS null and are distinguishable only
+  server-side. `numeric`/`bytea` occur in zero upstream columns
+  (measured); they were exercised on a scratch table.
+- **Restrict violations surface as 23503**, not 23001; the Go branch
+  on 23001 is defensive.
+
+Still not covered by this harness: Supavisor and Hyperdrive paths
+(deployed smoke only), prepared-statement behavior under Supavisor
+(where it is unsupported), cancellation reaching the backend,
+read-after-write under Hyperdrive caching, pool exhaustion, and
+Go/TS mixed operation on one database (section 5 items 5, 8, 12–14
+in part). Those remain connection-path verification for the runtime
+stages, not gate-3 blockers.
