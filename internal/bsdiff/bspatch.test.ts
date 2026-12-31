@@ -185,3 +185,82 @@ test("mutated patches only ever throw errCorruptPatch", () => {
     }
   }
 });
+
+// A 140-byte patch whose control stream expands to two million zero
+// triples (copy 0, insert 0, seek 0) with newSize 1: the loop can
+// never make progress, and storing a segment per triple turned this
+// into a memory/time bomb. It must fail closed as corrupt, fast,
+// without retaining per-triple state.
+test("patch rejects a zero-triple bomb from a tiny patch", () => {
+  // compressBzip2(new Uint8Array(24 * 2_000_000)), embedded so the
+  // test does not spend seconds compressing 48 MB of zeros.
+  const ctrlBz = new Uint8Array(
+    Buffer.from(
+      "QlpoOTFBWSZTWedFsVkBX4/AAMAAAAggACCkCDAiqpMAiqpOYoKyTKazFHBGRAAgK4gBgAABAAAQQABBSmgzGpIBsFIB4u5IpwoSCJZoMiA=",
+      "base64",
+    ),
+  );
+  const emptyBz = compressBzip2(new Uint8Array(0));
+  const header = new Uint8Array(24);
+  offtout(BigInt(ctrlBz.length), header, 0);
+  offtout(BigInt(emptyBz.length), header, 8);
+  offtout(1n, header, 16);
+  const patchBytes = concat([
+    new TextEncoder().encode(magic),
+    header,
+    ctrlBz,
+    emptyBz,
+    emptyBz,
+  ]);
+  assert.equal(patchBytes.length, 140);
+  const heapBefore = process.memoryUsage().heapUsed;
+  const started = Date.now();
+  assertCorrupt(new Uint8Array(0), patchBytes);
+  const elapsedMs = Date.now() - started;
+  const heapDelta = process.memoryUsage().heapUsed - heapBefore;
+  assert.ok(elapsedMs < 5000, `bomb took ${elapsedMs}ms`);
+  assert.ok(heapDelta < 64 * 1024 * 1024, `bomb retained ${heapDelta} heap bytes`);
+});
+
+test("patch tolerates isolated zero-progress and seek-only triples", () => {
+  const old = new TextEncoder().encode("abc");
+  const triples: [bigint, bigint, bigint][] = [];
+  for (let i = 0; i < 100; i++) {
+    triples.push([0n, 0n, 0n]);
+  }
+  triples.push([0n, 0n, 2n]); // seek to "c"
+  triples.push([1n, 0n, 0n]);
+  const patchBytes = buildPatch(triples, new Uint8Array(1), new Uint8Array(0), 1n);
+  assert.equal(new TextDecoder().decode(patch(old, patchBytes)), "c");
+});
+
+test("patch rejects a long zero-progress run even if output follows", () => {
+  const triples: [bigint, bigint, bigint][] = [];
+  for (let i = 0; i < 20_000; i++) {
+    triples.push([0n, 0n, 0n]);
+  }
+  triples.push([0n, 1n, 0n]);
+  const patchBytes = buildPatch(
+    triples,
+    new Uint8Array(0),
+    new TextEncoder().encode("x"),
+    1n,
+  );
+  assertCorrupt(new Uint8Array(0), patchBytes);
+});
+
+// Many one-byte inserts exercise the output chunk coalescing: the
+// result must be byte-exact across chunk boundaries.
+test("patch coalesces many small segments byte-exactly", () => {
+  const count = 90_000;
+  const extra = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    extra[i] = i % 251;
+  }
+  const triples: [bigint, bigint, bigint][] = [];
+  for (let i = 0; i < count / 3; i++) {
+    triples.push([0n, 3n, 0n]);
+  }
+  const patchBytes = buildPatch(triples, new Uint8Array(0), extra, BigInt(count));
+  assert.deepEqual(patch(new Uint8Array(0), patchBytes), extra);
+});

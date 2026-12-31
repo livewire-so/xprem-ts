@@ -42,6 +42,23 @@ function readFull(reader: Bzip2Reader, buf: Uint8Array): void {
   }
 }
 
+// maxZeroProgressTriples bounds consecutive control triples that
+// produce no output (copy 0, insert 0, seek only). Go's loop consumes
+// the control stream until it ends and only then fails with
+// ErrCorruptPatch, but the control stream is bzip2: a 140-byte patch
+// expands to two million zero triples, so consuming it is a CPU and
+// (with per-triple segment storage) memory denial of service from a
+// tiny input. Failing closed with the same errCorruptPatch after this
+// many consecutive zero-progress triples is a recorded divergence
+// from Go; diff emits a triple per match segment, so zero-output
+// triples are at most isolated boundary artifacts and a run anywhere
+// near this bound is not a patch diff produced.
+const maxZeroProgressTriples = 4096;
+
+// Output is coalesced into chunks of this size: a patch of one-byte
+// inserts must not retain one array object per byte.
+const outputChunkSize = 64 * 1024;
+
 // patch applies a BSDIFF40 patch to old and returns the new file. It
 // does not verify that old is the file the patch was made for: the
 // caller must compare the result against the expected hash.
@@ -71,11 +88,37 @@ export function patch(old: Uint8Array, patchBytes: Uint8Array): Uint8Array {
 
   const oldSize = old.length;
   const newSizeNum = Number(newSize);
-  // The output is assembled from decoded segments, so a bogus header
-  // cannot force a huge allocation up front.
-  const segments: Uint8Array[] = [];
+  // The output is assembled from decoded segments coalesced into
+  // fixed-size chunks, so a bogus header cannot force a huge
+  // allocation up front and a patch of tiny segments cannot retain
+  // one array object per segment. Empty segments are never stored.
+  const chunks: Uint8Array[] = [];
+  let chunk = new Uint8Array(Math.min(outputChunkSize, newSizeNum));
+  let chunkUsed = 0;
+  const appendSegment = (seg: Uint8Array): void => {
+    if (seg.length === 0) {
+      return;
+    }
+    if (seg.length >= outputChunkSize) {
+      if (chunkUsed > 0) {
+        chunks.push(chunk.subarray(0, chunkUsed));
+        chunk = new Uint8Array(Math.min(outputChunkSize, newSizeNum));
+        chunkUsed = 0;
+      }
+      chunks.push(seg);
+      return;
+    }
+    if (chunkUsed + seg.length > chunk.length) {
+      chunks.push(chunk.subarray(0, chunkUsed));
+      chunk = new Uint8Array(Math.min(outputChunkSize, newSizeNum));
+      chunkUsed = 0;
+    }
+    chunk.set(seg, chunkUsed);
+    chunkUsed += seg.length;
+  };
   let outLen = 0;
   let oldpos = 0;
+  let zeroProgressTriples = 0;
   const buf = new Uint8Array(8);
   while (outLen < newSizeNum) {
     const c: bigint[] = [0n, 0n, 0n];
@@ -88,14 +131,16 @@ export function patch(old: Uint8Array, patchBytes: Uint8Array): Uint8Array {
       throw errCorruptPatch;
     }
     const copyLen = Number(c[0]);
-    const copySeg = new Uint8Array(copyLen);
-    readFull(diffReader, copySeg);
-    for (let i = 0; i < copyLen; i++) {
-      if (oldpos + i < oldSize) {
-        copySeg[i] = (copySeg[i] + old[oldpos + i]) & 0xff;
+    if (copyLen > 0) {
+      const copySeg = new Uint8Array(copyLen);
+      readFull(diffReader, copySeg);
+      for (let i = 0; i < copyLen; i++) {
+        if (oldpos + i < oldSize) {
+          copySeg[i] = (copySeg[i] + old[oldpos + i]) & 0xff;
+        }
       }
+      appendSegment(copySeg);
     }
-    segments.push(copySeg);
     outLen += copyLen;
     oldpos += copyLen;
 
@@ -103,9 +148,11 @@ export function patch(old: Uint8Array, patchBytes: Uint8Array): Uint8Array {
       throw errCorruptPatch;
     }
     const insertLen = Number(c[1]);
-    const insertSeg = new Uint8Array(insertLen);
-    readFull(extra, insertSeg);
-    segments.push(insertSeg);
+    if (insertLen > 0) {
+      const insertSeg = new Uint8Array(insertLen);
+      readFull(extra, insertSeg);
+      appendSegment(insertSeg);
+    }
     outLen += insertLen;
 
     // Stricter than bspatch.c, which tolerates seeks outside old:
@@ -115,10 +162,22 @@ export function patch(old: Uint8Array, patchBytes: Uint8Array): Uint8Array {
       throw errCorruptPatch;
     }
     oldpos += Number(c[2]);
+
+    if (copyLen === 0 && insertLen === 0) {
+      zeroProgressTriples++;
+      if (zeroProgressTriples > maxZeroProgressTriples) {
+        throw errCorruptPatch;
+      }
+    } else {
+      zeroProgressTriples = 0;
+    }
+  }
+  if (chunkUsed > 0) {
+    chunks.push(chunk.subarray(0, chunkUsed));
   }
   const out = new Uint8Array(outLen);
   let offset = 0;
-  for (const seg of segments) {
+  for (const seg of chunks) {
     out.set(seg, offset);
     offset += seg.length;
   }

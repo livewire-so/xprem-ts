@@ -5,13 +5,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unix } from "../gostd/time.ts";
-import { all, clearRegisteredMigrations } from "../bucketmigration/registry.ts";
+import {
+  all,
+  clearRegisteredMigrations,
+  isRegistrationComplete,
+} from "../bucketmigration/registry.ts";
 import { registerBucketMigrations } from "./migrations.ts";
 
 test("registerBucketMigrations registers both migrations explicitly", async () => {
   clearRegisteredMigrations();
   assert.deepEqual(all(), []);
+  assert.equal(isRegistrationComplete(), false);
   registerBucketMigrations();
+  assert.equal(isRegistrationComplete(), true);
   const list = all();
   assert.deepEqual(
     list.map((m) => m.id()),
@@ -34,5 +40,24 @@ test("registerBucketMigrations registers both migrations explicitly", async () =
   await list[0].up(bucket);
   await list[0].down(bucket);
   await list[1].down(bucket);
+  clearRegisteredMigrations();
+});
+
+test("registerBucketMigrations is idempotent and re-registers after clear", () => {
+  clearRegisteredMigrations();
+  registerBucketMigrations();
+  registerBucketMigrations();
+  registerBucketMigrations();
+  assert.deepEqual(
+    all().map((m) => m.id()),
+    ["20250417_persist_uuid", "20260422_v2_scope_data_under_appid"],
+  );
+  // Clearing resets the completion flag, so registration runs afresh
+  // instead of no-oping over an empty registry.
+  clearRegisteredMigrations();
+  assert.equal(isRegistrationComplete(), false);
+  assert.deepEqual(all(), []);
+  registerBucketMigrations();
+  assert.equal(all().length, 2);
   clearRegisteredMigrations();
 });
