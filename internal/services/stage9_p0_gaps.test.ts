@@ -40,7 +40,7 @@ test("stage9: payload cache keys embed the release version", () => {
     channelMappingCacheKey("app", "prod"),
     updateByUuidCacheKey("app", "uuid-1"),
     signatureCacheKey("app", "fingerprint", "hash"),
-    patchExistsCacheKey("app", "main", "1.0", "42", "41"),
+    patchExistsCacheKey("app", "main", "42", "41"),
   ];
   for (const key of keys) {
     assert.ok(
