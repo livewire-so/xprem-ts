@@ -132,11 +132,9 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") != "" && os.Getenv("JUDGE_PG_ADMIN_URL") == "" {
-		t.Fatal("TEST_DATABASE_URL is no longer accepted: the stateful judge " +
-			"creates its own owned database from JUDGE_PG_ADMIN_URL and never " +
-			"mutates a pre-existing database")
-	}
+	// TEST_DATABASE_URL (set by the upstream test job for its own suites)
+	// is deliberately ignored: this suite only ever mutates the owned
+	// database it creates from JUDGE_PG_ADMIN_URL.
 	if ownedDBErr != nil {
 		t.Fatalf("create owned stateful database: %v", ownedDBErr)
 	}
