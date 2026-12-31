@@ -13,6 +13,9 @@ import {
   jsonEncodeAny,
   jsonEncodeBytes,
   jsonEncodeFloat,
+  jsonEncodeInt,
+  jsonEncodeInt64,
+  jsonEncodeUint64,
   jsonEncodeIntKeyMap,
   jsonEncodeQuoted,
   jsonEncodeRaw,
@@ -1488,4 +1491,115 @@ test("marshal interface values", () => {
   const cyclic: Record<string, unknown> = {};
   cyclic.self = cyclic;
   assert.throws(() => jsonEncodeAny(cyclic), /cycle/);
+  // Integer map keys render decimal and sort by that string.
+  assert.equal(
+    jsonEncodeAny(new Map<unknown, unknown>([[10, "a"], [2, "b"], [-1n, "c"]])),
+    '{"-1":"c","10":"a","2":"b"}',
+  );
+  assert.equal(jsonEncodeAny(new Map()), "{}");
+  assert.throws(
+    () => jsonEncodeAny(new Map<unknown, unknown>([["a", 1], [2, 2]])),
+    /unsupported type: map\[interface \{\}\]interface \{\}/,
+  );
+  assert.throws(
+    () => jsonEncodeAny(new Map([[1.5, "a"]])),
+    /unsupported type: map\[float64\]interface \{\}/,
+  );
+  assert.throws(
+    () => jsonEncodeAny(new Map([[true, "a"]])),
+    /unsupported type: map\[bool\]interface \{\}/,
+  );
+  // Bigint in an interface is a Go integer: int64/uint64 union.
+  assert.equal(jsonEncodeAny(18446744073709551615n), "18446744073709551615");
+  assert.throws(() => jsonEncodeAny(18446744073709551616n), /out of range/);
+  assert.throws(() => jsonEncodeAny(-9223372036854775809n), /out of range/);
+  assert.throws(
+    () => jsonEncodeAny(new Map([[18446744073709551616n, "a"]])),
+    /out of range/,
+  );
+});
+
+test("float32 marshal: Ryu tie-to-even, float32 thresholds, overflow", () => {
+  // Exact tie between 1.3164062 and 1.3164063: Go picks even.
+  assert.equal(jsonEncodeFloat(-1.31640625, 32), "-1.3164062");
+  assert.equal(jsonEncodeFloat(1.31640625, 32), "1.3164062");
+  // Threshold compares in float32: float32(1e-6) is not < 1e-6.
+  assert.equal(jsonEncodeFloat(1e-6, 32), "0.000001");
+  assert.equal(jsonEncodeFloat(9e-7, 32), "9e-7");
+  assert.equal(jsonEncodeFloat(1e21, 32), "1e+21");
+  // Finite float64 overflowing float32 is Go's unsupported value,
+  // never invalid JSON.
+  assert.throws(() => jsonEncodeFloat(1e39, 32), /unsupported value: \+Inf/);
+  assert.throws(() => jsonEncodeFloat(-1e39, 32), /unsupported value: -Inf/);
+  assert.equal(jsonEncodeFloat(3.4028235e38, 32), "3.4028235e+38");
+});
+
+test("float marshal fuzz sample: round-trip and shortest digits", () => {
+  // Deterministic PRNG over raw bit patterns.
+  let state = 0x12345678;
+  const next = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    return state;
+  };
+  const view = new DataView(new ArrayBuffer(8));
+  const digitsOf = (out: string) =>
+    out.replace("-", "").split("e")[0].replace(".", "").replace(/^0+/, "")
+      .replace(/0+$/, "").length;
+  for (let i = 0; i < 2000; i++) {
+    view.setUint32(0, next());
+    const f32 = view.getFloat32(0);
+    if (!Number.isFinite(f32) || f32 === 0) continue;
+    const out32 = jsonEncodeFloat(f32, 32);
+    assert.equal(Math.fround(Number(out32)), f32, out32);
+    // No shorter precision round-trips.
+    for (let prec = 1; prec < digitsOf(out32); prec++) {
+      const center = BigInt(
+        Math.abs(f32).toExponential(prec - 1).split("e")[0].replace(".", ""),
+      );
+      const scale = Number(
+        Math.abs(f32).toExponential(prec - 1).split("e")[1],
+      ) - prec + 1;
+      for (const d of [center - 1n, center, center + 1n]) {
+        if (d > 0n) {
+          assert.notEqual(
+            Math.fround(Number(`${d}e${scale}`)),
+            Math.abs(f32),
+            `${out32} not shortest`,
+          );
+        }
+      }
+    }
+    view.setUint32(0, next());
+    view.setUint32(4, next());
+    const f64 = view.getFloat64(0);
+    if (!Number.isFinite(f64) || f64 === 0) continue;
+    const out64 = jsonEncodeFloat(f64, 64);
+    assert.equal(Number(out64), f64, out64);
+  }
+});
+
+test("integer marshal boundary checks name the Go type", () => {
+  assert.equal(jsonEncodeInt64(-9223372036854775808n), "-9223372036854775808");
+  assert.throws(() => jsonEncodeInt64(9223372036854775808n), /out of range for int64/);
+  assert.throws(
+    () => jsonEncodeInt64(9223372036854775808n, "time.Duration"),
+    /out of range for time\.Duration/,
+  );
+  assert.equal(jsonEncodeUint64(18446744073709551615n), "18446744073709551615");
+  assert.throws(() => jsonEncodeUint64(-1n), /out of range for uint64/);
+  assert.equal(jsonEncodeInt(-128, "int8", 8, true), "-128");
+  assert.throws(() => jsonEncodeInt(128, "int8", 8, true), /out of range for int8/);
+  assert.throws(() => jsonEncodeInt(1.5, "int8", 8, true), /out of range for int8/);
+  assert.throws(() => jsonEncodeInt(-1, "uint32", 32, false), /out of range for uint32/);
+  assert.throws(
+    () => jsonEncodeIntKeyMap([[128, '"x"']], "int8", 8, true),
+    /out of range for int8/,
+  );
+  assert.throws(
+    () => jsonEncodeIntKeyMap([[1.5, '"x"']], "int8", 8, true),
+    /out of range for int8/,
+  );
 });

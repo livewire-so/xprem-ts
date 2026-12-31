@@ -19,7 +19,11 @@ import {
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { generateForFile, renameIdent } from "./generate-marshal.mjs";
+import {
+  findUnregisteredStructFiles,
+  generateForFile,
+  renameIdent,
+} from "./generate-marshal.mjs";
 import {
   jsonEncodeAny,
   jsonEncodeBytes,
@@ -209,17 +213,32 @@ export class Scalars {
 }
 `;
 
-async function buildFixture(t, goSource = FIXTURE_GO) {
+async function buildFixture(t, goSource = FIXTURE_GO, tsSource = FIXTURE_TS) {
   const dir = mkdtempSync(join(scriptDir, ".fixture-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const goFile = join(dir, "fixture.go");
   writeFileSync(goFile, goSource);
-  writeFileSync(join(dir, "fixture.ts"), FIXTURE_TS);
+  writeFileSync(join(dir, "fixture.ts"), tsSource);
   const generated = generateForFile(goFile);
   writeFileSync(join(dir, "fixture.marshal.ts"), generated);
   const mod = await import(pathToFileURL(join(dir, "fixture.marshal.ts")));
   const classes = await import(pathToFileURL(join(dir, "fixture.ts")));
   return { dir, goFile, generated, mod, classes };
+}
+
+
+// Generate from Go source without importing the output (for
+// explicit-error cases and shapes with no TS class fixture).
+// extraFiles maps file name to content in the same directory.
+function generateOnly(t, goSource, extraFiles = {}) {
+  const dir = mkdtempSync(join(scriptDir, ".fixture-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const goFile = join(dir, "fixture.go");
+  writeFileSync(goFile, goSource);
+  for (const [name, content] of Object.entries(extraFiles)) {
+    writeFileSync(join(dir, name), content);
+  }
+  return { dir, goFile, generate: () => generateForFile(goFile) };
 }
 
 test("renameIdent follows the section-1 acronym table", () => {
@@ -242,6 +261,14 @@ test("renameIdent follows the section-1 acronym table", () => {
     RunTimeVersion: "runTimeVersion",
     ID: "id",
     Id: "id",
+    IDs: "ids",
+    UserIDs: "userIds",
+    URLs: "urls",
+    GetURLs: "getUrls",
+    UUIDs: "uuids",
+    UserUUIDs: "userUuids",
+    IPs: "ips",
+    IDsValue: "idsValue",
   };
   for (const [go, ts] of Object.entries(cases)) {
     assert.equal(renameIdent(go), ts, go);
@@ -509,4 +536,464 @@ test("judge go-json vectors against the marshal primitives", () => {
   );
   assert.equal(jsonEncodeAny(null), "null");
   assert.equal(zeroTime, -62135596800000000000n);
+});
+
+test("omitzero follows Go IsZero: empty non-nil collections stay", async (t) => {
+  const go = `package fixture
+
+import (
+	"encoding/json"
+	"time"
+)
+
+type Inner struct {
+	X int \`json:"x"\`
+}
+
+type ZeroMatrix struct {
+	B   bool            \`json:"b,omitzero"\`
+	I   int             \`json:"i,omitzero"\`
+	S   string          \`json:"s,omitzero"\`
+	F   float64         \`json:"f,omitzero"\`
+	P   *int            \`json:"p,omitzero"\`
+	Sl  []int           \`json:"sl,omitzero"\`
+	M   map[string]int  \`json:"m,omitzero"\`
+	St  Inner           \`json:"st,omitzero"\`
+	When time.Time      \`json:"when,omitzero"\`
+	Raw json.RawMessage \`json:"raw,omitzero"\`
+	By  []byte          \`json:"by,omitzero"\`
+	Arr [2]int          \`json:"arr,omitzero"\`
+	Any any             \`json:"any,omitzero"\`
+}
+`;
+  const ts = `
+import { zeroTime } from "../../../internal/gostd/time.ts";
+export class Inner {
+  x = 0n;
+  constructor(init) { Object.assign(this, init); }
+}
+export class ZeroMatrix {
+  b = false; i = 0n; s = ""; f = 0; p = null; sl = null; m = null;
+  st = new Inner(); when = zeroTime; raw = null; by = null;
+  arr = [0n, 0n]; any = null;
+  constructor(init) { Object.assign(this, init); }
+}
+`;
+  const { mod, classes } = await buildFixture(t, go, ts);
+  assert.equal(mod.marshalZeroMatrix(new classes.ZeroMatrix()), "{}");
+  // Empty-but-non-nil slice/map/bytes are not zero and stay; a
+  // pointer to zero stays; any holding 0 stays.
+  assert.equal(
+    mod.marshalZeroMatrix(new classes.ZeroMatrix({
+      p: 0n, sl: [], m: new Map(), by: new Uint8Array(0), any: 0,
+      raw: utf8Bytes("null"),
+    })),
+    '{"p":0,"sl":[],"m":{},"raw":null,"by":"","any":0}',
+  );
+  assert.equal(
+    mod.marshalZeroMatrix(new classes.ZeroMatrix({
+      b: true, i: 1n, s: "s", f: -0, st: new classes.Inner({ x: 1n }),
+      arr: [0n, 1n],
+    })),
+    '{"b":true,"i":1,"s":"s","st":{"x":1},"arr":[0,1]}',
+  );
+  // isZero<Name> is the generated struct check omitzero composes.
+  assert.equal(mod.isZeroInner(new classes.Inner()), true);
+  assert.equal(mod.isZeroInner(new classes.Inner({ x: 1n })), false);
+});
+
+test("tag edge cases: literal dash, HTML-escaped names, invalid names, semicolons", async (t) => {
+  const go = `package fixture
+
+type Tags struct {
+	Dash    string \`json:"-,"\`
+	Angle   string \`json:"a<b>&c"\`
+	Bad     string \`json:"a'b,omitempty"\`
+	Skip    string \`json:"-"\`
+	A       int    \`json:"a"\`; B string
+	C       int; D string \`json:"d"\`
+}
+
+type TagsOmit struct {
+	DashOmit string \`json:"-,omitempty"\`
+	Keep     string \`json:"keep"\`
+}
+`;
+  const ts = `
+export class Tags {
+  dash = ""; angle = ""; bad = ""; skip = "";
+  a = 0n; b = ""; c = 0n; d = "";
+  constructor(init) { Object.assign(this, init); }
+}
+export class TagsOmit {
+  dashOmit = ""; keep = "";
+  constructor(init) { Object.assign(this, init); }
+}
+`;
+  const { mod, classes } = await buildFixture(t, go, ts);
+  assert.equal(
+    mod.marshalTags(new classes.Tags({
+      dash: "x", angle: "y", bad: "z", skip: "s", a: 1n, b: "b", c: 2n, d: "d",
+    })),
+    '{"-":"x","a\\u003cb\\u003e\\u0026c":"y","Bad":"z","a":1,"B":"b","C":2,"d":"d"}',
+  );
+  assert.equal(
+    mod.marshalTagsOmit(new classes.TagsOmit({ keep: "k" })),
+    '{"keep":"k"}',
+  );
+  assert.equal(
+    mod.marshalTagsOmit(new classes.TagsOmit({ dashOmit: "x", keep: "k" })),
+    '{"-":"x","keep":"k"}',
+  );
+  // "-,omitempty" keeps the literal "-" name and omits when empty;
+  // the semicolon tag belongs only to its own field.
+  // Malformed struct tags and json inside another key's value are
+  // not json tags (reflect.StructTag.Get semantics).
+  const malformed = generateOnly(t, `package fixture
+
+type M struct {
+	A string \`json:foo\`
+	B string \`other:"json:\\"x\""\`
+}
+`).generate();
+  assert.match(malformed, /name: "A"/);
+  assert.match(malformed, /name: "B"/);
+  const decoded = mod.decodeTags(utf8Bytes('{"-":"x","a":1,"B":"b","C":2,"d":"d","Skip":"s"}'));
+  assert.equal(decoded.dash, "x");
+  assert.equal(decoded.b, "b");
+  assert.equal(decoded.c, 2n);
+  assert.equal(decoded.skip, "");
+});
+
+test("unsupported kinds error like Go, even nil/zero/omitempty", async (t) => {
+  const go = `package fixture
+
+type WithChan struct {
+	C chan int \`json:"c"\`
+}
+type WithChanOmit struct {
+	C chan int \`json:"c,omitempty"\`
+}
+type WithFunc struct {
+	F func() \`json:"f,omitempty"\`
+}
+type WithComplex struct {
+	X complex128 \`json:"x,omitempty"\`
+	Keep string \`json:"keep"\`
+}
+type WithBoolMap struct {
+	M map[bool]int \`json:"m"\`
+}
+type WithBoolMapOmit struct {
+	M map[bool]int \`json:"m,omitempty"\`
+	Keep string \`json:"keep"\`
+}
+`;
+  const ts = `
+export class WithChan { c = null; constructor(init) { Object.assign(this, init); } }
+export class WithChanOmit { c = null; constructor(init) { Object.assign(this, init); } }
+export class WithFunc { f = null; constructor(init) { Object.assign(this, init); } }
+export class WithComplex { x = null; keep = ""; constructor(init) { Object.assign(this, init); } }
+export class WithBoolMap { m = null; constructor(init) { Object.assign(this, init); } }
+export class WithBoolMapOmit { m = null; keep = ""; constructor(init) { Object.assign(this, init); } }
+`;
+  const { mod, classes } = await buildFixture(t, go, ts);
+  assert.throws(() => mod.marshalWithChan(new classes.WithChan()), /unsupported type: chan int/);
+  assert.throws(() => mod.marshalWithChanOmit(new classes.WithChanOmit()), /unsupported type: chan int/);
+  assert.throws(() => mod.marshalWithFunc(new classes.WithFunc()), /unsupported type: func\(\)/);
+  // Complex zero is empty for omitempty; non-zero errors.
+  assert.equal(mod.marshalWithComplex(new classes.WithComplex({ keep: "k" })), '{"keep":"k"}');
+  assert.throws(
+    () => mod.marshalWithComplex(new classes.WithComplex({ x: 1, keep: "k" })),
+    /unsupported type: complex128/,
+  );
+  // Nil map with an unsupported key type still errors; omitempty
+  // omission is decided first.
+  assert.throws(() => mod.marshalWithBoolMap(new classes.WithBoolMap()), /unsupported type: map\[bool\]int/);
+  assert.equal(
+    mod.marshalWithBoolMapOmit(new classes.WithBoolMapOmit({ keep: "k" })),
+    '{"keep":"k"}',
+  );
+});
+
+test("marshal boundary range checks on generated fields", async (t) => {
+  const { mod, classes } = await buildFixture(t);
+  const { Scalars, Quoted } = classes;
+  assert.throws(() => mod.marshalScalars(new Scalars({ i8: 128 })), /out of range for int8/);
+  assert.throws(() => mod.marshalScalars(new Scalars({ i8: 1.5 })), /out of range for int8/);
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ u64: 18446744073709551616n })),
+    /out of range for uint64/,
+  );
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ c: 9223372036854775808n })),
+    /out of range for fixture\.Count/,
+  );
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ dur: 9223372036854775808n })),
+    /out of range for time\.Duration/,
+  );
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ m: new Map([[9223372036854775808n, "x"]]) })),
+    /out of range for int64/,
+  );
+  assert.throws(
+    () => mod.marshalQuoted(new Quoted({ i: 9223372036854775808n })),
+    /out of range for int64/,
+  );
+  assert.throws(
+    () => mod.marshalQuoted(new Quoted({ u: 4294967296 })),
+    /out of range for uint32/,
+  );
+});
+
+test("custom MarshalJSON/UnmarshalJSON/Text methods are explicit errors", (t) => {
+  const structMethod = `package fixture
+
+type S struct {
+	X int \`json:"x"\`
+}
+func (s S) MarshalJSON() ([]byte, error) { return nil, nil }
+`;
+  assert.throws(() => generateOnly(t, structMethod).generate(), /custom MarshalJSON/);
+  const fieldMethod = `package fixture
+
+type Stamp int64
+func (s *Stamp) UnmarshalJSON(data []byte) error { return nil }
+type S struct {
+	At Stamp \`json:"at"\`
+}
+`;
+  assert.throws(() => generateOnly(t, fieldMethod).generate(), /custom UnmarshalJSON/);
+  const textMethod = `package fixture
+
+type Key string
+func (k Key) MarshalText() ([]byte, error) { return nil, nil }
+type S struct {
+	M map[Key]int \`json:"m"\`
+}
+`;
+  assert.throws(() => generateOnly(t, textMethod).generate(), /custom MarshalText/);
+  // A same-named method with a non-interface signature is not a
+  // marshaler and does not block generation.
+  const notMarshaler = `package fixture
+
+type S struct {
+	X int \`json:"x"\`
+}
+func (s S) MarshalJSON() string { return "" }
+`;
+  assert.match(generateOnly(t, notMarshaler).generate(), /marshalS/);
+});
+
+test("defined types follow Go: MyRaw is []byte, Derived gets its own pair", async (t) => {
+  const go = `package fixture
+
+import "encoding/json"
+
+type MyRaw json.RawMessage
+
+type Inner struct {
+	X int \`json:"x"\`
+}
+
+type Derived Inner
+
+type Alias = Inner
+
+type Holder struct {
+	R MyRaw   \`json:"r"\`
+	D Derived \`json:"d"\`
+	A Alias   \`json:"a"\`
+}
+`;
+  const ts = `
+export class Inner {
+  x = 0n;
+  constructor(init) { Object.assign(this, init); }
+}
+export class Derived extends Inner {}
+export class Holder {
+  r = null; d = new Derived(); a = new Inner();
+  constructor(init) { Object.assign(this, init); }
+}
+`;
+  const { mod, classes } = await buildFixture(t, go, ts);
+  assert.equal(
+    mod.marshalHolder(new classes.Holder({
+      r: utf8Bytes("hi"),
+      d: new classes.Derived({ x: 1n }),
+      a: new classes.Inner({ x: 2n }),
+    })),
+    '{"r":"aGk=","d":{"x":1},"a":{"x":2}}',
+  );
+  const decoded = mod.decodeHolder(utf8Bytes('{"r":"aGk=","d":{"x":3},"a":{"x":4}}'));
+  assert.deepEqual(decoded.r, utf8Bytes("hi"));
+  assert.equal(decoded.d.x, 3n);
+  assert.equal(decoded.a.x, 4n);
+  assert.equal(mod.marshalDerived(new classes.Derived({ x: 5n })), '{"x":5}');
+  // Defined over time.Time is an explicit error, not a silent {}.
+  const myTime = `package fixture
+
+import "time"
+
+type MyTime time.Time
+
+type S struct {
+	At MyTime \`json:"at"\`
+}
+`;
+  assert.throws(() => generateOnly(t, myTime).generate(), /defined type fixture\.MyTime over time\.Time/);
+});
+
+test("import aliases resolve by path, not alias name", async (t) => {
+  const go = `package fixture
+
+import (
+	j "encoding/json"
+	t "time"
+	"time"
+)
+
+type Aliased struct {
+	At  t.Time        \`json:"at"\`
+	Dur t.Duration    \`json:"dur"\`
+	Raw j.RawMessage  \`json:"raw"\`
+	Ext time.Time     \`json:"ext"\`
+}
+`;
+  // The second "time" import above is example.com/time in spirit;
+  // rewrite it so the fixture is a real distinct path.
+  const goFixed = go.replace('\t"time"\n', '\t"example.com/time"\n');
+  const ts = `
+import { zeroTime } from "../../../internal/gostd/time.ts";
+export class Aliased {
+  at = zeroTime; dur = 0n; raw = null; ext = null;
+  constructor(init) { Object.assign(this, init); }
+}
+`;
+  const { mod, classes } = await buildFixture(t, goFixed, ts);
+  assert.equal(
+    mod.marshalAliased(new classes.Aliased({ dur: 5n, raw: utf8Bytes("[1]") })),
+    '{"at":"0001-01-01T00:00:00Z","dur":5,"raw":[1],"ext":null}',
+  );
+  // example.com/time.Time is not stdlib time.Time: no RFC3339.
+  assert.throws(
+    () => mod.marshalAliased(new classes.Aliased({ ext: 123n })),
+    /unsupported type: time\.Time/,
+  );
+});
+
+test("embedding rules: unexported non-struct ignored, external embedded rejected", async (t) => {
+  const go = `package fixture
+
+type myString string
+
+type S struct {
+	myString \`json:"ms"\`
+	Keep     string \`json:"keep"\`
+}
+`;
+  const ts = `
+export class S {
+  myString = ""; keep = "";
+  constructor(init) { Object.assign(this, init); }
+}
+`;
+  const { mod, classes } = await buildFixture(t, go, ts);
+  assert.equal(mod.marshalS(new classes.S({ myString: "x", keep: "k" })), '{"keep":"k"}');
+
+  const mutex = `package fixture
+
+import "sync"
+
+type S struct {
+	sync.Mutex
+	Keep string \`json:"keep"\`
+}
+`;
+  assert.throws(() => generateOnly(t, mutex).generate(), /embeds sync\.Mutex from outside the module/);
+  const ptrEmbed = `package fixture
+
+type Inner struct {
+	X int \`json:"x"\`
+}
+type S struct {
+	*Inner
+	Keep string \`json:"keep"\`
+}
+`;
+  assert.throws(() => generateOnly(t, ptrEmbed).generate(), /embeds \*Inner; embedded pointers need a json name/);
+});
+
+test("package loading: duplicates and function-local types are explicit", (t) => {
+  const dupType = `package fixture
+
+type S struct {
+	X int \`json:"x"\`
+}
+`;
+  assert.throws(
+    () => generateOnly(t, dupType, {
+      "other.go": "package fixture\n\ntype S struct {\n\tY int\n}\n",
+    }).generate(),
+    /duplicate type declaration fixture\.S/,
+  );
+  const dupMethod = `package fixture
+
+type S struct {
+	X int \`json:"x"\`
+}
+func (s S) Name() string { return "" }
+`;
+  assert.throws(
+    () => generateOnly(t, dupMethod, {
+      "other.go": "package fixture\n\nfunc (s S) Name() string { return \"\" }\n",
+    }).generate(),
+    /duplicate method declaration fixture\.S\.Name/,
+  );
+  // A grouped type inside a function is not a package type.
+  const local = `package fixture
+
+type S struct {
+	X int \`json:"x"\`
+}
+
+func f() {
+	type (
+		Local struct {
+			Y int \`json:"y"\`
+		}
+	)
+	_ = Local{}
+}
+`;
+  const generated = generateOnly(t, local).generate();
+  assert.match(generated, /marshalS/);
+  assert.doesNotMatch(generated, /marshalLocal/);
+  // Referencing an undeclared type is an explicit error.
+  const undef = `package fixture
+
+type S struct {
+	X Missing \`json:"x"\`
+}
+`;
+  assert.throws(() => generateOnly(t, undef).generate(), /undefined type Missing/);
+});
+
+test("unregistered struct files in a registered package are detected", (t) => {
+  const { dir, goFile } = generateOnly(
+    t,
+    "package fixture\n\ntype S struct {\n\tX int `json:\"x\"`\n}\n",
+    {
+      "extra.go": "package fixture\n\ntype Extra struct {\n\tY int `json:\"y\"`\n}\n",
+      "plain.go": "package fixture\n\ntype Name string\n",
+    },
+  );
+  const unregistered = findUnregisteredStructFiles([goFile]);
+  assert.deepEqual(unregistered, [join(dir, "extra.go")]);
+  assert.deepEqual(
+    findUnregisteredStructFiles([goFile, join(dir, "extra.go")]),
+    [],
+  );
 });

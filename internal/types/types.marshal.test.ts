@@ -201,6 +201,14 @@ test("Auth and BucketFile marshal under Go field names (no tags)", () => {
   // The helpers/auth shape: plain objects are assignable to Auth.
   const plain: Auth = { token: "tok", sessionSecret: null };
   assert.equal(marshalAuth(plain), '{"Token":"tok","SessionSecret":null}');
+  // An undefined credential is unset: it must not overwrite the
+  // null default, in the constructor or a plain object.
+  assert.equal(
+    marshalAuth(new Auth({ token: undefined, sessionSecret: "s" })),
+    '{"Token":null,"SessionSecret":"s"}',
+  );
+  const plainUndef = { token: undefined, sessionSecret: null } as unknown as Auth;
+  assert.equal(marshalAuth(plainUndef), '{"Token":null,"SessionSecret":null}');
   assert.equal(
     marshalBucketFile(new BucketFile()),
     '{"Reader":null,"CreatedAt":"0001-01-01T00:00:00Z"}',

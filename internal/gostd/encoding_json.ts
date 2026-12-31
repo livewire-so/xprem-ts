@@ -111,6 +111,11 @@ import { isPrint } from "./unicode.ts";
 // the one place PORTING.md section 3 permits Go's own substitution
 // instead of a TypeError.
 export function jsonQuote(s: string): string {
+  if (typeof s !== "string") {
+    throw new PortError(
+      `json: unsupported value: ${String(s)} is not a string`,
+    );
+  }
   let out = '"';
   for (let i = 0; i < s.length; i++) {
     const code = s.charCodeAt(i);
@@ -2634,6 +2639,13 @@ export function jsonField(
 export function jsonEncodeStringMap(
   entries: ReadonlyArray<readonly [string, string]>,
 ): string {
+  for (const [k, v] of entries) {
+    if (typeof k !== "string" || typeof v !== "string") {
+      throw new PortError(
+        "json: unsupported value: map entry is not a string key and encoded value",
+      );
+    }
+  }
   const sorted = [...entries].sort((a, b) => stringCompare(a[0], b[0]));
   const parts = sorted.map(([k, v]) => `${jsonQuote(k)}:${v}`);
   return "{" + parts.join(",") + "}";
@@ -2646,39 +2658,35 @@ export function jsonEncodeStringMap(
 // (e-9, not e-09; the sign stays, e+21). NaN and +-Inf are marshal
 // errors, never null. bitSize 32 rounds through float32 first and
 // prints the shortest float32 round-trip (0.1, not the float64
-// expansion of the widened value).
+// expansion of the widened value); a finite float64 that overflows
+// float32 is Go's +Inf/-Inf unsupported-value error, never invalid
+// JSON. The notation thresholds compare in float32 for bitSize 32
+// (Go: float32(abs) < 1e-6), so float32(1e-6) prints 0.000001 even
+// though its widened float64 value is slightly below 1e-6.
+//
+// Shortest-digit selection follows Go's Ryu: among the shortest
+// decimals that round-trip, the closest to the exact binary value
+// wins, and an exact tie goes to the even last digit
+// (-1.31640625 -> -1.3164062). JS toExponential picks the larger
+// digit on a tie, so the neighbours of its candidate are checked
+// with exact BigInt distance arithmetic.
 export function jsonEncodeFloat(value: number, bitSize: 32 | 64): string {
-  if (Number.isNaN(value)) {
+  if (typeof value !== "number" || Number.isNaN(value)) {
     throw new PortError("json: unsupported value: NaN");
   }
-  if (!Number.isFinite(value)) {
+  const v = bitSize === 32 ? Math.fround(value) : value;
+  if (!Number.isFinite(v)) {
     throw new PortError(
-      `json: unsupported value: ${value > 0 ? "+Inf" : "-Inf"}`,
+      `json: unsupported value: ${v > 0 ? "+Inf" : "-Inf"}`,
     );
   }
-  const v = bitSize === 32 ? Math.fround(value) : value;
   if (v === 0) return Object.is(v, -0) ? "-0" : "0";
   const abs = Math.abs(v);
-  const useExp = abs < 1e-6 || abs >= 1e21;
-  if (bitSize === 64) {
-    // JS shortest round-trip digits match Go's; only the notation
-    // thresholds differ, and String() switches at the same points
-    // except that it never uses 'e' inside [1e-6, 1e21).
-    return useExp ? v.toExponential() : String(v);
-  }
-  // Shortest precision that round-trips through float32, then
-  // reformat its digits in Go's notation for the magnitude.
-  let digits = "";
-  let exp10 = 0; // value = 0.digits * 10^exp10, digits[0] != 0
-  for (let prec = 1; prec <= 9; prec++) {
-    const candidate = v.toExponential(prec - 1);
-    if (Math.fround(Number(candidate)) === v) {
-      const [mantissa, exp] = candidate.split("e");
-      digits = mantissa.replace("-", "").replace(".", "");
-      exp10 = Number(exp) + 1;
-      break;
-    }
-  }
+  const useExp = bitSize === 32
+    ? Math.fround(abs) < Math.fround(1e-6) ||
+      Math.fround(abs) >= Math.fround(1e21)
+    : abs < 1e-6 || abs >= 1e21;
+  const { digits, exp10 } = shortestDecimal(abs, bitSize);
   const sign = v < 0 ? "-" : "";
   if (useExp) {
     const mantissa = digits.length === 1
@@ -2694,16 +2702,147 @@ export function jsonEncodeFloat(value: number, bitSize: 32 | 64): string {
   return `${sign}${digits.slice(0, exp10)}.${digits.slice(exp10)}`;
 }
 
+// Shortest decimal digits for a positive finite abs (already
+// float32-rounded for bitSize 32): value = 0.digits * 10^exp10,
+// digits[0] != 0, no trailing zeros.
+function shortestDecimal(
+  abs: number,
+  bitSize: 32 | 64,
+): { digits: string; exp10: number } {
+  const maxPrec = bitSize === 32 ? 9 : 17;
+  const roundTrips = (d: bigint, scale: number): boolean => {
+    const parsed = Number(`${d}e${scale}`);
+    return (bitSize === 32 ? Math.fround(parsed) : parsed) === abs;
+  };
+  for (let prec = 1; prec <= maxPrec; prec++) {
+    const candidate = abs.toExponential(prec - 1);
+    const [mantissa, expPart] = candidate.split("e");
+    const center = BigInt(mantissa.replace(".", ""));
+    const scale = Number(expPart) - prec + 1;
+    let best: bigint | null = null;
+    let bestDist: bigint | null = null;
+    for (const d of [center - 1n, center, center + 1n]) {
+      if (d <= 0n || !roundTrips(d, scale)) continue;
+      const dist = decimalDistance(abs, d, scale);
+      if (
+        best === null || dist < bestDist! ||
+        (dist === bestDist && d % 2n === 0n && best % 2n !== 0n)
+      ) {
+        best = d;
+        bestDist = dist;
+      }
+    }
+    if (best !== null) {
+      let digits = best.toString();
+      let exp10 = scale + digits.length;
+      while (digits.startsWith("0")) {
+        digits = digits.slice(1);
+        exp10--;
+      }
+      digits = digits.replace(/0+$/, "");
+      return { digits, exp10 };
+    }
+  }
+  // 9 (float32) / 17 (float64) digits always round-trip.
+  throw new PortError("json: unsupported value: float formatting failed");
+}
+
+// Exact |d * 10^scale - abs| as a BigInt, scaled by a common
+// positive factor (only comparisons between same-scale candidates
+// are made, so the factor cancels).
+function decimalDistance(abs: number, d: bigint, scale: number): bigint {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, abs);
+  const bits = view.getBigUint64(0);
+  const expBits = Number((bits >> 52n) & 0x7ffn);
+  const fraction = bits & ((1n << 52n) - 1n);
+  const mantissa = expBits === 0 ? fraction : fraction | (1n << 52n);
+  const binExp = expBits === 0 ? -1074 : expBits - 1075;
+  const decShift = Math.max(-scale, 0);
+  const binShift = Math.max(-binExp, 0);
+  const decimal = d * 10n ** BigInt(scale + decShift) *
+    2n ** BigInt(binShift);
+  const binary = mantissa * 2n ** BigInt(binExp + binShift) *
+    10n ** BigInt(decShift);
+  return decimal > binary ? decimal - binary : binary - decimal;
+}
+
+// Marshal boundary checks for integer fields. A TS value outside
+// the Go type's range (or a non-integer in a narrow-int field, or
+// a number where a bigint field belongs) has no Go counterpart;
+// emitting it would produce JSON Go could never produce, so it is
+// an unsupported-value error naming the Go type. Generated marshal
+// functions call these instead of String()/toString() directly.
+export function jsonEncodeInt64(value: bigint, goType = "int64"): string {
+  if (
+    typeof value !== "bigint" ||
+    value < -9223372036854775808n || value > 9223372036854775807n
+  ) {
+    throw new PortError(
+      `json: unsupported value: ${String(value)} out of range for ${goType}`,
+    );
+  }
+  return value.toString();
+}
+
+export function jsonEncodeUint64(value: bigint, goType = "uint64"): string {
+  if (
+    typeof value !== "bigint" || value < 0n ||
+    value > 18446744073709551615n
+  ) {
+    throw new PortError(
+      `json: unsupported value: ${String(value)} out of range for ${goType}`,
+    );
+  }
+  return value.toString();
+}
+
+export function jsonEncodeInt(
+  value: number,
+  goType: string,
+  bitSize: number,
+  signed: boolean,
+): string {
+  const min = signed ? -(2 ** (bitSize - 1)) : 0;
+  const max = signed ? 2 ** (bitSize - 1) - 1 : 2 ** bitSize - 1;
+  if (
+    typeof value !== "number" || !Number.isInteger(value) ||
+    value < min || value > max
+  ) {
+    throw new PortError(
+      `json: unsupported value: ${String(value)} out of range for ${goType}`,
+    );
+  }
+  return String(value);
+}
+
 // []byte marshal: standard base64 with padding, quoted; nil is
-// null, empty non-nil is "".
-export function jsonEncodeBytes(value: Uint8Array | null): string {
-  return value === null ? "null" : jsonQuote(base64StdEncode(value));
+// null, empty non-nil is "". undefined is treated as nil: a plain
+// object built against a generated shape may leave a nullable
+// field unset, which is the TS spelling of Go's nil here.
+export function jsonEncodeBytes(
+  value: Uint8Array | null | undefined,
+): string {
+  if (value === null) return "null";
+  if (!(value instanceof Uint8Array)) {
+    throw new PortError("json: unsupported value: not a []byte value");
+  }
+  return jsonQuote(base64StdEncode(value));
 }
 
 // json.RawMessage marshal: nil is null; non-nil compacts (and an
 // empty or invalid RawMessage is a marshal error, jsonCompactRaw).
-export function jsonEncodeRaw(value: Uint8Array | null): string {
-  return value === null ? "null" : jsonCompactRaw(value);
+// undefined is nil, as jsonEncodeBytes.
+export function jsonEncodeRaw(
+  value: Uint8Array | null | undefined,
+): string {
+  if (value === null) return "null";
+  if (!(value instanceof Uint8Array)) {
+    throw new PortError(
+      "json: unsupported value: not a json.RawMessage value",
+    );
+  }
+  return jsonCompactRaw(value);
 }
 
 // time.Time marshal: quoted RFC3339Nano. A year outside [0, 9999]
@@ -2731,13 +2870,55 @@ export function jsonEncodeQuoted(literal: string): string {
 
 // Go map with integer keys: keys render as decimal strings and sort
 // by that string bytewise ("-1", "10", "2"), not numerically.
-// Values arrive already encoded, as jsonEncodeStringMap.
+// Values arrive already encoded, as jsonEncodeStringMap. When the
+// generator supplies the key type, keys are range/integer checked
+// against it (a JS Map can hold keys Go's map type cannot); without
+// it, keys must still fit the int64/uint64 union.
 export function jsonEncodeIntKeyMap(
   entries: ReadonlyArray<readonly [bigint | number, string]>,
+  keyGoType?: string,
+  bitSize?: number,
+  signed?: boolean,
 ): string {
-  return jsonEncodeStringMap(
-    entries.map(([k, v]) => [String(k), v] as const),
-  );
+  const rendered = entries.map(([k, v]) => {
+    if (keyGoType !== undefined && bitSize !== undefined) {
+      if (bitSize === 64) {
+        return [
+          signed
+            ? jsonEncodeInt64(k as bigint, keyGoType)
+            : jsonEncodeUint64(k as bigint, keyGoType),
+          v,
+        ] as const;
+      }
+      return [
+        jsonEncodeInt(k as number, keyGoType, bitSize, signed ?? true),
+        v,
+      ] as const;
+    }
+    if (typeof k === "bigint") {
+      if (k < -9223372036854775808n || k > 18446744073709551615n) {
+        throw new PortError(
+          `json: unsupported value: ${k} out of range for integer map key`,
+        );
+      }
+      return [k.toString(), v] as const;
+    }
+    if (typeof k === "number" && Number.isInteger(k)) {
+      // BigInt() renders integer-valued doubles in full decimal;
+      // String() would switch to exponent form past 1e21.
+      const asBig = BigInt(k);
+      if (asBig < -9223372036854775808n || asBig > 18446744073709551615n) {
+        throw new PortError(
+          `json: unsupported value: ${k} out of range for integer map key`,
+        );
+      }
+      return [asBig.toString(), v] as const;
+    }
+    throw new PortError(
+      `json: unsupported value: ${String(k)} is not an integer map key`,
+    );
+  });
+  return jsonEncodeStringMap(rendered);
 }
 
 // Marshal of a kind Go cannot encode (chan, func, complex, a
@@ -2749,10 +2930,28 @@ export function jsonUnsupportedMarshal(goType: string): never {
 }
 
 // interface{} marshal for the shapes a decoded-then-re-encoded
-// value can hold: null, bool, string, float64 number, bigint (a Go
-// integer in an interface), []byte (base64), arrays, and string-keyed
-// maps/objects with bytewise-sorted keys. Anything else is an
-// unsupported type, as Go reports for chan/func/complex values.
+// value can hold, plus the hand-built equivalents: null, bool,
+// string, float64 number, bigint (a Go integer in an interface,
+// range-checked against the int64/uint64 union), []byte (base64),
+// other typed arrays (Go numeric slices), arrays, string-keyed
+// maps/objects and integer-keyed maps (keys render decimal and
+// sort by that string, as Go integer map keys), all with
+// bytewise-sorted keys.
+//
+// Recorded divergences (no exact Go counterpart in the TS shape):
+//   - undefined is an unsupported type, not null: only an explicit
+//     null is a nil interface.
+//   - A class instance is unsupported: Go would marshal the
+//     struct's fields, but the generated marshal<Name> pair owns
+//     that encoding, so an any field holding a struct must be
+//     encoded by its pair, not here.
+//   - Map keys must be uniformly string or uniformly integer;
+//     mixed keys, float/bool/object keys are unsupported types
+//     (Go map key types are single and float/bool keys are
+//     unsupported there too).
+//   - Symbol-keyed and non-enumerable object properties are
+//     ignored (Object.keys), and function/symbol values report
+//     their JS typeof as the unsupported type.
 export function jsonEncodeAny(value: unknown): string {
   return encodeAny(value, new Set());
 }
@@ -2767,6 +2966,14 @@ function encodeAny(value: unknown, seen: Set<object>): string {
     case "number":
       return jsonEncodeFloat(value, 64);
     case "bigint":
+      if (
+        value < -9223372036854775808n ||
+        value > 18446744073709551615n
+      ) {
+        throw new PortError(
+          `json: unsupported value: ${value} out of range for integer in interface {}`,
+        );
+      }
       return value.toString();
     case "object":
       break;
@@ -2784,15 +2991,47 @@ function encodeAny(value: unknown, seen: Set<object>): string {
     if (Array.isArray(value)) {
       return "[" + value.map((v) => encodeAny(v, seen)).join(",") + "]";
     }
+    if (ArrayBuffer.isView(value)) {
+      if (value instanceof DataView) {
+        return jsonUnsupportedMarshal("interface {}");
+      }
+      const items: string[] = [];
+      for (const item of value as unknown as Iterable<number | bigint>) {
+        items.push(encodeAny(item, seen));
+      }
+      return "[" + items.join(",") + "]";
+    }
     if (value instanceof Map) {
-      const entries: Array<readonly [string, string]> = [];
+      const stringEntries: Array<readonly [string, string]> = [];
+      const intEntries: Array<readonly [bigint | number, string]> = [];
+      let keyKind: "string" | "int" | null = null;
       for (const [k, v] of value) {
-        if (typeof k !== "string") {
+        if (typeof k === "string") {
+          if (keyKind === "int") {
+            return jsonUnsupportedMarshal("map[interface {}]interface {}");
+          }
+          keyKind = "string";
+          stringEntries.push([k, encodeAny(v, seen)]);
+        } else if (
+          typeof k === "bigint" ||
+          (typeof k === "number" && Number.isInteger(k))
+        ) {
+          if (keyKind === "string") {
+            return jsonUnsupportedMarshal("map[interface {}]interface {}");
+          }
+          keyKind = "int";
+          intEntries.push([k, encodeAny(v, seen)]);
+        } else if (typeof k === "number") {
+          return jsonUnsupportedMarshal("map[float64]interface {}");
+        } else if (typeof k === "boolean") {
+          return jsonUnsupportedMarshal("map[bool]interface {}");
+        } else {
           return jsonUnsupportedMarshal("map[interface {}]interface {}");
         }
-        entries.push([k, encodeAny(v, seen)]);
       }
-      return jsonEncodeStringMap(entries);
+      return keyKind === "int"
+        ? jsonEncodeIntKeyMap(intEntries)
+        : jsonEncodeStringMap(stringEntries);
     }
     const proto: unknown = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) {

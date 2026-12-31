@@ -547,6 +547,10 @@ export class RuntimeVersionWithStats {
   }
 }
 
+// BucketFile's generated marshal/decode pair diverges on Reader:
+// io.ReadCloser has no generated encoding, so a nil reader marshals
+// as null and a non-nil reader is an unsupported-type error, where
+// Go would encode the dynamic value. CreatedAt encodes normally.
 export class BucketFile {
   reader: ReadableStream<Uint8Array> | null = null;
   createdAt: bigint = zeroTime;
@@ -559,13 +563,19 @@ export class BucketFile {
 // Auth is the credential pair a request carries: exactly one of
 // token (API token) or sessionSecret (Expo session) is set, or
 // neither. The helpers/auth port constructs plain
-// {token, sessionSecret} objects against this shape.
+// {token, sessionSecret} objects against this shape. The generated
+// marshalAuth/decodeAuth pair uses the Go field names verbatim
+// (Token/SessionSecret, no json tags in Go); an undefined field is
+// the unset credential and must not overwrite the null default.
 export class Auth {
   token: string | null = null;
   sessionSecret: string | null = null;
 
   constructor(init?: Partial<Auth>) {
-    Object.assign(this, init);
+    if (init?.token !== undefined) this.token = init.token;
+    if (init?.sessionSecret !== undefined) {
+      this.sessionSecret = init.sessionSecret;
+    }
   }
 }
 
