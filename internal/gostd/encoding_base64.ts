@@ -45,8 +45,8 @@ function decode(
   let acc = 0;
   let accBits = 0;
   let quantum = 0; // data characters in the current 4-char group
-  let lastDataOffset = -1;
   let padding = 0;
+  let firstPadOffset = -1;
   let finished = false; // a padded final group has closed the input
   let groupData: Array<{ value: number; offset: number }> = [];
   for (let i = 0; i < input.length; i++) {
@@ -61,28 +61,37 @@ function decode(
       if (!padded) {
         throw new PortError(`illegal base64 data at input byte ${i}`);
       }
-      padding++;
-      quantum++;
-      if (quantum > 4 || padding > 2) {
+      // Padding is only valid after 2 or 3 data characters of a
+      // group; Go rejects it at the '=' itself ("Q===" at byte 1).
+      if (groupData.length < 2) {
         throw new PortError(`illegal base64 data at input byte ${i}`);
       }
+      if (padding === 0) firstPadOffset = i;
+      padding++;
+      quantum++;
       if (quantum === 4) {
-        if (strict) assertStrictTrailingBits(groupData, padding);
+        if (strict) {
+          assertStrictTrailingBits(groupData, padding, firstPadOffset);
+        }
         quantum = 0;
         padding = 0;
+        firstPadOffset = -1;
         groupData = [];
         finished = true;
       }
       continue;
     }
     if (padding > 0) {
-      throw new PortError(`illegal base64 data at input byte ${i}`);
+      // Data (or junk) where the closing '=' belongs: Go reports
+      // the first '=' of the group, not this byte ("QQ=Q" at 2).
+      throw new PortError(
+        `illegal base64 data at input byte ${firstPadOffset}`,
+      );
     }
     const value = values.get(ch);
     if (value === undefined) {
       throw new PortError(`illegal base64 data at input byte ${i}`);
     }
-    lastDataOffset = i;
     groupData.push({ value, offset: i });
     acc = (acc << 6) | value;
     accBits += 6;
@@ -98,19 +107,31 @@ function decode(
   }
   if (padded) {
     // A final group must be complete: 2 data + "==", 3 data + "=", or
-    // 4 data. quantum counts data+padding of the unfinished group.
+    // 4 data. Go's offset for a truncated group is the input length
+    // minus the group's data count, counting skipped newlines in
+    // the length ("Zg" at 0, "Zg\n" at 1, "Zm9vZg" at 4) - except
+    // a group already holding one '=' (2 data + "="), which Go
+    // reports at the input length itself ("Zg=" at 3).
     if (quantum !== 0) {
-      throw new PortError(
-        `illegal base64 data at input byte ${Math.max(lastDataOffset, 0)}`,
-      );
+      const offset =
+        padding > 0 ? input.length : input.length - quantum;
+      throw new PortError(`illegal base64 data at input byte ${offset}`);
     }
   } else if (strict && (quantum === 2 || quantum === 3)) {
-    assertStrictTrailingBits(groupData, 4 - quantum);
+    // Raw strict: Go reports a 2-character final group at length-2
+    // and a 3-character one at length-1, not at the character
+    // carrying the bad bits.
+    assertStrictTrailingBits(
+      groupData,
+      4 - quantum,
+      quantum === 2 ? input.length - 2 : input.length - 1,
+    );
   }
   if (!padded && quantum === 1) {
-    // A single dangling character carries 6 bits, never a whole byte.
+    // A single dangling character carries 6 bits, never a whole
+    // byte; Go reports it at length-1 ("Z" at 0, "Z\n" at 1).
     throw new PortError(
-      `illegal base64 data at input byte ${Math.max(lastDataOffset, 0)}`,
+      `illegal base64 data at input byte ${input.length - 1}`,
     );
   }
   return new Uint8Array(bytes);
@@ -118,21 +139,24 @@ function decode(
 
 // Go Strict() decoding rejects non-zero trailing bits in the final
 // group ("QR==" where the low 4 bits of R are padding bits). The
-// error offset is the character carrying the bad bits.
+// caller supplies Go's error offset, which is not the character
+// carrying the bad bits: the first '=' for a padded group, and a
+// length-derived offset for a raw final group.
 function assertStrictTrailingBits(
   groupData: Array<{ value: number; offset: number }>,
   padding: number,
+  errorOffset: number,
 ): void {
   if (padding === 2 && groupData.length === 2) {
     if ((groupData[1].value & 0x0f) !== 0) {
       throw new PortError(
-        `illegal base64 data at input byte ${groupData[1].offset}`,
+        `illegal base64 data at input byte ${errorOffset}`,
       );
     }
   } else if (padding === 1 && groupData.length === 3) {
     if ((groupData[2].value & 0x03) !== 0) {
       throw new PortError(
-        `illegal base64 data at input byte ${groupData[2].offset}`,
+        `illegal base64 data at input byte ${errorOffset}`,
       );
     }
   }

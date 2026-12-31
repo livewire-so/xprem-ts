@@ -137,6 +137,52 @@ export function pathUnescape(s: string): string {
   return unescape(s, "pathSegment");
 }
 
+// url.ParseQuery: parses a query string into values keyed by name,
+// repeated keys collecting in order. Go returns the pairs that did
+// parse alongside the first error (a semicolon separator error
+// replaces an earlier escape error, matching Go's assignment), so
+// the result is a pair rather than a throw: URL.Query discards the
+// error and keeps the valid pairs, and a throw would lose them.
+// Empty segments are skipped; a segment without '=' has value "".
+export function parseQuery(query: string): {
+  values: Map<string, string[]>;
+  error: PortError | null;
+} {
+  assertNoLoneSurrogates(query);
+  const values = new Map<string, string[]>();
+  let error: PortError | null = null;
+  let rest = query;
+  while (rest !== "") {
+    const amp = rest.indexOf("&");
+    const segment = amp >= 0 ? rest.slice(0, amp) : rest;
+    rest = amp >= 0 ? rest.slice(amp + 1) : "";
+    if (segment.includes(";")) {
+      error = new PortError("invalid semicolon separator in query");
+      continue;
+    }
+    if (segment === "") continue;
+    const eq = segment.indexOf("=");
+    const rawKey = eq >= 0 ? segment.slice(0, eq) : segment;
+    const rawValue = eq >= 0 ? segment.slice(eq + 1) : "";
+    let key: string;
+    let value: string;
+    try {
+      key = queryUnescape(rawKey);
+      value = queryUnescape(rawValue);
+    } catch (err) {
+      if (error === null) {
+        error =
+          err instanceof PortError ? err : new PortError(String(err));
+      }
+      continue;
+    }
+    const existing = values.get(key);
+    if (existing === undefined) values.set(key, [value]);
+    else existing.push(value);
+  }
+  return { values, error };
+}
+
 // net/url.Parse. Scheme is lowercased; a rootless remainder after a
 // scheme is opaque; control characters, invalid escapes, invalid host
 // characters, and invalid ports are errors, as in Go.
