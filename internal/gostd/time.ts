@@ -273,8 +273,12 @@ function quoteDuration(s: string): string {
 // optional leading sign, and the special case "0" (also signed)
 // needing no unit. Overflow past the int64 duration bounds - the
 // negative bound admits 2^63 - is an "invalid duration" error, as
-// in Go. The fraction goes through float64 exactly as Go computes
-// it, so a long run of 9s rounds the way Go rounds it.
+// in Go. The fraction is Go's leadingFraction: a uint64 accumulator
+// that stops growing (and stops scaling) once it would overflow,
+// consuming but ignoring the remaining digits, then one float64
+// multiply. So a long run of 9s rounds the way Go rounds it, and a
+// fraction with hundreds of digits neither overflows to Infinity
+// nor loses the leading digits Go keeps.
 export function parseDuration(s: string): bigint {
   const orig = s;
   const invalid = (): PortError =>
@@ -302,15 +306,31 @@ export function parseDuration(s: string): bigint {
       i++;
     }
     const pre = i > 0;
-    let fraction = 0;
+    let fraction = 0n;
     let scale = 1;
     let post = false;
     if (s[i] === ".") {
       i++;
       const fracStart = i;
+      // leadingFraction's overflow guard: once the accumulator is
+      // past (2^63-1)/10, or the next digit would push it past
+      // 2^63, accumulation and scaling stop for good; the rest of
+      // the digits are consumed and ignored.
+      let overflow = false;
       while (i < s.length && s[i] >= "0" && s[i] <= "9") {
-        fraction = fraction * 10 + "0123456789".indexOf(s[i]);
-        scale *= 10;
+        if (!overflow) {
+          if (fraction > (2n ** 63n - 1n) / 10n) {
+            overflow = true;
+          } else {
+            const next = fraction * 10n + BigInt(s[i]);
+            if (next > 2n ** 63n) {
+              overflow = true;
+            } else {
+              fraction = next;
+              scale *= 10;
+            }
+          }
+        }
         i++;
       }
       post = i > fracStart;
@@ -334,8 +354,13 @@ export function parseDuration(s: string): bigint {
     s = s.slice(i);
     if (value > limit / unit) throw invalid();
     let segment = value * unit;
-    if (post) {
-      segment += BigInt(Math.trunc(fraction * (Number(unit) / scale)));
+    if (fraction > 0n) {
+      // float64(f) * (float64(unit) / scale), truncated to uint64.
+      // The guard above bounds fraction to 2^63 and scale to 1e19,
+      // so this is always finite.
+      segment += BigInt(
+        Math.trunc(Number(fraction) * (Number(unit) / scale)),
+      );
     }
     total += segment;
     if (total > limit) throw invalid();

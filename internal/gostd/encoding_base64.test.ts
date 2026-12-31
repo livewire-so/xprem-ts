@@ -111,6 +111,10 @@ test("truncated final group offsets match Go", () => {
     ["Zm9v=", 4],
     ["QQ=Q", 2],
     ["QQ= ", 2],
+    // Newlines after the first '=' are skipped before the
+    // violating byte, which Go reports minus one.
+    ["QQ=\nQ", 3],
+    ["QQ=\n\nQ", 4],
   ];
   for (const [input, offset] of std) {
     assert.throws(
@@ -136,10 +140,24 @@ test("truncated final group offsets match Go", () => {
 });
 
 test("strict final-group offsets match Go", () => {
-  // Padded strict reports the first '='; raw strict reports
+  // Padded strict reports si-2/si-1, where si is past the padding
+  // and any newlines Go skips after it; raw strict reports
   // length-2 for a 2-character group, length-1 for 3 characters.
   assert.throws(() => base64StdStrictDecode("Q\nR=="), /input byte 3$/);
   assert.throws(() => base64StdStrictDecode("Zm9="), /input byte 3$/);
+  assert.throws(() => base64StdStrictDecode("QR==\n"), /input byte 3$/);
+  assert.throws(
+    () => base64StdStrictDecode("QR==\n\n"),
+    /input byte 4$/,
+  );
+  assert.throws(() => base64StdStrictDecode("Zm9=\n"), /input byte 4$/);
+  assert.throws(() => base64StdStrictDecode("QR=\n="), /input byte 3$/);
+  // The strict offset outranks trailing garbage after the padding;
+  // with good trailing bits the garbage byte itself is reported.
+  assert.throws(() => base64StdStrictDecode("QR==\nQ"), /input byte 3$/);
+  assert.throws(() => base64StdStrictDecode("Zm9=\nQ"), /input byte 4$/);
+  assert.throws(() => base64StdStrictDecode("QQ==\nQ"), /input byte 5$/);
+  assert.deepEqual(base64StdDecode("QQ=\n="), utf8Bytes("A"));
   assert.throws(() => base64RawUrlStrictDecode("Zm"), /input byte 0$/);
   assert.throws(() => base64RawUrlStrictDecode("Z\nm"), /input byte 1$/);
   assert.throws(() => base64RawUrlStrictDecode("Zm9"), /input byte 2$/);

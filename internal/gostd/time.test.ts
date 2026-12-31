@@ -146,6 +146,16 @@ test("parseDuration accepts Go's grammar", () => {
     // Go computes the fraction in float64; a long run of 9s rounds
     // up to the next second.
     ["0.999999999999999999999s", 1000000000n],
+    // leadingFraction stops accumulating at its uint64 guard and
+    // ignores the remaining digits: hundreds of fraction digits
+    // neither overflow float64 (no RangeError from BigInt(NaN))
+    // nor drop the leading digits Go keeps.
+    ["0." + "9".repeat(100) + "s", 1000000000n],
+    ["0." + "9".repeat(308) + "s", 1000000000n],
+    ["0." + "9".repeat(309) + "s", 1000000000n],
+    ["0." + "9".repeat(400) + "s", 1000000000n],
+    ["0." + "1".repeat(309) + "s", 111111111n],
+    ["0." + "1".repeat(310) + "s", 111111111n],
     ["9223372036854775807ns", 9223372036854775807n],
     ["-9223372036854775808ns", -9223372036854775808n],
     ["2562047h47m16.854775807s", 9223372036854775807n],

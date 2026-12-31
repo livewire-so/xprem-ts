@@ -46,16 +46,27 @@ function decode(
   let accBits = 0;
   let quantum = 0; // data characters in the current 4-char group
   let padding = 0;
-  let firstPadOffset = -1;
   let finished = false; // a padded final group has closed the input
+  // Strict trailing-bit failure in the closing group, held until
+  // Go would report it: decodeQuantum first skips newlines after
+  // the padding, then reports si-2 (2 data + "==") or si-1
+  // (3 data + "="), where si is the first byte after those
+  // newlines - or the input length at EOF. The value is the
+  // padding count of the offending group, 0 when there is none.
+  // It also outranks the trailing-garbage error at si itself.
+  let strictBadPadding = 0;
   let groupData: Array<{ value: number; offset: number }> = [];
   for (let i = 0; i < input.length; i++) {
     const ch = String.fromCharCode(input[i]);
     if (ch === "\r" || ch === "\n") continue;
     if (finished) {
       // Data after the closing padding group: Go rejects it at the
-      // first extra byte ("QQ==QQ==" is not two messages).
-      throw new PortError(`illegal base64 data at input byte ${i}`);
+      // first extra byte ("QQ==QQ==" is not two messages), unless
+      // the group also failed strict trailing bits, which Go
+      // reports first at si-2/si-1 (see strictBadPadding).
+      const offset =
+        strictBadPadding > 0 ? i - (strictBadPadding === 2 ? 2 : 1) : i;
+      throw new PortError(`illegal base64 data at input byte ${offset}`);
     }
     if (ch === "=") {
       if (!padded) {
@@ -66,27 +77,25 @@ function decode(
       if (groupData.length < 2) {
         throw new PortError(`illegal base64 data at input byte ${i}`);
       }
-      if (padding === 0) firstPadOffset = i;
       padding++;
       quantum++;
       if (quantum === 4) {
-        if (strict) {
-          assertStrictTrailingBits(groupData, padding, firstPadOffset);
+        if (strict && hasBadTrailingBits(groupData, padding)) {
+          strictBadPadding = padding;
         }
         quantum = 0;
         padding = 0;
-        firstPadOffset = -1;
         groupData = [];
         finished = true;
       }
       continue;
     }
     if (padding > 0) {
-      // Data (or junk) where the closing '=' belongs: Go reports
-      // the first '=' of the group, not this byte ("QQ=Q" at 2).
-      throw new PortError(
-        `illegal base64 data at input byte ${firstPadOffset}`,
-      );
+      // Data (or junk) where the closing '=' belongs: Go skips
+      // newlines after the first '=' and reports the violating
+      // byte minus one ("QQ=Q" at 2, "QQ=\nQ" at 3,
+      // "QQ=\n\nQ" at 4).
+      throw new PortError(`illegal base64 data at input byte ${i - 1}`);
     }
     const value = values.get(ch);
     if (value === undefined) {
@@ -104,6 +113,12 @@ function decode(
       accBits -= 8;
       bytes.push((acc >> accBits) & 0xff);
     }
+  }
+  if (strictBadPadding > 0) {
+    // EOF after the closing group and any newlines Go skipped:
+    // si is the input length ("QR==\n" at 3, "Zm9=\n" at 4).
+    const offset = input.length - (strictBadPadding === 2 ? 2 : 1);
+    throw new PortError(`illegal base64 data at input byte ${offset}`);
   }
   if (padded) {
     // A final group must be complete: 2 data + "==", 3 data + "=", or
@@ -138,27 +153,30 @@ function decode(
 }
 
 // Go Strict() decoding rejects non-zero trailing bits in the final
-// group ("QR==" where the low 4 bits of R are padding bits). The
-// caller supplies Go's error offset, which is not the character
-// carrying the bad bits: the first '=' for a padded group, and a
-// length-derived offset for a raw final group.
+// group ("QR==" where the low 4 bits of R are padding bits). Go's
+// error offset is not the character carrying the bad bits: si-2 or
+// si-1 for a padded group (si after padding and skipped newlines),
+// and a length-derived offset for a raw final group.
+function hasBadTrailingBits(
+  groupData: Array<{ value: number; offset: number }>,
+  padding: number,
+): boolean {
+  if (padding === 2 && groupData.length === 2) {
+    return (groupData[1].value & 0x0f) !== 0;
+  }
+  if (padding === 1 && groupData.length === 3) {
+    return (groupData[2].value & 0x03) !== 0;
+  }
+  return false;
+}
+
 function assertStrictTrailingBits(
   groupData: Array<{ value: number; offset: number }>,
   padding: number,
   errorOffset: number,
 ): void {
-  if (padding === 2 && groupData.length === 2) {
-    if ((groupData[1].value & 0x0f) !== 0) {
-      throw new PortError(
-        `illegal base64 data at input byte ${errorOffset}`,
-      );
-    }
-  } else if (padding === 1 && groupData.length === 3) {
-    if ((groupData[2].value & 0x03) !== 0) {
-      throw new PortError(
-        `illegal base64 data at input byte ${errorOffset}`,
-      );
-    }
+  if (hasBadTrailingBits(groupData, padding)) {
+    throw new PortError(`illegal base64 data at input byte ${errorOffset}`);
   }
 }
 
