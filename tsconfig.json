@@ -46,6 +46,7 @@
     "internal/bucketmigration/**/*.ts",
     "internal/bucketmigrations/**/*.ts",
     "internal/database/**/*.ts",
-    "internal/repository/**/*.ts"
+    "internal/repository/**/*.ts",
+    "internal/services/**/*.ts"
   ]
 }
