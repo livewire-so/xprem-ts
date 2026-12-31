@@ -22,7 +22,6 @@ import {
   newPostgresOAuthClientRepository,
 } from "./oauth_client_postgres.ts";
 import { newPostgresOAuthCodeRepository } from "./oauth_code_postgres.ts";
-import { PgUUID } from "./pgtypes.ts";
 import {
   RotateRefreshTokenParameters,
   newPostgresRefreshTokenRepository,
@@ -126,8 +125,8 @@ test("blob postgres keeps only hashes the query returns", async () => {
     await repo.filterExistingHashes(testCtx, testAppId, ["a", "b"]),
     ["b"],
   );
-  const arg = calls[0].arg as { appId: PgUUID; hashes: string[] };
-  assert.equal(arg.appId.string(), testAppId);
+  const arg = calls[0].arg as { appId: string | null; hashes: string[] };
+  assert.equal(arg.appId, testAppId);
   assert.deepEqual(arg.hashes, ["a", "b"]);
 });
 
@@ -203,7 +202,7 @@ test("bundle patch markPending rejects a non-numeric update id", async () => {
 
 test("oauth code consume of a missing code is not-found", async () => {
   const { engine } = makeFakeEngine({
-    consumeOAuthAuthorizationCode: () => {
+    consumeOauthAuthorizationCode: () => {
       throw errNoRows;
     },
   });
@@ -216,7 +215,7 @@ test("oauth code consume of a missing code is not-found", async () => {
 
 test("oauth client insert wraps a unique violation", async () => {
   const { engine } = makeFakeEngine({
-    insertOAuthClient: () => {
+    insertOauthClient: () => {
       throw uniqueViolation;
     },
   });
@@ -378,4 +377,160 @@ test("server instance reads the winner after a lost insert race", async () => {
   });
   const repo = newPostgresServerInstanceRepository(engine);
   assert.equal(await repo.getOrCreateInstanceId(testCtx, ""), testAppId);
+});
+
+test("auth validate rejects an undefined token before hashing", async () => {
+  const { engine, calls } = makeFakeEngine({});
+  const repo = newPostgresAuthRepository(engine);
+  await assert.rejects(
+    repo.validateCliCredential(
+      testCtx,
+      testAppId,
+      new Auth({ token: undefined as unknown as null }),
+    ),
+    /no token provided in auth/,
+  );
+  await assert.rejects(
+    repo.validateCliCredential(
+      testCtx,
+      testAppId,
+      undefined as unknown as Auth,
+    ),
+    /no token provided in auth/,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test(":many null (Go nil slice) is defended on every postgres path", async () => {
+  const { engine } = makeFakeEngine({
+    getApps: () => null,
+    getApiKeysMetadataByAppId: () => null,
+    getBlobsByHashes: () => null,
+    getUpdatesMetadataByBranchName: () => null,
+    getSurfableBranches: () => null,
+    getBranchesByAppId: () => null,
+    getRuntimeVersionsWithUpdateCount: () => null,
+    getBundlePatchesByTarget: () => null,
+    getChannelsByAppId: () => null,
+    getActiveRolloutUpdates: () => null,
+    getUsers: () => null,
+  });
+  assert.deepEqual(
+    await newPostgresAppRepository(engine).getApps(testCtx),
+    [],
+  );
+  assert.deepEqual(
+    await newPostgresAuthRepository(engine).getApiKeysMetadataByAppId(
+      testCtx,
+      testAppId,
+    ),
+    [],
+  );
+  // Blob keeps Go's nil return for no existing hashes.
+  assert.equal(
+    await newPostgresBlobRepository(engine).filterExistingHashes(
+      testCtx,
+      testAppId,
+      ["a"],
+    ),
+    null,
+  );
+  const branch = newPostgresBranchRepository(engine);
+  assert.deepEqual(
+    await branch.getUpdateRefsByBranchName(testCtx, testAppId, "main"),
+    [],
+  );
+  assert.deepEqual(
+    await branch.getSurfableBranches(testCtx, testAppId, "1.0.0", "ios"),
+    [],
+  );
+  assert.deepEqual(await branch.getBranches(testCtx, testAppId), []);
+  assert.deepEqual(
+    await branch.getRuntimeVersionsWithUpdateStats(
+      testCtx,
+      testAppId,
+      "main",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await newPostgresBundlePatchRepository(engine).listByTarget(
+      testCtx,
+      testAppId,
+      "main",
+      "2",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await newPostgresChannelRepository(engine).getChannels(
+      testCtx,
+      testAppId,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await newPostgresRolloutRepository(engine).getActiveRolloutUpdates(
+      testCtx,
+      testAppId,
+      "main",
+      "1.0.0",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await newPostgresUserRepository(engine).getUsers(testCtx),
+    [],
+  );
+});
+
+test("getAppById copies the signing-keys map and its keys", async () => {
+  const rowKeys = new Map([
+    [
+      "k1",
+      new SigningKey({
+        keys: new KeysConfig({ publicB64: "pub", privateB64: "priv" }),
+        createdAt: 5n,
+      }),
+    ],
+  ]);
+  const { engine } = makeFakeEngine({
+    getAppById: () => ({
+      id: pgUuid(testAppId),
+      name: "app",
+      gitUrl: null,
+      keysMode: null,
+      sealedPublicKey: null,
+      sealedPrivateKey: null,
+      pathPublicKey: null,
+      pathPrivateKey: null,
+      awsSecretIdPublic: null,
+      awsSecretIdPrivate: null,
+      gcpSecretVersionNamePublic: null,
+      gcpSecretVersionNamePrivate: null,
+      createdAt: pgTs(0n),
+      additionalSigningKeys: rowKeys,
+    }),
+  });
+  const app = await newPostgresAppRepository(engine).getAppById(
+    testCtx,
+    testAppId,
+  );
+  assert.notEqual(app.additionalSigningKeys, rowKeys);
+  const copied = app.additionalSigningKeys?.get("k1");
+  assert.notEqual(copied, rowKeys.get("k1"));
+  assert.equal(copied?.keys.publicB64, "pub");
+  // Mutating the returned map, key, and nested config cannot reach
+  // the row the map came from.
+  if (copied !== undefined) {
+    copied.keys.publicB64 = "mutated";
+    copied.createdAt = 9n;
+  }
+  app.additionalSigningKeys?.set(
+    "k2",
+    new SigningKey({ keys: new KeysConfig(), createdAt: 1n }),
+  );
+  assert.equal(rowKeys.get("k1")?.keys.publicB64, "pub");
+  assert.equal(rowKeys.get("k1")?.createdAt, 5n);
+  assert.equal(rowKeys.has("k2"), false);
 });

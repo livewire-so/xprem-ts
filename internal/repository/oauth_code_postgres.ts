@@ -1,14 +1,19 @@
 // Port of internal/repository/oauth_code_postgres.go.
 // TODO(port): internal/database/database.ts and the generated
 // internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the assumed
-// executor interface. Import paths are the Go signatures' paths.
+// yet merged into this base; see blob_postgres.ts for the database
+// shard's actual scalar contract this file is adapted to. Import paths are the Go signatures' paths.
 
 import { isNoRows, type Engine } from "../database/database.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { zeroTime } from "../gostd/time.ts";
 import { ErrResourceNotFound } from "./errors.ts";
-import { PgTimestamptz, toPgUUID } from "./pgtypes.ts";
+import {
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+  timestamptzParam,
+} from "./pgtypes.ts";
 
 // OAuthAuthorizationCode is the consent context a consumed code was frozen
 // with; the token exchange verifies the request against it. ExpiresAt
@@ -53,16 +58,16 @@ export class PostgresOAuthCodeRepository {
     params: InsertOAuthAuthorizationCodeParameters,
   ): Promise<void> {
     try {
-      await this.engine.queries.insertOAuthAuthorizationCode(ctx, {
-        id: toPgUUID(params.id),
-        clientId: toPgUUID(params.clientId),
-        userId: toPgUUID(params.userId),
+      await this.engine.queries.insertOauthAuthorizationCode(ctx, {
+        id: uuidParam(params.id),
+        clientId: uuidParam(params.clientId),
+        userId: uuidParam(params.userId),
         redirectUri: params.redirectUri,
         codeChallenge: params.codeChallenge,
         scope: params.scope,
         // Go binds params.ExpiresAt.UTC(); the bigint scalar is the
         // instant, so there is no location left to normalize.
-        expiresAt: new PgTimestamptz({ time: params.expiresAt, valid: true }),
+        expiresAt: timestamptzParam(params.expiresAt),
       });
     } catch (err) {
       throw errorf(
@@ -81,9 +86,9 @@ export class PostgresOAuthCodeRepository {
   ): Promise<OAuthAuthorizationCode> {
     let row;
     try {
-      row = await this.engine.queries.consumeOAuthAuthorizationCode(
+      row = await this.engine.queries.consumeOauthAuthorizationCode(
         ctx,
-        toPgUUID(id),
+        uuidParam(id),
       );
     } catch (err) {
       if (isNoRows(err)) {
@@ -98,13 +103,13 @@ export class PostgresOAuthCodeRepository {
       );
     }
     return new OAuthAuthorizationCode({
-      id: row.id.string(),
-      clientId: row.clientId.string(),
-      userId: row.userId.string(),
+      id: uuidString(row.id),
+      clientId: uuidString(row.clientId),
+      userId: uuidString(row.userId),
       redirectUri: row.redirectUri,
       codeChallenge: row.codeChallenge,
       scope: row.scope,
-      expiresAt: row.expiresAt.time,
+      expiresAt: timestamptzTime(row.expiresAt),
     });
   }
 
@@ -114,7 +119,7 @@ export class PostgresOAuthCodeRepository {
     ctx: AbortSignal,
   ): Promise<void> {
     try {
-      await this.engine.queries.deleteExpiredOAuthAuthorizationCodes(ctx);
+      await this.engine.queries.deleteExpiredOauthAuthorizationCodes(ctx);
     } catch (err) {
       throw errorf(
         "failed to delete expired oauth authorization codes from database: %w",

@@ -1,8 +1,8 @@
 // Port of internal/repository/user_postgres.go.
 // TODO(port): internal/database/database.ts and the generated
 // internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the assumed
-// executor interface. Import paths are the Go signatures' paths.
+// yet merged into this base; see blob_postgres.ts for the database
+// shard's actual scalar contract this file is adapted to. Import paths are the Go signatures' paths.
 
 import {
   isNoRows,
@@ -18,7 +18,11 @@ import {
   ErrResourceNotFound,
   errWouldLeaveNoAdmin,
 } from "./errors.ts";
-import { fromPgTimestamptz, toPgUUID } from "./pgtypes.ts";
+import {
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 // User is a dashboard user account. PasswordHash is only populated by the
 // lookups the auth flows need (by email, by id), never by listings, and must
@@ -80,7 +84,7 @@ export class PostgresUserRepository {
     let row;
     try {
       row = await this.engine.queries.insertUser(ctx, {
-        id: toPgUUID(params.id),
+        id: uuidParam(params.id),
         email,
         passwordHash: params.passwordHash,
         isAdmin: params.isAdmin,
@@ -96,11 +100,11 @@ export class PostgresUserRepository {
       throw errorf("failed to insert user into database: %w", err);
     }
     return new User({
-      id: row.id.string(),
+      id: uuidString(row.id),
       email: row.email,
       isAdmin: row.isAdmin,
       enabled: row.enabled,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
     });
   }
 
@@ -124,7 +128,7 @@ export class PostgresUserRepository {
   async getUserById(ctx: AbortSignal, id: string): Promise<User> {
     let row;
     try {
-      row = await this.engine.queries.getUserById(ctx, toPgUUID(id));
+      row = await this.engine.queries.getUserById(ctx, uuidParam(id));
     } catch (err) {
       if (isNoRows(err)) {
         throw new ErrResourceNotFound({ resource: "user", identifier: id });
@@ -141,16 +145,17 @@ export class PostgresUserRepository {
     } catch (err) {
       throw errorf("failed to retrieve users from database: %w", err);
     }
+    rows = rows ?? [];
     const users: User[] = new Array(rows.length);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       users[i] = new User({
-        id: row.id.string(),
+        id: uuidString(row.id),
         email: row.email,
         isAdmin: row.isAdmin,
         enabled: row.enabled,
-        createdAt: row.createdAt.time,
-        lastConnectedAt: fromPgTimestamptz(row.lastConnectedAt),
+        createdAt: timestamptzTime(row.createdAt),
+        lastConnectedAt: row.lastConnectedAt,
       });
     }
     return users;
@@ -161,7 +166,7 @@ export class PostgresUserRepository {
     try {
       commandTag = await this.engine.queries.deleteUserById(
         ctx,
-        toPgUUID(id),
+        uuidParam(id),
       );
     } catch (err) {
       throw errorf("failed to delete user from database: %w", err);
@@ -182,7 +187,7 @@ export class PostgresUserRepository {
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateUserPasswordById(ctx, {
-        id: toPgUUID(id),
+        id: uuidParam(id),
         passwordHash,
       });
     } catch (err) {
@@ -201,7 +206,7 @@ export class PostgresUserRepository {
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateUserIsAdminById(ctx, {
-        id: toPgUUID(id),
+        id: uuidParam(id),
         isAdmin,
       });
     } catch (err) {
@@ -223,7 +228,7 @@ export class PostgresUserRepository {
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateUserEnabledById(ctx, {
-        id: toPgUUID(id),
+        id: uuidParam(id),
         enabled,
       });
     } catch (err) {
@@ -248,7 +253,7 @@ export class PostgresUserRepository {
     try {
       commandTag = await this.engine.queries.bumpUserSessionVersion(
         ctx,
-        toPgUUID(id),
+        uuidParam(id),
       );
     } catch (err) {
       throw errorf(
@@ -266,7 +271,7 @@ export class PostgresUserRepository {
     id: string,
   ): Promise<void> {
     try {
-      await this.engine.queries.touchUserLastConnectedAt(ctx, toPgUUID(id));
+      await this.engine.queries.touchUserLastConnectedAt(ctx, uuidParam(id));
     } catch (err) {
       throw errorf(
         "failed to touch user last connection in database: %w",
@@ -284,13 +289,13 @@ export function newPostgresUserRepository(
 
 function userFromRow(row: PgdbUser): User {
   return new User({
-    id: row.id.string(),
+    id: uuidString(row.id),
     email: row.email,
     passwordHash: row.passwordHash,
     isAdmin: row.isAdmin,
     enabled: row.enabled,
-    createdAt: row.createdAt.time,
-    lastConnectedAt: fromPgTimestamptz(row.lastConnectedAt),
+    createdAt: timestamptzTime(row.createdAt),
+    lastConnectedAt: row.lastConnectedAt,
     sessionVersion: row.sessionVersion,
   });
 }

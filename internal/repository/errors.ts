@@ -9,6 +9,32 @@
 import { sprintf } from "../gostd/fmt.ts";
 import { PortError } from "../types/errors.ts";
 
+// Go runtime panics the repository code can reach (nil dereference,
+// negative index/slice bound, negative make cap) surface as thrown
+// PortErrors carrying Go's exact panic text, at the same program
+// point Go panics: callers must not move the check earlier than the
+// dereference/index it stands for, or an error Go returns first
+// would be masked by the panic.
+export function nilPointerPanic(): PortError {
+  return new PortError(
+    "runtime error: invalid memory address or nil pointer dereference",
+  );
+}
+
+export function indexPanic(index: bigint): PortError {
+  return new PortError(`runtime error: index out of range [${index}]`);
+}
+
+export function sliceBoundsPanic(high: bigint): PortError {
+  return new PortError(
+    `runtime error: slice bounds out of range [:${high}]`,
+  );
+}
+
+export function makeSliceCapPanic(): PortError {
+  return new PortError("runtime error: makeslice: cap out of range");
+}
+
 export const errNotSupportedInStatelessMode = new PortError(
   "operation not supported in stateless mode",
   { code: "ErrNotSupportedInStatelessMode" },

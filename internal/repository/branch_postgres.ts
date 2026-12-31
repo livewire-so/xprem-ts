@@ -2,7 +2,7 @@
 // TODO(port): internal/database/database.ts, the generated
 // internal/database/postgres/pgdb layer (database shard) and
 // internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the assumed executor interface.
+// base; see blob_postgres.ts for the database shard contract.
 // Import paths are the Go signatures' paths.
 
 import {
@@ -26,7 +26,11 @@ import {
   ErrResourceAlreadyExists,
   ErrResourceNotFound,
 } from "./errors.ts";
-import { PgTimestamptz, formatRfc3339, toPgUUID } from "./pgtypes.ts";
+import {
+  formatRfc3339,
+  uuidParam,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 export class PostgresBranchRepository {
   engine: Engine;
@@ -43,7 +47,7 @@ export class PostgresBranchRepository {
     let insertedId: bigint;
     try {
       insertedId = await this.engine.queries.insertBranch(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: branchName,
       });
     } catch (err) {
@@ -63,13 +67,11 @@ export class PostgresBranchRepository {
     appId: string,
     branchName: string,
   ): Promise<UpdateRef[]> {
-    const rows = await this.engine.queries.getUpdatesMetadataByBranchName(
-      ctx,
-      {
+    const rows =
+      (await this.engine.queries.getUpdatesMetadataByBranchName(ctx, {
         name: branchName,
-        appId: toPgUUID(appId),
-      },
-    );
+        appId: uuidParam(appId),
+      })) ?? [];
     const refs: UpdateRef[] = new Array(rows.length);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -86,7 +88,7 @@ export class PostgresBranchRepository {
     appId: string,
     branchName: string,
   ): Promise<void> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     const commandTag = await this.engine.queries.deleteBranchByName(ctx, {
       name: branchName,
       appId: pgAppId,
@@ -128,7 +130,7 @@ export class PostgresBranchRepository {
     runtimeVersion: string,
     platform: Platform,
   ): Promise<SurfableBranch[]> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let rows;
     try {
       rows = await this.engine.queries.getSurfableBranches(ctx, {
@@ -142,13 +144,14 @@ export class PostgresBranchRepository {
         err,
       );
     }
+    rows = rows ?? [];
     const branches: SurfableBranch[] = new Array(rows.length);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       branches[i] = new SurfableBranch({
         name: row.branchName,
         // Go: row.LastUpdateAt.Time.UTC().Format(time.RFC3339).
-        lastUpdateAt: formatRfc3339(row.lastUpdateAt.time),
+        lastUpdateAt: formatRfc3339(timestamptzTime(row.lastUpdateAt)),
       });
     }
     return branches;
@@ -158,7 +161,7 @@ export class PostgresBranchRepository {
     ctx: AbortSignal,
     appId: string,
   ): Promise<BranchMapping[]> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let appBranches;
     try {
       appBranches = await this.engine.queries.getBranchesByAppId(
@@ -168,12 +171,13 @@ export class PostgresBranchRepository {
     } catch (err) {
       throw errorf("failed to retrieve branches from database: %w", err);
     }
+    appBranches = appBranches ?? [];
     const branches: BranchMapping[] = new Array(appBranches.length);
     for (let i = 0; i < appBranches.length; i++) {
       const branch = appBranches[i];
       let createdAtStr: string | null = null;
-      if (branch.createdAt.valid) {
-        createdAtStr = formatRfc3339(branch.createdAt.time);
+      if (branch.createdAt !== null) {
+        createdAtStr = formatRfc3339(timestamptzTime(branch.createdAt));
       }
       const branchIdStr = formatInt(branch.id, 10);
       branches[i] = new BranchMapping({
@@ -220,7 +224,7 @@ export class PostgresBranchRepository {
     appId: string,
     branchName: string,
   ): Promise<RuntimeVersionWithStats[]> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let rows;
     try {
       rows = await this.engine.queries.getRuntimeVersionsWithUpdateCount(
@@ -236,14 +240,15 @@ export class PostgresBranchRepository {
         err,
       );
     }
+    rows = rows ?? [];
     const runtimeVersions: RuntimeVersionWithStats[] = new Array(rows.length);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const lastUpdatedAtStr = row.updatedAt.valid
-        ? formatRfc3339(row.updatedAt.time)
+      const lastUpdatedAtStr = row.updatedAt !== null
+        ? formatRfc3339(timestamptzTime(row.updatedAt))
         : "";
-      const createdAtStr = row.createdAt.valid
-        ? formatRfc3339(row.createdAt.time)
+      const createdAtStr = row.createdAt !== null
+        ? formatRfc3339(timestamptzTime(row.createdAt))
         : "";
       const runtimeVersion = new RuntimeVersionWithStats({
         runtimeVersion: row.version,
@@ -283,7 +288,7 @@ export class PostgresBranchRepository {
     } catch (err) {
       throw errorf("invalid branch ID: %w", err);
     }
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateChannelBranchMapping(
@@ -319,7 +324,7 @@ export class PostgresBranchRepository {
     appId: string,
     version: string,
   ): Promise<bigint> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     try {
       await this.engine.queries.insertRuntimeVersion(ctx, {
         appId: pgAppId,
@@ -345,7 +350,7 @@ export class PostgresBranchRepository {
     appId: string,
     branchName: string,
   ): Promise<bigint> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     return this.engine.queries.getBranchByName(ctx, {
       name: branchName,
       appId: pgAppId,
@@ -356,10 +361,10 @@ export class PostgresBranchRepository {
 export function branchUpdateState(
   runtimeVersion: string | null,
   commitHash: string | null,
-  createdAt: PgTimestamptz,
+  createdAt: bigint | null,
   rolloutPercentage: number | null,
 ): BranchUpdateState | null {
-  if (runtimeVersion === null || commitHash === null || !createdAt.valid) {
+  if (runtimeVersion === null || commitHash === null || createdAt === null) {
     return null;
   }
   let percentage: bigint | null = null;
@@ -369,7 +374,7 @@ export function branchUpdateState(
   return new BranchUpdateState({
     runtimeVersion,
     commitHash,
-    createdAt: formatRfc3339(createdAt.time),
+    createdAt: formatRfc3339(createdAt),
     rolloutPercentage: percentage,
   });
 }

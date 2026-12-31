@@ -3,8 +3,7 @@
 // internal/database/postgres/pgdb layer (database shard),
 // internal/types/types.ts (types shard) and
 // internal/update/updates.ts (bucket shard) are not yet merged into
-// this base; see blob_postgres.ts for the assumed executor
-// interface. Go's embedded Queries promotion (s.engine.InsertUpdate)
+// this base; see blob_postgres.ts for the database shard contract. Go's embedded Queries promotion (s.engine.InsertUpdate)
 // flattens to engine.queries.* here. Import paths are the Go
 // signatures' paths.
 
@@ -13,17 +12,19 @@ import { isNoRows, type Engine } from "../database/database.ts";
 import type {
   GetUpdateByBranchNameAndRuntimeRow,
   GetUpdateFeedRow,
-} from "../database/postgres/pgdb/queries.ts";
+} from "../database/postgres/pgdb/queries.sql.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { formatInt, strconvParseInt } from "../gostd/strconv.ts";
 import { stringFromUtf8 } from "../gostd/strings.ts";
 import { zeroTime } from "../gostd/time.ts";
 import { errorsIs } from "../types/errors.ts";
 import {
+  ConfigFile,
   PublishGroupItem,
   PublishGroupMember,
   PublishGroupUpdateItem,
   PublishGroupsPage,
+  ShapedAsset,
   Update,
   UpdateAssetMapping,
   UpdateDetails,
@@ -47,14 +48,19 @@ import {
   ErrResourceNotFound,
   errPublishBlockedByActiveRollout,
   errRolloutSupersededByNewerUpdate,
+  indexPanic,
+  makeSliceCapPanic,
+  sliceBoundsPanic,
 } from "./errors.ts";
 import {
-  PgTimestamptz,
   PgUUID,
   formatRfc3339,
   toInt32,
-  toPgUUID,
-  toPgUUIDPtr,
+  uuidParam,
+  uuidParamPtr,
+  uuidString,
+  timestamptzTime,
+  timestamptzParam,
 } from "./pgtypes.ts";
 
 export class PostgresUpdateRepository {
@@ -100,7 +106,7 @@ export class PostgresUpdateRepository {
           branch: update.branchName,
           runtimeVersion: update.runtimeVersion,
           updateId: formatInt(update.id, 10),
-          createdAt: update.createdAt.time,
+          createdAt: timestamptzTime(update.createdAt),
           appId,
         }),
       );
@@ -110,12 +116,12 @@ export class PostgresUpdateRepository {
     const messageStr = update.message ?? "";
     let updateUUID = "Rollback to embedded";
     if (BigInt(update.updateType) !== rollback) {
-      updateUUID = update.updateUuid.string();
+      updateUUID = uuidString(update.updateUuid);
     }
     const details = new UpdateDetails({
       updateUUID,
       updateId: formatInt(update.id, 10),
-      createdAt: formatRfc3339(update.createdAt.time),
+      createdAt: formatRfc3339(timestamptzTime(update.createdAt)),
       commitHash: update.commitHash,
       platform: update.platform as Platform,
       message: messageStr,
@@ -139,7 +145,7 @@ export class PostgresUpdateRepository {
     runtimeVersion: string,
     platform: Platform,
   ): Promise<Update | null> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let row;
     try {
       row = await this.engine.queries.getLatestUpdate(ctx, {
@@ -161,7 +167,7 @@ export class PostgresUpdateRepository {
       updateId: formatInt(row.id, 10),
       branch: branchName,
       runtimeVersion,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
       appId,
     });
   }
@@ -176,7 +182,7 @@ export class PostgresUpdateRepository {
     } catch (err) {
       throw errorf("failed to parse update ID: %w", err);
     }
-    const pgAppId = toPgUUID(update.appId);
+    const pgAppId = uuidParam(update.appId);
     let updateTypeInt: number;
     try {
       updateTypeInt = await this.engine.queries.getUpdateType(ctx, {
@@ -202,10 +208,10 @@ export class PostgresUpdateRepository {
     } catch (err) {
       throw errorf("failed to parse update ID: %w", err);
     }
-    let checkedAt: PgTimestamptz;
+    let checkedAt: bigint | null;
     try {
       checkedAt = await this.engine.queries.getUpdateCheckedAt(ctx, {
-        appId: toPgUUID(update.appId),
+        appId: uuidParam(update.appId),
         name: update.branch,
         id: updateIdInt,
       });
@@ -218,14 +224,14 @@ export class PostgresUpdateRepository {
         err,
       );
     }
-    return checkedAt.valid;
+    return checkedAt !== null;
   }
 
   async markUpdateAsChecked(
     ctx: AbortSignal,
     update: Update,
   ): Promise<void> {
-    const pgAppId = toPgUUID(update.appId);
+    const pgAppId = uuidParam(update.appId);
     let updateIdInt: bigint;
     try {
       updateIdInt = strconvParseInt(update.updateId, 10, 64);
@@ -286,7 +292,7 @@ export class PostgresUpdateRepository {
     publishGroup: string | null,
   ): Promise<Update> {
     const messagePtr: string | null = message === "" ? null : message;
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let row;
     try {
       row = await this.engine.queries.insertUpdate(ctx, {
@@ -298,7 +304,7 @@ export class PostgresUpdateRepository {
         platform,
         commitHash,
         message: messagePtr,
-        publishGroup: toPgUUIDPtr(publishGroup),
+        publishGroup: uuidParamPtr(publishGroup),
       });
     } catch (err) {
       throw errorf("failed to insert update into database: %w", err);
@@ -307,7 +313,7 @@ export class PostgresUpdateRepository {
       updateId: formatInt(row.id, 10),
       branch: row.branchName,
       runtimeVersion: row.runtimeVersion,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
       appId,
     });
   }
@@ -324,17 +330,17 @@ export class PostgresUpdateRepository {
     try {
       rows = await this.engine.queries.importUpdate(ctx, {
         id: params.updateId,
-        appId: toPgUUID(params.appId),
+        appId: uuidParam(params.appId),
         name: params.branchName,
         version: params.runtimeVersion,
         updateType: toInt32(params.updateType),
         platform: params.platform,
         commitHash: params.commitHash,
         message: messagePtr,
-        checkedAt: new PgTimestamptz({ time: params.checkedAt, valid: true }),
-        updateUuid: toPgUUIDPtr(params.updateUUID),
-        createdAt: new PgTimestamptz({ time: params.createdAt, valid: true }),
-        publishGroup: toPgUUIDPtr(params.publishGroup),
+        checkedAt: timestamptzParam(params.checkedAt),
+        updateUuid: uuidParamPtr(params.updateUUID),
+        createdAt: timestamptzParam(params.createdAt),
+        publishGroup: uuidParamPtr(params.publishGroup),
         assetMapping: params.assetMapping,
       });
     } catch (err) {
@@ -352,7 +358,7 @@ export class PostgresUpdateRepository {
     let exists: boolean;
     try {
       exists = await this.engine.queries.updateExistsOnBranch(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: branchName,
         id: updateId,
       });
@@ -397,7 +403,7 @@ export class PostgresUpdateRepository {
       updateId: formatInt(update.id, 10),
       branch: update.branchName,
       runtimeVersion: update.runtimeVersion,
-      createdAt: update.createdAt.time,
+      createdAt: timestamptzTime(update.createdAt),
       appId,
     });
   }
@@ -435,14 +441,14 @@ export class PostgresUpdateRepository {
         err,
       );
     }
-    if (!update.checkedAt.valid) {
+    if (update.checkedAt === null) {
       return null;
     }
     return new Update({
       updateId: formatInt(update.id, 10),
       branch: update.branchName,
       runtimeVersion: update.runtimeVersion,
-      createdAt: update.createdAt.time,
+      createdAt: timestamptzTime(update.createdAt),
       appId,
     });
   }
@@ -455,7 +461,7 @@ export class PostgresUpdateRepository {
     runtimeVersion: string,
   ): Promise<GetUpdateByBranchNameAndRuntimeRow> {
     return this.engine.queries.getUpdateByBranchNameAndRuntime(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       id: updateId,
       name: branchName,
       version: runtimeVersion,
@@ -472,10 +478,10 @@ export class PostgresUpdateRepository {
     let rows;
     try {
       rows = await this.engine.queries.getUpdatesByPublishGroup(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: branchName,
         version: runtimeVersion,
-        publishGroup: toPgUUID(publishGroup),
+        publishGroup: uuidParam(publishGroup),
       });
     } catch (err) {
       throw errorf(
@@ -484,7 +490,7 @@ export class PostgresUpdateRepository {
       );
     }
     const members: PublishGroupMember[] = [];
-    for (const row of rows) {
+    for (const row of rows ?? []) {
       members.push(
         new PublishGroupMember({
           updateId: formatInt(row.id, 10),
@@ -507,7 +513,7 @@ export class PostgresUpdateRepository {
     let rows;
     try {
       rows = await this.engine.queries.getPublishGroupsPage(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         branchName,
         runtimeVersion,
         beforeId: cursor,
@@ -517,6 +523,10 @@ export class PostgresUpdateRepository {
       throw errorf("failed to retrieve publish groups: %w", err);
     }
 
+    if (limit < -1n) {
+      throw makeSliceCapPanic();
+    }
+    rows = rows ?? [];
     interface GroupWithCursor {
       item: PublishGroupItem;
       newestId: bigint;
@@ -524,7 +534,7 @@ export class PostgresUpdateRepository {
     const grouped: GroupWithCursor[] = [];
     const groupIndexes = new Map<string, number>();
     for (const row of rows) {
-      const groupId = row.publishGroup.string();
+      const groupId = uuidString(row.publishGroup);
       let index = groupIndexes.get(groupId);
       if (index === undefined) {
         const message = row.message ?? "";
@@ -534,7 +544,7 @@ export class PostgresUpdateRepository {
           newestId: row.newestId,
           item: new PublishGroupItem({
             publishGroup: groupId,
-            createdAt: formatRfc3339(row.createdAt.time),
+            createdAt: formatRfc3339(timestamptzTime(row.createdAt)),
             commitHash: row.commitHash,
             message,
             platforms: [],
@@ -543,7 +553,7 @@ export class PostgresUpdateRepository {
         });
       }
       const group = grouped[index].item;
-      const createdAt = formatRfc3339(row.createdAt.time);
+      const createdAt = formatRfc3339(timestamptzTime(row.createdAt));
       if (createdAt > group.createdAt) {
         group.createdAt = createdAt;
       }
@@ -561,6 +571,10 @@ export class PostgresUpdateRepository {
     }
 
     const hasMore = BigInt(grouped.length) > limit;
+    if (hasMore && limit < 0n) {
+      // Go: grouped = grouped[:limit] panics on a negative bound.
+      throw sliceBoundsPanic(limit);
+    }
     const page = hasMore ? grouped.slice(0, Number(limit)) : grouped;
     const items: PublishGroupItem[] = [];
     for (const group of page) {
@@ -568,6 +582,10 @@ export class PostgresUpdateRepository {
     }
     let nextCursor: string | null = null;
     if (hasMore) {
+      if (page.length === 0) {
+        // limit=0 with rows present: Go reads grouped[len-1].
+        throw indexPanic(-1n);
+      }
       nextCursor = formatInt(page[page.length - 1].newestId, 10);
     }
     return new PublishGroupsPage({ items, nextCursor });
@@ -581,7 +599,7 @@ export class PostgresUpdateRepository {
     cursor: bigint | null,
     limit: bigint,
   ): Promise<UpdatesPage> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let rows;
     try {
       rows =
@@ -601,19 +619,24 @@ export class PostgresUpdateRepository {
         err,
       );
     }
+    rows = rows ?? [];
     const hasMore = BigInt(rows.length) > limit;
+    if (hasMore && limit < 0n) {
+      // Go: pageRows = rows[:limit] panics on a negative bound.
+      throw sliceBoundsPanic(limit);
+    }
     const pageRows = hasMore ? rows.slice(0, Number(limit)) : rows;
     const updatesResponse: UpdateItem[] = [];
     for (const row of pageRows) {
-      const createdAtStr = formatRfc3339(row.createdAt.time);
+      const createdAtStr = formatRfc3339(timestamptzTime(row.createdAt));
       let updateUUID = "";
       switch (BigInt(row.updateType)) {
         case rollback:
           updateUUID = "Rollback to embedded";
           break;
         case normalUpdate:
-          if (row.updateUuid.valid && row.updateUuid.string() !== "") {
-            updateUUID = row.updateUuid.string();
+          if (row.updateUuid !== null && uuidString(row.updateUuid) !== "") {
+            updateUUID = uuidString(row.updateUuid);
           } else {
             let metadataId = "";
             try {
@@ -623,7 +646,7 @@ export class PostgresUpdateRepository {
                   branch: branchName,
                   runtimeVersion,
                   updateId: formatInt(row.id, 10),
-                  createdAt: row.createdAt.time,
+                  createdAt: timestamptzTime(row.createdAt),
                   appId,
                 }),
               );
@@ -660,13 +683,17 @@ export class PostgresUpdateRepository {
       if (row.controlUpdateId !== null) {
         item.controlUpdateId = formatInt(row.controlUpdateId, 10);
       }
-      if (row.publishGroup.valid) {
-        item.publishGroup = row.publishGroup.string();
+      if (row.publishGroup !== null) {
+        item.publishGroup = uuidString(row.publishGroup);
       }
       updatesResponse.push(item);
     }
     let nextCursor: string | null = null;
     if (hasMore) {
+      if (pageRows.length === 0) {
+        // limit=0 with rows present: Go reads pageRows[len-1].
+        throw indexPanic(-1n);
+      }
       // Cursor progression follows the raw SQL page rather than the successfully
       // converted items. A corrupt metadata row must not hide later rows.
       nextCursor = formatInt(pageRows[pageRows.length - 1].id, 10);
@@ -679,20 +706,11 @@ export class PostgresUpdateRepository {
     appId: string,
     query: UpdateFeedQuery,
   ): Promise<UpdateFeedItem[]> {
-    const from =
-      query.from !== null
-        ? new PgTimestamptz({ time: query.from, valid: true })
-        : new PgTimestamptz();
-    const to =
-      query.to !== null
-        ? new PgTimestamptz({ time: query.to, valid: true })
-        : new PgTimestamptz();
-    const cursorCreatedAt =
-      query.cursorCreatedAt !== null
-        ? new PgTimestamptz({ time: query.cursorCreatedAt, valid: true })
-        : new PgTimestamptz();
+    const from = timestamptzParam(query.from);
+    const to = timestamptzParam(query.to);
+    const cursorCreatedAt = timestamptzParam(query.cursorCreatedAt);
     const params = {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       branch: query.branch,
       runtimeVersion: query.runtimeVersion,
       platform: query.platform,
@@ -740,8 +758,8 @@ export class PostgresUpdateRepository {
     for (const row of rows ?? []) {
       let updateUUID = "Rollback to embedded";
       if (BigInt(row.updateType) === normalUpdate) {
-        if (row.updateUuid.valid) {
-          updateUUID = row.updateUuid.string();
+        if (row.updateUuid !== null) {
+          updateUUID = uuidString(row.updateUuid);
         }
       } else if (BigInt(row.updateType) !== rollback) {
         throw errorf(
@@ -753,13 +771,13 @@ export class PostgresUpdateRepository {
       const item = new UpdateFeedItem({
         updateUUID,
         updateId: formatInt(row.id, 10),
-        createdAt: formatRfc3339(row.createdAt.time),
+        createdAt: formatRfc3339(timestamptzTime(row.createdAt)),
         commitHash: row.commitHash,
         platform: row.platform as Platform,
         branch: row.branchName,
         runtimeVersion: row.runtimeVersion,
         branchId: row.branchId,
-        feedCreatedAt: row.createdAt.time,
+        feedCreatedAt: timestamptzTime(row.createdAt),
       });
       if (row.message !== null) {
         item.message = row.message;
@@ -770,8 +788,8 @@ export class PostgresUpdateRepository {
       if (row.controlUpdateId !== null) {
         item.controlUpdateId = formatInt(row.controlUpdateId, 10);
       }
-      if (row.publishGroup.valid) {
-        item.publishGroup = row.publishGroup.string();
+      if (row.publishGroup !== null) {
+        item.publishGroup = uuidString(row.publishGroup);
       }
       items.push(item);
     }
@@ -783,7 +801,7 @@ export class PostgresUpdateRepository {
     update: Update,
   ): Promise<UpdateStoredMetadata> {
     const updateIdInt = parseIntOrZero(update.updateId);
-    const pgAppId = toPgUUID(update.appId);
+    const pgAppId = uuidParam(update.appId);
     let metadata;
     try {
       metadata = await this.engine.queries.getUpdateMetadata(ctx, {
@@ -799,7 +817,7 @@ export class PostgresUpdateRepository {
     }
     const messageStr = metadata.message ?? "";
     return new UpdateStoredMetadata({
-      updateUUID: metadata.updateUuid.string(),
+      updateUUID: uuidString(metadata.updateUuid),
       commitHash: metadata.commitHash,
       message: messageStr,
       platform: metadata.platform as Platform,
@@ -816,11 +834,11 @@ export class PostgresUpdateRepository {
     } catch (err) {
       throw errorf("failed to parse update ID: %w", err);
     }
-    let mapping: UpdateAssetMapping | null;
+    let row;
     try {
-      mapping = await this.engine.queries.getUpdateAssetMapping(ctx, {
+      row = await this.engine.queries.getUpdateAssetMapping(ctx, {
         id: updateIdInt,
-        appId: toPgUUID(update.appId),
+        appId: uuidParam(update.appId),
         name: update.branch,
       });
     } catch (err) {
@@ -832,7 +850,20 @@ export class PostgresUpdateRepository {
         err,
       );
     }
-    return mapping;
+    if (row === null) {
+      return null;
+    }
+    // The generated layer returns its own plain-object mapping
+    // shape; convert to the types shard's class at the boundary.
+    return new UpdateAssetMapping({
+      launchAsset: new ShapedAsset({ ...row.launchAsset }),
+      assets:
+        row.assets?.map((asset) => new ShapedAsset({ ...asset })) ??
+        null,
+      configFiles:
+        row.configFiles?.map((file) => new ConfigFile({ ...file })) ??
+        null,
+    });
   }
 
   async getUpdateSourcemapHash(
@@ -849,7 +880,7 @@ export class PostgresUpdateRepository {
     try {
       hash = await this.engine.queries.getUpdateSourcemapHash(ctx, {
         id: updateIdInt,
-        appId: toPgUUID(update.appId),
+        appId: uuidParam(update.appId),
         name: update.branch,
       });
     } catch (err) {
@@ -880,7 +911,7 @@ export class PostgresUpdateRepository {
       commandTag = await this.engine.queries.setUpdateSourcemapHash(ctx, {
         id: updateIdInt,
         sourcemapHash: hash,
-        appId: toPgUUID(update.appId),
+        appId: uuidParam(update.appId),
         name: update.branch,
       });
     } catch (err) {
@@ -913,7 +944,7 @@ export class PostgresUpdateRepository {
       commandTag = await this.engine.queries.setUpdateAssetMapping(ctx, {
         id: updateIdInt,
         assetMapping: mapping,
-        appId: toPgUUID(update.appId),
+        appId: uuidParam(update.appId),
         name: update.branch,
       });
     } catch (err) {
@@ -943,12 +974,12 @@ export class PostgresUpdateRepository {
     } catch (err) {
       throw errorf("failed to parse update UUID: %w", err);
     }
-    const pgAppId = toPgUUID(update.appId);
+    const pgAppId = uuidParam(update.appId);
     let commandTag;
     try {
       commandTag = await this.engine.queries.storeUpdateUUID(ctx, {
         id: updateIdInt,
-        updateUuid: uuidToStore,
+        updateUuid: uuidToStore.value(),
         appId: pgAppId,
         name: update.branch,
       });
@@ -978,7 +1009,7 @@ export class PostgresUpdateRepository {
     let row;
     try {
       row = await this.engine.queries.getLatestUpdateWithRollout(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: branchName,
         version: runtimeVersion,
         platform,
@@ -998,13 +1029,13 @@ export class PostgresUpdateRepository {
       updateId: formatInt(row.id, 10),
       branch: branchName,
       runtimeVersion,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
       appId,
     });
     // Legacy rows without a stored UUID leave the field empty; the poll
     // short-circuit then falls back to the composed manifest's id.
-    if (row.updateUuid.valid) {
-      result.updateUUID = row.updateUuid.string();
+    if (row.updateUuid !== null) {
+      result.updateUUID = uuidString(row.updateUuid);
     }
     if (row.rolloutPercentage !== null) {
       result.rolloutPercentage = BigInt(row.rolloutPercentage);
@@ -1014,11 +1045,11 @@ export class PostgresUpdateRepository {
         updateId: formatInt(row.controlId, 10),
         branch: branchName,
         runtimeVersion,
-        createdAt: row.controlCreatedAt.time,
+        createdAt: timestamptzTime(row.controlCreatedAt),
         appId,
       });
-      if (row.controlUpdateUuid.valid) {
-        result.control.updateUUID = row.controlUpdateUuid.string();
+      if (row.controlUpdateUuid !== null) {
+        result.control.updateUUID = uuidString(row.controlUpdateUuid);
       }
     }
     return result;
@@ -1033,7 +1064,7 @@ export class PostgresUpdateRepository {
     runtimeVersion: string,
   ): Promise<boolean> {
     return this.engine.queries.hasActiveRolloutUpdate(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       name: branchName,
       version: runtimeVersion,
     });
@@ -1056,8 +1087,8 @@ export class PostgresUpdateRepository {
     let row;
     try {
       row = await this.engine.queries.getUpdateByUUID(ctx, {
-        appId: toPgUUID(appId),
-        updateUuid: pgUuid,
+        appId: uuidParam(appId),
+        updateUuid: pgUuid.value(),
       });
     } catch (err) {
       if (isNoRows(err)) {
@@ -1072,7 +1103,7 @@ export class PostgresUpdateRepository {
       updateId: formatInt(row.id, 10),
       branch: row.branchName,
       runtimeVersion: row.runtimeVersion,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
       appId,
     });
   }
@@ -1094,7 +1125,7 @@ export class PostgresUpdateRepository {
   ): Promise<Update> {
     const messagePtr: string | null = message === "" ? null : message;
     const pct = toInt32(rolloutPercentage);
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let row;
     try {
       row = await this.engine.queries.insertUpdateWithRollout(ctx, {
@@ -1107,7 +1138,7 @@ export class PostgresUpdateRepository {
         commitHash,
         message: messagePtr,
         rolloutPercentage: pct,
-        publishGroup: toPgUUIDPtr(publishGroup),
+        publishGroup: uuidParamPtr(publishGroup),
       });
     } catch (err) {
       throw errorf(
@@ -1119,7 +1150,7 @@ export class PostgresUpdateRepository {
       updateId: formatInt(row.id, 10),
       branch: row.branchName,
       runtimeVersion: row.runtimeVersion,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
       appId,
     });
   }
@@ -1134,7 +1165,7 @@ export class PostgresUpdateRepository {
     commitHash: string,
     message: string,
   ): Promise<Update> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     const messageParam: string | null = message !== "" ? message : null;
     let row;
     try {
@@ -1147,7 +1178,7 @@ export class PostgresUpdateRepository {
         platform,
         commitHash,
         message: messageParam,
-        publishGroup: new PgUUID(),
+        publishGroup: null,
       });
     } catch (err) {
       throw errorf("failed to insert rollback update into database: %w", err);
@@ -1156,9 +1187,9 @@ export class PostgresUpdateRepository {
       updateId: formatInt(row.id, 10),
       branch: row.branchName,
       runtimeVersion: row.runtimeVersion,
-      createdAt: row.createdAt.time,
+      createdAt: timestamptzTime(row.createdAt),
       // Go: pgAppID.String() — "" for a malformed app id, preserved.
-      appId: pgAppId.string(),
+      appId: uuidString(pgAppId),
     });
   }
 
@@ -1172,8 +1203,8 @@ export class PostgresUpdateRepository {
     let row;
     try {
       row = await this.engine.queries.getUpdateOriginByUUID(ctx, {
-        appId: toPgUUID(appId),
-        updateUuid: toPgUUID(updateUUID),
+        appId: uuidParam(appId),
+        updateUuid: uuidParam(updateUUID),
       });
     } catch (err) {
       if (isNoRows(err)) {
@@ -1182,8 +1213,8 @@ export class PostgresUpdateRepository {
       throw err;
     }
     let group = "";
-    if (row.publishGroup.valid) {
-      group = row.publishGroup.string();
+    if (row.publishGroup !== null) {
+      group = uuidString(row.publishGroup);
     }
     return [row.branchName, group];
   }

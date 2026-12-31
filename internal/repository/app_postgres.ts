@@ -2,16 +2,17 @@
 // TODO(port): internal/database/database.ts and the generated
 // internal/database/postgres/pgdb layer are the database shard, and
 // config/apps.marshal.ts is the types shard's D-21 output; neither
-// is merged into this base yet. See blob_postgres.ts for the assumed
-// executor interface. Import paths are the Go signatures' paths.
+// is merged into this base yet. See blob_postgres.ts for the database
+// shard's actual scalar contract this file is adapted to. Import paths are the Go signatures' paths.
 
 import {
   AppConfig,
   KeysConfig,
+  SigningKey,
   maxSigningKeys,
   AppDescriptor,
   type KeysMode,
-  type SigningKey,
+  type SigningKeys,
 } from "../../config/apps.ts";
 import { marshalSigningKey } from "../../config/apps.marshal.ts";
 import { isUniqueViolation, type Engine } from "../database/database.ts";
@@ -23,7 +24,11 @@ import {
   ErrResourceNotFound,
   errSigningKeysChanged,
 } from "./errors.ts";
-import { toPgUUID } from "./pgtypes.ts";
+import {
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 export class PostgresAppRepository {
   engine: Engine;
@@ -36,7 +41,7 @@ export class PostgresAppRepository {
     ctx: AbortSignal,
     app: InsertAppParameters,
   ): Promise<string> {
-    const appId = toPgUUID(app.id);
+    const appId = uuidParam(app.id);
     const params = {
       id: appId,
       name: app.name,
@@ -62,11 +67,11 @@ export class PostgresAppRepository {
       }
       throw err;
     }
-    return insertedAppId.string();
+    return uuidString(insertedAppId);
   }
 
   async deleteAppById(ctx: AbortSignal, id: string): Promise<void> {
-    const pgAppId = toPgUUID(id);
+    const pgAppId = uuidParam(id);
     let commandTag;
     try {
       commandTag = await this.engine.queries.deleteAppById(ctx, pgAppId);
@@ -85,10 +90,11 @@ export class PostgresAppRepository {
     } catch (err) {
       throw errorf("failed to retrieve apps from database: %w", err);
     }
+    rows = rows ?? [];
     const apps: AppDescriptor[] = new Array(rows.length);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      apps[i] = new AppDescriptor({ id: row.id.string(), name: row.name });
+      apps[i] = new AppDescriptor({ id: uuidString(row.id), name: row.name });
     }
     return apps;
   }
@@ -98,7 +104,7 @@ export class PostgresAppRepository {
     id: string,
     newName: string,
   ): Promise<void> {
-    const pgAppId = toPgUUID(id);
+    const pgAppId = uuidParam(id);
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateAppNameById(ctx, {
@@ -118,7 +124,7 @@ export class PostgresAppRepository {
     id: string,
     gitUrl: string,
   ): Promise<void> {
-    const pgAppId = toPgUUID(id);
+    const pgAppId = uuidParam(id);
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateAppGitUrlById(ctx, {
@@ -142,7 +148,7 @@ export class PostgresAppRepository {
     // json.Marshal(pair): the D-21 generated pair, never hand-written.
     const data = utf8Bytes(marshalSigningKey(pair));
     const n = await this.engine.queries.addAppSigningKey(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       keyId,
       keyPair: data,
       maxKeys: maxSigningKeys,
@@ -159,7 +165,7 @@ export class PostgresAppRepository {
     otherKeyId: string,
   ): Promise<void> {
     const n = await this.engine.queries.retireAppSigningKey(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       keyId,
       otherKeyId,
     });
@@ -169,7 +175,7 @@ export class PostgresAppRepository {
   }
 
   async getAppById(ctx: AbortSignal, id: string): Promise<AppConfig> {
-    const pgAppId = toPgUUID(id);
+    const pgAppId = uuidParam(id);
     let row;
     try {
       row = await this.engine.queries.getAppById(ctx, pgAppId);
@@ -177,7 +183,7 @@ export class PostgresAppRepository {
       throw errorf("failed to retrieve app from database: %w", err);
     }
     return new AppConfig({
-      id: row.id.string(),
+      id: uuidString(row.id),
       name: row.name,
       gitUrl: safeStr(row.gitUrl),
       keys: new KeysConfig({
@@ -193,8 +199,8 @@ export class PostgresAppRepository {
       }),
       // Go: time.Duration(row.CreatedAt.Time.UnixMilli()) — the
       // millisecond count stored in the nanosecond field, preserved.
-      createdAt: timeUnixMilli(row.createdAt.time),
-      additionalSigningKeys: row.additionalSigningKeys,
+      createdAt: timeUnixMilli(timestamptzTime(row.createdAt)),
+      additionalSigningKeys: copySigningKeys(row.additionalSigningKeys),
     });
   }
 }
@@ -221,6 +227,31 @@ export class InsertAppParameters {
   constructor(init?: Partial<InsertAppParameters>) {
     Object.assign(this, init);
   }
+}
+
+// copySigningKeys copies the additional-signing-keys map (and each
+// SigningKey with its nested KeysConfig) so a caller mutating the
+// returned AppConfig cannot reach back into the row/config the map
+// came from. Go's struct copy shares the map; the copy is a
+// deliberate hardening divergence, invisible to readers. A nil map
+// stays nil (null), distinct from an empty map.
+export function copySigningKeys(
+  keys: SigningKeys | null,
+): SigningKeys | null {
+  if (keys === null || keys === undefined) {
+    return null;
+  }
+  const copied: SigningKeys = new Map();
+  for (const [id, key] of keys) {
+    copied.set(
+      id,
+      new SigningKey({
+        keys: new KeysConfig({ ...key.keys }),
+        createdAt: key.createdAt,
+      }),
+    );
+  }
+  return copied;
 }
 
 function safeStr(p: string | null): string {

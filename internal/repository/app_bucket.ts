@@ -10,7 +10,10 @@ import {
 } from "../../config/apps.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { fetchAppName } from "../providers/expo/expo.ts";
-import type { InsertAppParameters } from "./app_postgres.ts";
+import {
+  copySigningKeys,
+  type InsertAppParameters,
+} from "./app_postgres.ts";
 import { errNotSupportedInStatelessMode } from "./errors.ts";
 
 export class BucketAppRepository {
@@ -53,16 +56,17 @@ export class BucketAppRepository {
     }
     // No name enrichment here: this sits on the device-facing OTA hot path and
     // must never block on an Expo round-trip. Go returns the struct by
-    // value: the nested KeysConfig is copied with it, while the
-    // additional-signing-keys map stays shared, exactly as Go's copy
-    // shares it.
+    // value: the nested KeysConfig is copied with it. The
+    // additional-signing-keys map is copied too (copySigningKeys),
+    // where Go's copy would share it, so a caller cannot mutate the
+    // cached config's keys through the returned AppConfig.
     return new AppConfig({
       id: app.id,
       name: app.name,
       gitUrl: app.gitUrl,
       accessToken: app.accessToken,
       keys: new KeysConfig({ ...app.keys }),
-      additionalSigningKeys: app.additionalSigningKeys,
+      additionalSigningKeys: copySigningKeys(app.additionalSigningKeys),
       createdAt: app.createdAt,
     });
   }

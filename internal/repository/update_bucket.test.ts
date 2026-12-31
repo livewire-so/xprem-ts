@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { bytesReader, readAllBytes } from "../bucket/bucket.ts";
+import { Bucket, resetBucketInstance, setBucketInstanceForTest } from "../bucket/bucket.ts";
 import type { UpdateStore } from "../bucket/updates.ts";
-import { BucketFile, ShapedAsset, Update, UpdateAssetMapping } from "../types/types.ts";
+import { BucketFile, rollback, ShapedAsset, Update, UpdateAssetMapping } from "../types/types.ts";
 import { errNotSupportedInStatelessMode } from "./errors.ts";
 import { testAppId, testCtx } from "./test_helpers.ts";
 import { newBucketUpdateRepository } from "./update_bucket.ts";
@@ -208,5 +209,211 @@ test("stateless refusals and empty answers", async () => {
     await assert.rejects(call, (err: unknown) =>
       err === errNotSupportedInStatelessMode,
     );
+  }
+});
+
+// panicOrderStore serves one listed update; `rollback` decides the
+// updateType outcome and `storedMetadata`/`metadata` the metadata reads.
+function panicOrderStore(opts: {
+  rollback: "error" | "missing" | "present";
+  storedMetadata: "error" | "missing" | "present";
+  metadata: "error" | "missing";
+}): UpdateStore {
+  const files = new Map<string, string>([[".check", ""]]);
+  if (opts.rollback === "present") {
+    files.set("rollback", "");
+  }
+  if (opts.storedMetadata === "present") {
+    files.set(
+      "update-metadata.json",
+      JSON.stringify({
+        platform: "ios",
+        commitHash: "h",
+        updateUUID: "u",
+        message: "m",
+      }),
+    );
+  }
+  return {
+    list: async () => [
+      new Update({
+        appId: testAppId,
+        branch: "main",
+        runtimeVersion: "1.0.0",
+        updateId: "1700000000000",
+      }),
+    ],
+    getFile: async (
+      _ctx: AbortSignal,
+      _update: Update,
+      path: string,
+    ): Promise<BucketFile | null> => {
+      if (path === "rollback" && opts.rollback === "error") {
+        throw new Error("rollback read boom");
+      }
+      if (path === "update-metadata.json" && opts.storedMetadata === "error") {
+        throw new Error("stored metadata boom");
+      }
+      if (path === "metadata.json" && opts.metadata === "error") {
+        throw new Error("metadata boom");
+      }
+      const body = files.get(path);
+      if (body === undefined) {
+        return null;
+      }
+      return new BucketFile({
+        reader: bytesReader(new TextEncoder().encode(body)),
+      });
+    },
+  } as unknown as UpdateStore;
+}
+
+test("list path: updateType error returns before the nil storedMetadata panic", async () => {
+  const store = panicOrderStore({
+    rollback: "error",
+    storedMetadata: "missing",
+    metadata: "missing",
+  });
+  setBucketInstanceForTest(new Bucket({ updateStore: store }));
+  try {
+    const repo = newBucketUpdateRepository(store);
+    // Go reads the rollback marker before dereferencing storedMetadata,
+    // so the read error is what surfaces, not a nil-pointer panic.
+    await assert.rejects(
+      repo.getUpdatesByRunTimeVersionAndBranchName(
+        testCtx, testAppId, "1.0.0", "main", null, 10n,
+      ),
+      /failed to read the rollback marker: rollback read boom/,
+    );
+  } finally {
+    resetBucketInstance();
+  }
+});
+
+test("list path: metadata error skips the update before the nil panic", async () => {
+  const store = panicOrderStore({
+    rollback: "missing",
+    storedMetadata: "missing",
+    metadata: "error",
+  });
+  setBucketInstanceForTest(new Bucket({ updateStore: store }));
+  try {
+    const repo = newBucketUpdateRepository(store);
+    const page = await repo.getUpdatesByRunTimeVersionAndBranchName(
+      testCtx, testAppId, "1.0.0", "main", null, 10n,
+    );
+    assert.deepEqual(page.items ?? [], []);
+  } finally {
+    resetBucketInstance();
+  }
+});
+
+test("list path: missing storedMetadata panics at the dereference", async () => {
+  const store = panicOrderStore({
+    rollback: "missing",
+    storedMetadata: "missing",
+    metadata: "missing",
+  });
+  setBucketInstanceForTest(new Bucket({ updateStore: store }));
+  try {
+    const repo = newBucketUpdateRepository(store);
+    await assert.rejects(
+      repo.getUpdatesByRunTimeVersionAndBranchName(
+        testCtx, testAppId, "1.0.0", "main", null, 10n,
+      ),
+      /runtime error: invalid memory address or nil pointer dereference/,
+    );
+  } finally {
+    resetBucketInstance();
+  }
+});
+
+test("closeBucketFile rejections are absorbed on every path", async () => {
+  const closing = (body: string): BucketFile => {
+    const file = new BucketFile({
+      reader: bytesReader(new TextEncoder().encode(body)),
+    });
+    (file as { close?: () => Promise<void> }).close = async () => {
+      throw new Error("close boom");
+    };
+    return file;
+  };
+  const store = {
+    getFile: async (
+      _ctx: AbortSignal,
+      _update: Update,
+      path: string,
+    ): Promise<BucketFile | null> => {
+      if (path === "rollback" || path === ".check") {
+        return closing("");
+      }
+      if (path === "update-metadata.json") {
+        return closing("{not json");
+      }
+      return null;
+    },
+  } as unknown as UpdateStore;
+  const repo = newBucketUpdateRepository(store);
+  const update = new Update({
+    appId: testAppId,
+    branch: "main",
+    runtimeVersion: "1.0.0",
+    updateId: "1700000000000",
+  });
+  // Go discards deferred Close errors: both probes still answer.
+  assert.equal(await repo.getUpdateType(testCtx, update), rollback);
+  assert.equal(await repo.isUpdateValid(testCtx, update), true);
+  // The decode error surfaces, not the close error.
+  await assert.rejects(
+    repo.getUpdateAssetMapping(testCtx, update),
+    (err: unknown) =>
+      err instanceof Error && !err.message.includes("close boom"),
+  );
+});
+
+test("bucket list: negative and zero limits panic where Go panics", async () => {
+  const emptyStore = {
+    list: async () => null,
+  } as unknown as UpdateStore;
+  const emptyRepo = newBucketUpdateRepository(emptyStore);
+  await assert.rejects(
+    emptyRepo.getUpdatesByRunTimeVersionAndBranchName(
+      testCtx, testAppId, "1.0.0", "main", null, -2n,
+    ),
+    /runtime error: makeslice: cap out of range/,
+  );
+  await assert.rejects(
+    emptyRepo.getUpdatesByRunTimeVersionAndBranchName(
+      testCtx, testAppId, "1.0.0", "main", null, -1n,
+    ),
+    /runtime error: index out of range \[-2\]/,
+  );
+  const zeroPage = await emptyRepo.getUpdatesByRunTimeVersionAndBranchName(
+    testCtx, testAppId, "1.0.0", "main", null, 0n,
+  );
+  assert.deepEqual(zeroPage.items ?? [], []);
+  assert.equal(zeroPage.nextCursor, null);
+  // limit = 0 with a valid update present: Go reads items[-1].
+  const store = panicOrderStore({
+    rollback: "missing",
+    storedMetadata: "present",
+    metadata: "missing",
+  });
+  setBucketInstanceForTest(new Bucket({ updateStore: store }));
+  try {
+    const repo = newBucketUpdateRepository(store);
+    await assert.rejects(
+      repo.getUpdatesByRunTimeVersionAndBranchName(
+        testCtx, testAppId, "1.0.0", "main", null, 0n,
+      ),
+      /runtime error: index out of range \[-1\]/,
+    );
+    const page = await repo.getUpdatesByRunTimeVersionAndBranchName(
+      testCtx, testAppId, "1.0.0", "main", null, 10n,
+    );
+    assert.equal((page.items ?? []).length, 1);
+    assert.equal(page.items?.[0]?.commitHash, "h");
+  } finally {
+    resetBucketInstance();
   }
 });

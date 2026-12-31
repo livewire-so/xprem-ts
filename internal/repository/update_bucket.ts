@@ -55,7 +55,12 @@ import {
   getMetadata,
   retrieveUpdateStoredMetadata,
 } from "../update/updates.ts";
-import { errNotSupportedInStatelessMode } from "./errors.ts";
+import {
+  errNotSupportedInStatelessMode,
+  indexPanic,
+  makeSliceCapPanic,
+  nilPointerPanic,
+} from "./errors.ts";
 import { formatRfc3339 } from "./pgtypes.ts";
 import type { ImportUpdateParams } from "./update_postgres.ts";
 
@@ -124,7 +129,7 @@ export class BucketUpdateRepository {
     if (file === null) {
       return normalUpdate;
     }
-    await closeBucketFile(file);
+    await closeBucketFileQuietly(file);
     return rollback;
   }
 
@@ -138,7 +143,7 @@ export class BucketUpdateRepository {
     if (file === null) {
       return false;
     }
-    await closeBucketFile(file);
+    await closeBucketFileQuietly(file);
     return true;
   }
 
@@ -215,9 +220,7 @@ export class BucketUpdateRepository {
     if (update === null) {
       // Go dereferences the nil update here and panics; fail closed
       // at the same point instead of rendering a phantom update.
-      throw errorf(
-        "runtime error: invalid memory address or nil pointer dereference",
-      );
+      throw nilPointerPanic();
     }
     // Rollback folders and phantom updates carry no metadata.json but must still render.
     let metadataId = "";
@@ -236,15 +239,23 @@ export class BucketUpdateRepository {
       throw errorf("failed to get expo config for update: %w", err);
     }
     const numberUpdate = parseIntOrZero(update.updateId);
-    const storedMetadata = await retrieveStoredMetadataOrPanic(ctx, update);
+    // Go discards the retrieve error and dereferences the possibly
+    // nil storedMetadata only after updateType has had its chance
+    // to return an error: a nil storedMetadata must not mask an
+    // updateType failure with the panic.
+    const storedMetadataOrNull = await retrieveStoredMetadataOrNull(
+      ctx,
+      update,
+    );
     const updateType = await this.updateType(ctx, update);
     let updateUUID = "Rollback to embedded";
     if (updateType !== rollback) {
-      updateUUID = storedMetadata.updateUUID;
+      updateUUID = derefStoredMetadata(storedMetadataOrNull).updateUUID;
       if (updateUUID === "") {
         updateUUID = convertSHA256HashToUUID(metadataId);
       }
     }
+    const storedMetadata = derefStoredMetadata(storedMetadataOrNull);
     return new UpdateDetails({
       updateUUID,
       updateId: update.updateId,
@@ -277,6 +288,11 @@ export class BucketUpdateRepository {
       throw errorf("failed to fetch updates: %w", err);
     }
     const updates = sortNewestFirst(listed ?? []);
+    if (limit < -1n) {
+      // Go: make([]types.UpdateItem, 0, limit+1) panics here, after
+      // the list error above has had its chance to return.
+      throw makeSliceCapPanic();
+    }
     const updatesResponse: UpdateItem[] = [];
     for (const update of updates) {
       let updateId: bigint;
@@ -293,9 +309,16 @@ export class BucketUpdateRepository {
         continue;
       }
       const numberUpdate = updateId;
-      const storedMetadata = await retrieveStoredMetadataOrPanic(ctx, update);
+      // As in getUpdateDetails: updateType's error returns before
+      // the nil storedMetadata dereference panics, and on the
+      // normal path a metadata error skips the update first.
+      const storedMetadataOrNull = await retrieveStoredMetadataOrNull(
+        ctx,
+        update,
+      );
       const updateType = await this.updateType(ctx, update);
       if (updateType === rollback) {
+        const storedMetadata = derefStoredMetadata(storedMetadataOrNull);
         updatesResponse.push(
           new UpdateItem({
             updateUUID: "Rollback to embedded",
@@ -320,6 +343,7 @@ export class BucketUpdateRepository {
           continue;
         }
       }
+      const storedMetadata = derefStoredMetadata(storedMetadataOrNull);
       let updateUUID = storedMetadata.updateUUID;
       if (updateUUID === "") {
         updateUUID = convertSHA256HashToUUID(metadataId);
@@ -341,9 +365,13 @@ export class BucketUpdateRepository {
     let nextCursor: string | null = null;
     let items = updatesResponse;
     if (BigInt(updatesResponse.length) > limit) {
+      if (limit < 1n) {
+        // Go: updatesResponse[limit-1] panics (limit=0 reads [-1]
+        // once an item exists, limit=-1 always reads [-2]).
+        throw indexPanic(limit - 1n);
+      }
       // Go: cursorValue := updatesResponse[limit-1].UpdateId, then
-      // truncate to limit. A limit below 1 panics in Go on this
-      // branch; the index read below throws the same way.
+      // truncate to limit.
       const cursorValue = updatesResponse[Number(limit) - 1].updateId;
       nextCursor = cursorValue;
       items = updatesResponse.slice(0, Number(limit));
@@ -459,7 +487,7 @@ export class BucketUpdateRepository {
     try {
       return await decodeUpdateMetadataFile(requireReader(file));
     } finally {
-      await closeBucketFile(file);
+      await closeBucketFileQuietly(file);
     }
   }
 
@@ -657,26 +685,44 @@ function parseIntOrZero(value: string): bigint {
   }
 }
 
-// retrieveStoredMetadataOrPanic is Go's
-// `storedMetadata, _ := RetrieveUpdateStoredMetadata(...)` followed
-// by an unconditional dereference: a missing file or a read error
-// panics in Go, so it throws here instead of rendering zero values.
-async function retrieveStoredMetadataOrPanic(
+// retrieveStoredMetadataOrNull is Go's
+// `storedMetadata, _ := RetrieveUpdateStoredMetadata(...)`: the
+// error is discarded and a missing file or read error leaves a nil
+// storedMetadata. The panic belongs to the later dereference
+// (derefStoredMetadata), not to the retrieve, so intervening error
+// returns keep Go's order.
+async function retrieveStoredMetadataOrNull(
   ctx: AbortSignal,
   update: Update,
-): Promise<UpdateStoredMetadata> {
-  let storedMetadata: UpdateStoredMetadata | null = null;
+): Promise<UpdateStoredMetadata | null> {
   try {
-    storedMetadata = await retrieveUpdateStoredMetadata(ctx, update);
+    return await retrieveUpdateStoredMetadata(ctx, update);
   } catch {
-    storedMetadata = null;
+    return null;
   }
+}
+
+function derefStoredMetadata(
+  storedMetadata: UpdateStoredMetadata | null,
+): UpdateStoredMetadata {
   if (storedMetadata === null) {
-    throw errorf(
-      "runtime error: invalid memory address or nil pointer dereference",
-    );
+    throw nilPointerPanic();
   }
   return storedMetadata;
+}
+
+// closeBucketFileQuietly is Go's `file.Reader.Close()` with the
+// error discarded: a close rejection never changes the result the
+// caller was about to return (or mask an in-flight decode error in
+// the finally path).
+async function closeBucketFileQuietly(
+  file: Parameters<typeof closeBucketFile>[0],
+): Promise<void> {
+  try {
+    await closeBucketFile(file);
+  } catch {
+    // Discarded, as Go discards the Close error.
+  }
 }
 
 // updateMetadataReader marshals the update-metadata.json body. message is

@@ -2,7 +2,7 @@
 // TODO(port): internal/database/database.ts, the generated
 // internal/database/postgres/pgdb layer (database shard) and
 // internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the assumed executor interface.
+// base; see blob_postgres.ts for the database shard contract.
 // Import paths are the Go signatures' paths.
 
 import { hashPlaintextApiKey } from "../crypto/crypto.ts";
@@ -11,7 +11,11 @@ import { errorf, sprintf } from "../gostd/fmt.ts";
 import { formatInt } from "../gostd/strconv.ts";
 import { ApiKeyMetadata, type Auth } from "../types/types.ts";
 import { ErrResourceNotFound } from "./errors.ts";
-import { formatRfc3339, toPgUUID } from "./pgtypes.ts";
+import {
+  formatRfc3339,
+  uuidParam,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 export class PostgresAuthRepository {
   engine: Engine;
@@ -25,9 +29,12 @@ export class PostgresAuthRepository {
     appId: string,
     auth: Auth,
   ): Promise<bigint> {
-    const pgAppId = toPgUUID(appId);
-    const token = auth.token;
-    if (token === null) {
+    const pgAppId = uuidParam(appId);
+    // Go's Token is a *string: nil rejects before hashing. A
+    // missing/undefined token (or auth itself) is the same nil in
+    // TS shapes and must fail closed, never hash as a credential.
+    const token = auth?.token;
+    if (token === null || token === undefined) {
       throw errorf("no token provided in auth");
     }
     let hashedToken: string;
@@ -58,7 +65,7 @@ export class PostgresAuthRepository {
     hint: string,
     hashedKey: string,
   ): Promise<bigint> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     return this.engine.queries.insertApiKey(ctx, {
       appId: pgAppId,
       name,
@@ -71,22 +78,23 @@ export class PostgresAuthRepository {
     ctx: AbortSignal,
     appId: string,
   ): Promise<ApiKeyMetadata[]> {
-    const rows = await this.engine.queries.getApiKeysMetadataByAppId(
-      ctx,
-      toPgUUID(appId),
-    );
+    const rows =
+      (await this.engine.queries.getApiKeysMetadataByAppId(
+        ctx,
+        uuidParam(appId),
+      )) ?? [];
     const apiKeysMetadata: ApiKeyMetadata[] = new Array(rows.length);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       let lastUsedAt: string | null = null;
-      if (row.lastUsedAt.valid) {
-        lastUsedAt = formatRfc3339(row.lastUsedAt.time);
+      if (row.lastUsedAt !== null) {
+        lastUsedAt = formatRfc3339(timestamptzTime(row.lastUsedAt));
       }
       apiKeysMetadata[i] = new ApiKeyMetadata({
         id: formatInt(row.id, 10),
         name: row.name,
         hint: row.hint,
-        createdAt: formatRfc3339(row.createdAt.time),
+        createdAt: formatRfc3339(timestamptzTime(row.createdAt)),
         lastUsedAt,
       });
     }
@@ -98,7 +106,7 @@ export class PostgresAuthRepository {
     apiKeyId: bigint,
     appId: string,
   ): Promise<string> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let name: string;
     try {
       name = await this.engine.queries.revokeApiKeyById(ctx, {
@@ -125,7 +133,7 @@ export class PostgresAuthRepository {
   ): Promise<string> {
     return this.engine.queries.getApiKeyNameById(ctx, {
       id: apiKeyId,
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
     });
   }
 }

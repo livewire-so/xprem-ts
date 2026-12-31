@@ -2,7 +2,7 @@
 // TODO(port): internal/database/database.ts, the generated
 // internal/database/postgres/pgdb layer (database shard) and
 // internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the assumed executor interface.
+// base; see blob_postgres.ts for the database shard contract.
 // Import paths are the Go signatures' paths.
 
 import {
@@ -20,7 +20,14 @@ import {
 import {
   ErrResourceAlreadyExists,
 } from "./errors.ts";
-import { PgUUID, formatRfc3339, toInt32, toPgUUID } from "./pgtypes.ts";
+import {
+  PgUUID,
+  formatRfc3339,
+  toInt32,
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 export class PostgresRolloutRepository {
   engine: Engine;
@@ -51,11 +58,11 @@ export class PostgresRolloutRepository {
     let rows: bigint;
     try {
       rows = await this.engine.queries.insertChannelRollout(ctx, {
-        id: pgId,
+        id: pgId.value(),
         percentage: toInt32(percentage),
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: channelName, // c.name
-        name2: rolloutBranchName, // rb.name
+        name_2: rolloutBranchName, // rb.name
       });
     } catch (err) {
       if (isUniqueViolation(err)) {
@@ -79,7 +86,7 @@ export class PostgresRolloutRepository {
     let row;
     try {
       row = await this.engine.queries.getChannelRollout(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: channelName,
       });
     } catch (err) {
@@ -92,13 +99,13 @@ export class PostgresRolloutRepository {
       );
     }
     return new ChannelRollout({
-      id: row.id.string(),
+      id: uuidString(row.id),
       channelName: row.channelName,
       defaultBranchName: row.defaultBranchName,
       rolloutBranchName: row.rolloutBranchName,
       percentage: BigInt(row.percentage),
-      createdAt: formatRfc3339(row.createdAt.time),
-      updatedAt: formatRfc3339(row.updatedAt.time),
+      createdAt: formatRfc3339(timestamptzTime(row.createdAt)),
+      updatedAt: formatRfc3339(timestamptzTime(row.updatedAt)),
     });
   }
 
@@ -112,7 +119,7 @@ export class PostgresRolloutRepository {
   ): Promise<bigint> {
     return this.engine.queries.updateChannelRolloutPercentage(ctx, {
       percentage: toInt32(percentage),
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       name: channelName,
     });
   }
@@ -125,7 +132,7 @@ export class PostgresRolloutRepository {
     channelName: string,
   ): Promise<bigint> {
     return this.engine.queries.deleteChannelRollout(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       name: channelName,
     });
   }
@@ -142,7 +149,7 @@ export class PostgresRolloutRepository {
     try {
       await this.engine.withTx(ctx, async (q) => {
         const rows = await q.repointChannelToRolloutBranch(ctx, {
-          appId: toPgUUID(appId),
+          appId: uuidParam(appId),
           name: channelName,
         });
         repointed = rows;
@@ -151,7 +158,7 @@ export class PostgresRolloutRepository {
           return;
         }
         await q.deleteChannelRollout(ctx, {
-          appId: toPgUUID(appId),
+          appId: uuidParam(appId),
           name: channelName,
         });
       });
@@ -170,7 +177,7 @@ export class PostgresRolloutRepository {
     branchName: string,
   ): Promise<string[] | null> {
     return this.engine.queries.getChannelRolloutsByBranch(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       name: branchName,
     });
   }
@@ -186,7 +193,7 @@ export class PostgresRolloutRepository {
     let rows;
     try {
       rows = await this.engine.queries.getActiveRolloutUpdates(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         name: branchName,
         version: runtimeVersion,
       });
@@ -197,11 +204,11 @@ export class PostgresRolloutRepository {
       );
     }
     const updates: RolloutUpdate[] = [];
-    for (const row of rows) {
+    for (const row of rows ?? []) {
       const item = new RolloutUpdate({
         updateId: formatInt(row.id, 10),
         platform: row.platform as Platform,
-        createdAt: formatRfc3339(row.createdAt.time),
+        createdAt: formatRfc3339(timestamptzTime(row.createdAt)),
       });
       if (row.rolloutPercentage !== null) {
         item.percentage = BigInt(row.rolloutPercentage);
@@ -226,7 +233,7 @@ export class PostgresRolloutRepository {
   ): Promise<bigint> {
     const pct = toInt32(percentage);
     return this.engine.queries.setUpdateRolloutPercentage(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       name: branchName,
       version: runtimeVersion,
       rolloutPercentage: pct,
@@ -242,7 +249,7 @@ export class PostgresRolloutRepository {
     runtimeVersion: string,
   ): Promise<bigint> {
     return this.engine.queries.clearUpdateRollout(ctx, {
-      appId: toPgUUID(appId),
+      appId: uuidParam(appId),
       name: branchName,
       version: runtimeVersion,
     });

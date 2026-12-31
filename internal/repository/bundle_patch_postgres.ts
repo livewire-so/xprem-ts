@@ -2,14 +2,19 @@
 // TODO(port): internal/database/database.ts, the generated
 // internal/database/postgres/pgdb layer (database shard) and
 // internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the assumed executor interface.
+// base; see blob_postgres.ts for the database shard contract.
 // Import paths are the Go signatures' paths.
 
 import type { Engine } from "../database/database.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { formatInt, strconvParseInt } from "../gostd/strconv.ts";
 import { BundlePatch, type BundlePatchStatus } from "../types/types.ts";
-import { formatRfc3339, toPgUUID } from "./pgtypes.ts";
+import {
+  formatRfc3339,
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 export class PostgresBundlePatchRepository {
   engine: Engine;
@@ -34,7 +39,7 @@ export class PostgresBundlePatchRepository {
       rows = await this.engine.queries.upsertBundlePatchPending(ctx, {
         targetUpdateId: targetId,
         sourceUpdateId: sourceId,
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         branchName: branch,
       });
     } catch (err) {
@@ -60,7 +65,7 @@ export class PostgresBundlePatchRepository {
     let rows: bigint;
     try {
       rows = await this.engine.queries.setBundlePatchRunning(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         branchName: branch,
         targetUpdateId: targetId,
         sourceUpdateId: sourceId,
@@ -103,7 +108,7 @@ export class PostgresBundlePatchRepository {
         reason: reasonPtr,
         patchSize,
         fullDownloadSize,
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         branchName: branch,
         targetUpdateId: targetId,
         sourceUpdateId: sourceId,
@@ -132,7 +137,7 @@ export class PostgresBundlePatchRepository {
     let rows;
     try {
       rows = await this.engine.queries.getBundlePatchesByTarget(ctx, {
-        appId: toPgUUID(appId),
+        appId: uuidParam(appId),
         branchName: branch,
         targetUpdateId: targetId,
       });
@@ -140,7 +145,7 @@ export class PostgresBundlePatchRepository {
       throw errorf("failed to list bundle patches from database: %w", err);
     }
     const patches: BundlePatch[] = [];
-    for (const row of rows) {
+    for (const row of rows ?? []) {
       const patch = new BundlePatch({
         targetUpdateId: formatInt(row.targetUpdateId, 10),
         sourceUpdateId: formatInt(row.sourceUpdateId, 10),
@@ -150,14 +155,14 @@ export class PostgresBundlePatchRepository {
         fullDownloadSize: row.fullDownloadSize,
         attempts: BigInt(row.attempts),
         // Go: row.UpdatedAt.Time.UTC().Format(time.RFC3339).
-        updatedAt: formatRfc3339(row.updatedAt.time),
-        sourceCreatedAt: formatRfc3339(row.sourceCreatedAt.time),
+        updatedAt: formatRfc3339(timestamptzTime(row.updatedAt)),
+        sourceCreatedAt: formatRfc3339(timestamptzTime(row.sourceCreatedAt)),
       });
-      if (row.targetUpdateUuid.valid) {
-        patch.targetUpdateUUID = row.targetUpdateUuid.string();
+      if (row.targetUpdateUuid !== null) {
+        patch.targetUpdateUUID = uuidString(row.targetUpdateUuid);
       }
-      if (row.sourceUpdateUuid.valid) {
-        patch.sourceUpdateUUID = row.sourceUpdateUuid.string();
+      if (row.sourceUpdateUuid !== null) {
+        patch.sourceUpdateUUID = uuidString(row.sourceUpdateUuid);
       }
       if (row.sourceMessage !== null) {
         patch.sourceMessage = row.sourceMessage;

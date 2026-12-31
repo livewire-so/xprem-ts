@@ -1,14 +1,19 @@
 // Port of internal/repository/server_instance_postgres.go.
 // TODO(port): internal/database/database.ts and the generated
 // internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the assumed
-// executor interface. errNoRows is pgx.ErrNoRows' identity, owned by
+// yet merged into this base; see blob_postgres.ts for the database
+// shard's actual scalar contract this file is adapted to. errNoRows is pgx.ErrNoRows' identity, owned by
 // the database shard. Import paths are the Go signatures' paths.
 
 import { errNoRows, type Engine } from "../database/database.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { errorsIs } from "../types/errors.ts";
-import { newUuidString, parsePgUUID, toPgUUID } from "./pgtypes.ts";
+import {
+  newUuidString,
+  parsePgUUID,
+  uuidParam,
+  uuidString,
+} from "./pgtypes.ts";
 
 // PostgresServerInstanceRepositoryDeps is the composition-root seam
 // for the injected RNG (PORTING.md section 8).
@@ -39,7 +44,7 @@ export class PostgresServerInstanceRepository {
   ): Promise<string> {
     try {
       const existing = await this.engine.queries.getServerInstanceId(ctx);
-      return existing.string();
+      return uuidString(existing);
     } catch (err) {
       if (!errorsIs(err, errNoRows)) {
         throw errorf("read server instance id: %w", err);
@@ -54,9 +59,9 @@ export class PostgresServerInstanceRepository {
     try {
       const minted = await this.engine.queries.insertServerInstance(
         ctx,
-        toPgUUID(candidate),
+        uuidParam(candidate),
       );
-      return minted.string();
+      return uuidString(minted);
     } catch (err) {
       if (!errorsIs(err, errNoRows)) {
         throw errorf("mint server instance id: %w", err);
@@ -65,7 +70,7 @@ export class PostgresServerInstanceRepository {
     // ErrNoRows here means another replica won the first-boot insert race.
     try {
       const existing = await this.engine.queries.getServerInstanceId(ctx);
-      return existing.string();
+      return uuidString(existing);
     } catch (err) {
       throw errorf("read server instance id after lost race: %w", err);
     }

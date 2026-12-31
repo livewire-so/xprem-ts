@@ -8,7 +8,6 @@ import {
   errPublishBlockedByActiveRollout,
   errRolloutSupersededByNewerUpdate,
 } from "./errors.ts";
-import { PgUUID } from "./pgtypes.ts";
 import {
   commandTag,
   makeFakeEngine,
@@ -36,7 +35,7 @@ function updateRow(overrides: Record<string, unknown> = {}) {
     updateUuid: pgUuid(testAppId),
     rolloutPercentage: null,
     controlUpdateId: null,
-    publishGroup: new PgUUID(),
+    publishGroup: null,
     sourcemapHash: null,
     ...overrides,
   };
@@ -93,7 +92,7 @@ test("markUpdateAsChecked disambiguates a refused stamp", async () => {
 test("getCheckedUpdate requires the checked stamp", async () => {
   const unchecked = makeFakeEngine({
     getUpdateByBranchNameAndRuntime: () =>
-      updateRow({ checkedAt: { time: 0n, valid: false } }),
+      updateRow({ checkedAt: null }),
   });
   assert.equal(
     await newPostgresUpdateRepository(unchecked.engine).getCheckedUpdate(
@@ -205,7 +204,7 @@ test("publish groups page groups members and cursors by newest id", async () => 
 test("updates page cursor follows the raw page past a phantom row", async () => {
   const { engine } = makeFakeEngine({
     getUpdatesPageByBranchNameAndRuntimeVersion: () => [
-      updateRow({ id: 3n, updateUuid: new PgUUID() }),
+      updateRow({ id: 3n, updateUuid: null }),
       updateRow({ id: 2n }),
       updateRow({ id: 1n }),
     ],
@@ -307,11 +306,12 @@ test("importUpdate binds checked times and reports insertion", async () => {
   assert.equal(inserted, true);
   const arg = seen[0] as {
     message: string | null;
-    checkedAt: { time: bigint; valid: boolean };
+    checkedAt: bigint | null;
+    updateUuid: string | null;
   };
   assert.equal(arg.message, null);
-  assert.equal(arg.checkedAt.time, 200n);
-  assert.equal(arg.checkedAt.valid, true);
+  assert.equal(arg.checkedAt, 200n);
+  assert.equal(arg.updateUuid, testAppId);
 });
 
 test("storeUpdateSourcemapHash fails when no row matches", async () => {
@@ -322,5 +322,77 @@ test("storeUpdateSourcemapHash fails when no row matches", async () => {
   await assert.rejects(
     repo.storeUpdateSourcemapHash(testCtx, update, "hash"),
     /no rows were updated when storing the sourcemap hash for update ID 42/,
+  );
+});
+
+test("negative and zero limits panic where Go panics, after the query", async () => {
+  const groupRow = {
+    publishGroup: pgUuid(testAppId),
+    newestId: 30n,
+    id: 30n,
+    createdAt: pgTs(3000000000n),
+    commitHash: "h1",
+    message: "m1",
+    platform: "ios",
+  };
+  // Query error wins over the makeslice panic (Go queries first).
+  const failing = makeFakeEngine({
+    getPublishGroupsPage: () => {
+      throw new Error("db down");
+    },
+  });
+  await assert.rejects(
+    newPostgresUpdateRepository(failing.engine).getPublishGroupsPage(
+      testCtx, testAppId, "main", "1.0.0", null, -2n,
+    ),
+    /failed to retrieve publish groups: db down/,
+  );
+  const empty = makeFakeEngine({
+    getPublishGroupsPage: () => null,
+    getUpdatesPageByBranchNameAndRuntimeVersion: () => null,
+  });
+  const emptyRepo = newPostgresUpdateRepository(empty.engine);
+  // limit <= -2: make([]groupWithCursor, 0, limit+1) cap panic.
+  await assert.rejects(
+    emptyRepo.getPublishGroupsPage(testCtx, testAppId, "main", "1.0.0", null, -2n),
+    /runtime error: makeslice: cap out of range/,
+  );
+  // limit = -1: grouped[:-1] / rows[:-1] slice panic, even empty.
+  await assert.rejects(
+    emptyRepo.getPublishGroupsPage(testCtx, testAppId, "main", "1.0.0", null, -1n),
+    /runtime error: slice bounds out of range \[:-1\]/,
+  );
+  await assert.rejects(
+    emptyRepo.getUpdatesByRunTimeVersionAndBranchName(
+      testCtx, testAppId, "1.0.0", "main", null, -1n,
+    ),
+    /runtime error: slice bounds out of range \[:-1\]/,
+  );
+  // limit = 0 with no rows is a valid empty page on both paths.
+  const groups = await emptyRepo.getPublishGroupsPage(
+    testCtx, testAppId, "main", "1.0.0", null, 0n,
+  );
+  assert.deepEqual(groups.items, []);
+  assert.equal(groups.nextCursor, null);
+  const updates = await emptyRepo.getUpdatesByRunTimeVersionAndBranchName(
+    testCtx, testAppId, "1.0.0", "main", null, 0n,
+  );
+  assert.deepEqual(updates.items, []);
+  assert.equal(updates.nextCursor, null);
+  // limit = 0 with rows present: Go reads page[len-1] for the cursor.
+  const oneGroup = makeFakeEngine({
+    getPublishGroupsPage: () => [groupRow],
+    getUpdatesPageByBranchNameAndRuntimeVersion: () => [updateRow()],
+  });
+  const oneRepo = newPostgresUpdateRepository(oneGroup.engine);
+  await assert.rejects(
+    oneRepo.getPublishGroupsPage(testCtx, testAppId, "main", "1.0.0", null, 0n),
+    /runtime error: index out of range \[-1\]/,
+  );
+  await assert.rejects(
+    oneRepo.getUpdatesByRunTimeVersionAndBranchName(
+      testCtx, testAppId, "1.0.0", "main", null, 0n,
+    ),
+    /runtime error: index out of range \[-1\]/,
   );
 });

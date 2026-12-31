@@ -1,8 +1,8 @@
 // Port of internal/repository/refresh_token_postgres.go.
 // TODO(port): internal/database/database.ts and the generated
 // internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the assumed
-// executor interface. Engine.withTx mirrors database.Engine.WithTx:
+// yet merged into this base; see blob_postgres.ts for the database
+// shard's actual scalar contract this file is adapted to. Engine.withTx mirrors database.Engine.WithTx:
 // the callback's throw rolls back and propagates unwrapped, begin
 // and commit failures wrap. Import paths are the Go signatures'
 // paths.
@@ -14,9 +14,11 @@ import { zeroTime } from "../gostd/time.ts";
 import { ErrResourceNotFound } from "./errors.ts";
 import {
   PgInterval,
-  PgTimestamptz,
-  fromPgTimestamptz,
-  toPgUUID,
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+  timestamptzParam,
+  intervalParam,
 } from "./pgtypes.ts";
 
 // RefreshToken is one link in a sign-in's refresh chain, identified by the
@@ -79,12 +81,12 @@ export class PostgresRefreshTokenRepository {
   ): Promise<void> {
     try {
       await this.engine.queries.insertRefreshToken(ctx, {
-        id: toPgUUID(params.id),
-        userId: toPgUUID(params.userId),
-        familyId: toPgUUID(params.familyId),
+        id: uuidParam(params.id),
+        userId: uuidParam(params.userId),
+        familyId: uuidParam(params.familyId),
         // Go binds params.ExpiresAt.UTC(); the bigint scalar is the
         // instant, so there is no location left to normalize.
-        expiresAt: new PgTimestamptz({ time: params.expiresAt, valid: true }),
+        expiresAt: timestamptzParam(params.expiresAt),
       });
     } catch (err) {
       throw errorf("failed to insert refresh token into database: %w", err);
@@ -103,8 +105,8 @@ export class PostgresRefreshTokenRepository {
       let row;
       try {
         row = await q.consumeRefreshToken(ctx, {
-          id: toPgUUID(params.oldId),
-          replacedBy: toPgUUID(params.newId),
+          id: uuidParam(params.oldId),
+          replacedBy: uuidParam(params.newId),
         });
       } catch (err) {
         if (isNoRows(err)) {
@@ -121,13 +123,10 @@ export class PostgresRefreshTokenRepository {
       rotated = refreshTokenFromRow(row);
       try {
         await q.insertRefreshToken(ctx, {
-          id: toPgUUID(params.newId),
+          id: uuidParam(params.newId),
           userId: row.userId,
           familyId: row.familyId,
-          expiresAt: new PgTimestamptz({
-            time: params.expiresAt,
-            valid: true,
-          }),
+          expiresAt: timestamptzParam(params.expiresAt),
         });
       } catch (err) {
         throw errorf(
@@ -150,13 +149,15 @@ export class PostgresRefreshTokenRepository {
     let row;
     try {
       row = await this.engine.queries.getRefreshToken(ctx, {
-        id: toPgUUID(id),
+        id: uuidParam(id),
         // Go: pgtype.Interval{Microseconds: replayGrace.Microseconds()}.
         // Duration.Microseconds truncates toward zero.
-        replayGrace: new PgInterval({
-          microseconds: replayGrace / 1000n,
-          valid: true,
-        }),
+        replayGrace: intervalParam(
+          new PgInterval({
+            microseconds: replayGrace / 1000n,
+            valid: true,
+          }),
+        ),
       });
     } catch (err) {
       if (isNoRows(err)) {
@@ -193,7 +194,7 @@ export class PostgresRefreshTokenRepository {
     try {
       await this.engine.queries.deleteRefreshTokenFamily(
         ctx,
-        toPgUUID(familyId),
+        uuidParam(familyId),
       );
     } catch (err) {
       throw errorf(
@@ -210,7 +211,7 @@ export class PostgresRefreshTokenRepository {
     try {
       await this.engine.queries.deleteExpiredRefreshTokensForUser(
         ctx,
-        toPgUUID(userId),
+        uuidParam(userId),
       );
     } catch (err) {
       throw errorf(
@@ -229,14 +230,14 @@ export function newPostgresRefreshTokenRepository(
 
 function refreshTokenFromRow(row: PgdbRefreshToken): RefreshToken {
   const token = new RefreshToken({
-    id: row.id.string(),
-    userId: row.userId.string(),
-    familyId: row.familyId.string(),
-    expiresAt: row.expiresAt.time,
-    usedAt: fromPgTimestamptz(row.usedAt),
+    id: uuidString(row.id),
+    userId: uuidString(row.userId),
+    familyId: uuidString(row.familyId),
+    expiresAt: timestamptzTime(row.expiresAt),
+    usedAt: row.usedAt,
   });
-  if (row.replacedBy.valid) {
-    token.replacedBy = row.replacedBy.string();
+  if (row.replacedBy !== null) {
+    token.replacedBy = uuidString(row.replacedBy);
   }
   return token;
 }

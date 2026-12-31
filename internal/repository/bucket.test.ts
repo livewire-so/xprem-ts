@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import {
   AppConfig,
+  KeysConfig,
+  SigningKey,
   resetAppsForTest,
   setAppsForTest,
 } from "../../config/apps.ts";
@@ -233,4 +235,43 @@ test("server instance bucket fails closed on a broken random source", async () =
   assert.deepEqual(instance.persisted, []);
   // The lock is still released.
   assert.deepEqual(cache.deleted, ["instance-id-lock"]);
+});
+
+test("app bucket copies the signing-keys map out of the registry", async () => {
+  const registryKeys = new Map([
+    [
+      "k1",
+      new SigningKey({
+        keys: new KeysConfig({ publicB64: "pub", privateB64: "priv" }),
+        createdAt: 5n,
+      }),
+    ],
+  ]);
+  setAppsForTest([
+    new AppConfig({
+      id: testAppId,
+      name: "app-one",
+      additionalSigningKeys: registryKeys,
+    }),
+  ]);
+  try {
+    const repo = newBucketAppRepository();
+    const app = await repo.getAppById(testCtx, testAppId);
+    assert.notEqual(app.additionalSigningKeys, registryKeys);
+    const copied = app.additionalSigningKeys?.get("k1");
+    assert.equal(copied?.keys.publicB64, "pub");
+    if (copied !== undefined) {
+      copied.keys.publicB64 = "mutated";
+    }
+    app.additionalSigningKeys?.delete("k1");
+    // The registry map and its keys are unreachable from the copy.
+    assert.equal(registryKeys.get("k1")?.keys.publicB64, "pub");
+    const again = await repo.getAppById(testCtx, testAppId);
+    assert.equal(
+      again.additionalSigningKeys?.get("k1")?.keys.publicB64,
+      "pub",
+    );
+  } finally {
+    resetAppsForTest();
+  }
 });

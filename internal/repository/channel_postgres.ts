@@ -2,7 +2,7 @@
 // TODO(port): internal/database/database.ts, the generated
 // internal/database/postgres/pgdb layer (database shard) and
 // internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the assumed executor interface.
+// base; see blob_postgres.ts for the database shard contract.
 // errNoRows is pgx.ErrNoRows' identity, owned by the database shard.
 // Import paths are the Go signatures' paths.
 
@@ -11,7 +11,7 @@ import {
   isUniqueViolation,
   type Engine,
 } from "../database/database.ts";
-import type { GetUpdatesByByBranchNameAndRuntimeVersionRow } from "../database/postgres/pgdb/queries.ts";
+import type { GetUpdatesByByBranchNameAndRuntimeVersionRow } from "../database/postgres/pgdb/queries.sql.ts";
 import { errorf, sprintf } from "../gostd/fmt.ts";
 import { formatInt } from "../gostd/strconv.ts";
 import { errorsIs } from "../types/errors.ts";
@@ -27,7 +27,12 @@ import {
   ErrResourceAlreadyExists,
   ErrResourceNotFound,
 } from "./errors.ts";
-import { formatRfc3339, toPgUUID } from "./pgtypes.ts";
+import {
+  formatRfc3339,
+  uuidParam,
+  uuidString,
+  timestamptzTime,
+} from "./pgtypes.ts";
 
 export class PostgresChannelRepository {
   engine: Engine;
@@ -42,7 +47,7 @@ export class PostgresChannelRepository {
     branchId: bigint | null,
     channelName: string,
   ): Promise<bigint> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let insertedId: bigint;
     try {
       insertedId = await this.engine.queries.insertChannel(ctx, {
@@ -67,7 +72,7 @@ export class PostgresChannelRepository {
     channelName: string,
     appId: string,
   ): Promise<void> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let commandTag;
     try {
       commandTag = await this.engine.queries.deleteChannelByName(ctx, {
@@ -90,7 +95,7 @@ export class PostgresChannelRepository {
     appId: string,
     branchName: string,
   ): Promise<string[] | null> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     return this.engine.queries.getChannelNamesByBranchName(ctx, {
       name: branchName,
       appId: pgAppId,
@@ -101,7 +106,7 @@ export class PostgresChannelRepository {
     ctx: AbortSignal,
     appId: string,
   ): Promise<ChannelMapping[]> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let appChannels;
     try {
       appChannels = await this.engine.queries.getChannelsByAppId(
@@ -111,6 +116,7 @@ export class PostgresChannelRepository {
     } catch (err) {
       throw errorf("failed to retrieve channels from database: %w", err);
     }
+    appChannels = appChannels ?? [];
     const channels: ChannelMapping[] = new Array(appChannels.length);
     for (let i = 0; i < appChannels.length; i++) {
       const channel = appChannels[i];
@@ -119,8 +125,8 @@ export class PostgresChannelRepository {
         branchIdPtr = formatInt(channel.branchId, 10);
       }
       let createdAtStr: string | null = null;
-      if (channel.createdAt.valid) {
-        createdAtStr = formatRfc3339(channel.createdAt.time);
+      if (channel.createdAt !== null) {
+        createdAtStr = formatRfc3339(timestamptzTime(channel.createdAt));
       }
       const mapping = new ChannelMapping({
         releaseChannelName: channel.name,
@@ -146,19 +152,19 @@ export class PostgresChannelRepository {
         }),
       });
       if (
-        channel.rolloutId.valid &&
+        channel.rolloutId !== null &&
         channel.branchName !== null &&
         channel.rolloutBranchName !== null &&
         channel.rolloutPercentage !== null
       ) {
         mapping.rollout = new ChannelRollout({
-          id: channel.rolloutId.string(),
+          id: uuidString(channel.rolloutId),
           channelName: channel.name,
           defaultBranchName: channel.branchName,
           rolloutBranchName: channel.rolloutBranchName,
           percentage: BigInt(channel.rolloutPercentage),
-          createdAt: formatRfc3339(channel.rolloutCreatedAt.time),
-          updatedAt: formatRfc3339(channel.rolloutUpdatedAt.time),
+          createdAt: formatRfc3339(timestamptzTime(channel.rolloutCreatedAt)),
+          updatedAt: formatRfc3339(timestamptzTime(channel.rolloutUpdatedAt)),
         });
       }
       channels[i] = mapping;
@@ -171,7 +177,7 @@ export class PostgresChannelRepository {
     appId: string,
     channelName: string,
   ): Promise<BranchSurfing | null> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let row;
     try {
       row = await this.engine.queries.getChannelBranchSurfing(ctx, {
@@ -201,7 +207,7 @@ export class PostgresChannelRepository {
     channelName: string,
     surfing: BranchSurfing,
   ): Promise<void> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let commandTag;
     try {
       commandTag = await this.engine.queries.updateChannelBranchSurfing(
@@ -233,7 +239,7 @@ export class PostgresChannelRepository {
     runtimeVersion: string,
     branchName: string,
   ): Promise<GetUpdatesByByBranchNameAndRuntimeVersionRow[] | null> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     return this.engine.queries.getUpdatesByByBranchNameAndRuntimeVersion(
       ctx,
       {
@@ -249,7 +255,7 @@ export class PostgresChannelRepository {
     appId: string,
     channelName: string,
   ): Promise<ChannelResolution | null> {
-    const pgAppId = toPgUUID(appId);
+    const pgAppId = uuidParam(appId);
     let mapping;
     try {
       mapping = await this.engine.queries.getChannelBranchMapping(ctx, {
@@ -274,12 +280,12 @@ export class PostgresChannelRepository {
       branchName: mapping.branchName,
     });
     if (
-      mapping.rolloutId.valid &&
+      mapping.rolloutId !== null &&
       mapping.rolloutBranchName !== null &&
       mapping.rolloutPercentage !== null
     ) {
       result.rollout = new ChannelRolloutInfo({
-        id: mapping.rolloutId.string(),
+        id: uuidString(mapping.rolloutId),
         branchName: mapping.rolloutBranchName,
         percentage: BigInt(mapping.rolloutPercentage),
       });
