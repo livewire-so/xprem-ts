@@ -34,6 +34,10 @@ import {
 } from "./request_context.ts";
 import type { BlobStore, PatchStore } from "./storage.ts";
 import type { ChannelRepository } from "./channel_service.ts";
+import { ChannelResolution, Update } from "../types/types.ts";
+import { resetCacheForTest } from "../cache/cache.ts";
+import { ClientUpdateResolution } from "./update_service.ts";
+import { ManifestResponseEntry } from "./update_service.ts";
 import type { UpdateRepository, UpdateService } from "./update_service.ts";
 
 function setup(): void {
@@ -80,6 +84,9 @@ test("httpError shape and 204", async () => {
   const empty = httpError("gone", 204);
   assert.equal(empty.status, 204);
   assert.equal(await empty.text(), "");
+  // Go sets both headers before WriteHeader even for 204.
+  assert.equal(empty.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(empty.headers.get("x-content-type-options"), "nosniff");
 });
 
 test("acceptsBsDiff token parsing", () => {
@@ -125,7 +132,7 @@ async function protocolService(app: AppConfig): Promise<ExpoProtocolService> {
   );
 }
 
-test("signed manifest response carries expo-signature over exact bytes", async () => {
+test("signed manifest response carries Expo-Signature over exact bytes", async () => {
   setup();
   const [publicKey, privateKey] = await generateRSAKeyPair();
   const app = new AppConfig({
@@ -151,7 +158,8 @@ test("signed manifest response carries expo-signature over exact bytes", async (
   );
   assert.equal(response.status, 200);
   const body = new TextDecoder().decode(await response.arrayBuffer());
-  assert.match(body, /expo-signature: sig="[A-Za-z0-9+/=]+", keyid="main"/);
+  // Go's multipart writer canonicalizes the part header key.
+  assert.match(body, /Expo-Signature: sig="[A-Za-z0-9+/=]+", keyid="main"/);
   assert.ok(body.includes('{"id":"manifest-1"}'));
   // Same bytes, same signature (cache or recompute).
   const again = await service.putResponse(
@@ -216,5 +224,97 @@ test("signing failure is 500, never unsigned fallback", async () => {
     "manifest",
   );
   assert.equal(response.status, 500);
-  assert.ok(!(await response.text()).includes("expo-signature"));
+  assert.ok(!(await response.text()).toLowerCase().includes("expo-signature"));
+});
+
+test("multipart canonicalizes header keys like Go textproto", () => {
+  setup();
+  const { body } = createMultipartResponse(
+    [
+      ["expo-signature", 'sig="x"'],
+      ["X-CUSTOM-header", "v"],
+      ["content-type", "application/json"],
+    ],
+    utf8Bytes("{}"),
+  );
+  const text = new TextDecoder().decode(body);
+  assert.ok(text.includes('Expo-Signature: sig="x"\r\n'));
+  assert.ok(text.includes("X-Custom-Header: v\r\n"));
+  assert.ok(text.includes("Content-Type: application/json\r\n"));
+  // Sorted by canonical key.
+  assert.ok(
+    text.indexOf("Content-Type") < text.indexOf("Expo-Signature") &&
+      text.indexOf("Expo-Signature") < text.indexOf("X-Custom-Header"),
+  );
+});
+
+test("manifest-filters branch is structured-string escaped", async () => {
+  setup();
+  const app = new AppConfig({ id: "app-1", name: "app" });
+  const service = await protocolService(app);
+  service.updateServiceInternal = {
+    async cachedManifestResponse() {
+      return new ManifestResponseEntry({
+        manifestJson: utf8Bytes('{"id":"m1"}'),
+        updateUuid: "uuid-1",
+      });
+    },
+  } as unknown as UpdateService;
+  const response = await service.putUpdateInResponse(
+    backgroundContext(),
+    new ManifestRequestParams({
+      appId: "app-1",
+      protocolVersion: 1n,
+      platform: "ios",
+    }),
+    new Update({
+      appId: "app-1",
+      branch: 'feat"ure\\x',
+      runtimeVersion: "1",
+      updateId: "42",
+    }),
+    "",
+  );
+  assert.equal(response.status, 200);
+  assert.equal(
+    response.headers.get("expo-manifest-filters"),
+    'branch="feat\\"ure\\\\x"',
+  );
+});
+
+test("metrics failure does not kill the poll", async () => {
+  // Prometheus on, cache uninitialized: trackActiveUser throws
+  // inside requireCache. The poll must still answer.
+  resetConfigForTest();
+  initConfigDefaults((key) => (key === "PROMETHEUS_ENABLED" ? "true" : ""));
+  resetCacheForTest();
+  resetServicesDepsForTest();
+  initServicesDeps({ log: () => {}, print: () => {} });
+  const app = new AppConfig({ id: "app-1", name: "app" });
+  const service = await protocolService(app);
+  service.channelRepoInternal = {
+    async getChannelBranchMapping() {
+      return new ChannelResolution({ branchName: "main" });
+    },
+  } as unknown as ChannelRepository;
+  service.updateServiceInternal = {
+    async getLatestUpdateForClient() {
+      return new ClientUpdateResolution({ update: null, branchHasUpdate: true });
+    },
+  } as unknown as UpdateService;
+  const decision = await service.resolveUpdateForDevice(
+    backgroundContext(),
+    new ManifestRequestParams({
+      requestId: "r1",
+      appId: "app-1",
+      channelName: "production",
+      platform: "ios",
+      runtimeVersion: "1",
+      clientId: "device-1",
+      currentUpdateId: "uuid-0",
+      expoFatalError: "boom",
+    }),
+  );
+  assert.equal(decision.update, null);
+  assert.equal(decision.branchName, "main");
 });

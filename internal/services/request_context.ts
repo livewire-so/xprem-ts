@@ -17,6 +17,63 @@ export interface ServiceContext extends AuditContext {
   principal?: DashboardPrincipal | null;
   cliAuth?: CliCredential | null;
   app?: AppConfig | null;
+  // waitUntil is the edge runtime's execution-context seam
+  // (Workers ctx.waitUntil): work registered here may outlive the
+  // response. Null/absent on runtimes where the process outlives the
+  // request anyway (Node/Bun servers, jobs, tests). Background work
+  // started from a request must go through supervisedTask below so
+  // it is registered here instead of floating past the response,
+  // where an edge runtime would kill it mid-flight.
+  waitUntil?: ((promise: Promise<unknown>) => void) | null;
+}
+
+// withWaitUntil stamps the runtime's waitUntil seam onto a context,
+// as the composition root does per request on edge runtimes.
+export function withWaitUntil(
+  ctx: ServiceContext,
+  waitUntil: ((promise: Promise<unknown>) => void) | null,
+): ServiceContext {
+  return { ...ctx, waitUntil };
+}
+
+// supervisedTask starts background work spawned by a request: the
+// task's rejection routes to onError (default: the log sink) instead
+// of floating, and the guarded promise is registered with the
+// context's waitUntil seam so an edge runtime keeps it alive past
+// the response. A synchronous throw from the task factory and a
+// throwing waitUntil are absorbed the same way: background work
+// never fails the request that spawned it.
+export function supervisedTask(
+  ctx: ServiceContext,
+  task: Promise<unknown> | (() => Promise<unknown>),
+  onError?: (err: unknown) => void,
+): void {
+  const report = (err: unknown): void => {
+    try {
+      if (onError !== undefined) {
+        onError(err);
+      } else {
+        logPrintf("[background] supervised task failed: %v", err);
+      }
+    } catch {
+      // A failing error sink must not fail the request either.
+    }
+  };
+  let promise: Promise<unknown>;
+  try {
+    promise = typeof task === "function" ? task() : task;
+  } catch (err) {
+    report(err);
+    return;
+  }
+  const guarded = promise.catch(report);
+  if (ctx.waitUntil !== undefined && ctx.waitUntil !== null) {
+    try {
+      ctx.waitUntil(guarded);
+    } catch (err) {
+      report(err);
+    }
+  }
 }
 
 export function backgroundContext(): ServiceContext {

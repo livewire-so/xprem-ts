@@ -348,6 +348,101 @@ export class CachedUpdate {
   }
 }
 
+// extractRawJsonField returns the raw JSON text of one top-level
+// field of a JSON object payload, or null when the payload is not
+// an object, the field is absent, or the value does not scan as
+// one JSON value. Cache payloads embed int64 fields a JSON.parse
+// round-trip would silently round past 2^53, so readers decode the
+// raw slice with the bigint-aware marshal decoders instead of
+// re-serializing a parsed value. The scan is string- and
+// nesting-aware, so braces or the field name inside string values
+// cannot truncate or fake the slice.
+export function extractRawJsonField(raw: string, field: string): string | null {
+  let i = 0;
+  const skipSpace = (): void => {
+    while (i < raw.length && " \t\n\r".includes(raw[i])) i++;
+  };
+  // scanString consumes a JSON string starting at raw[i] === '"'
+  // and returns its decoded value, or null when unterminated.
+  const scanString = (): string | null => {
+    const start = i;
+    i++;
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        i++;
+        try {
+          return JSON.parse(raw.slice(start, i)) as string;
+        } catch {
+          return null;
+        }
+      }
+      i++;
+    }
+    return null;
+  };
+  // scanValue consumes one JSON value starting at i; false when it
+  // does not scan.
+  const scanValue = (): boolean => {
+    skipSpace();
+    if (i >= raw.length) return false;
+    const ch = raw[i];
+    if (ch === '"') return scanString() !== null;
+    if (ch === "{" || ch === "[") {
+      let depth = 0;
+      while (i < raw.length) {
+        const c = raw[i];
+        if (c === '"') {
+          if (scanString() === null) return false;
+          continue;
+        }
+        if (c === "{" || c === "[") depth++;
+        if (c === "}" || c === "]") {
+          depth--;
+          i++;
+          if (depth === 0) return true;
+          continue;
+        }
+        i++;
+      }
+      return false;
+    }
+    const start = i;
+    while (i < raw.length && !" \t\n\r,}]".includes(raw[i])) i++;
+    return i > start;
+  };
+  skipSpace();
+  if (raw[i] !== "{") return null;
+  i++;
+  skipSpace();
+  if (raw[i] === "}") return null;
+  for (;;) {
+    skipSpace();
+    if (raw[i] !== '"') return null;
+    const key = scanString();
+    if (key === null) return null;
+    skipSpace();
+    if (raw[i] !== ":") return null;
+    i++;
+    skipSpace();
+    const valueStart = i;
+    if (!scanValue()) return null;
+    if (key === field) {
+      return raw.slice(valueStart, i);
+    }
+    skipSpace();
+    if (raw[i] === ",") {
+      i++;
+      continue;
+    }
+    return null;
+  }
+}
+
 export async function cachedUpdateByUuid(
   ctx: ServiceContext,
   updateRepo: UpdateRepository,
@@ -358,14 +453,20 @@ export async function cachedUpdateByUuid(
   const cacheKey = updateByUuidCacheKey(appId, updateUuid);
   const raw = await cacheGet(cache, cacheKey);
   if (raw !== "") {
-    try {
-      const parsed = JSON.parse(raw) as { update?: unknown };
-      if (parsed.update === null || parsed.update === undefined) {
-        return null;
+    // Decode the raw slice: a JSON.parse round-trip rounds int64
+    // fields (createdAt nanoseconds) past 2^53. A payload that is
+    // not an object carrying an update object or explicit null is
+    // a miss, never an authoritative "unknown UUID".
+    const field = extractRawJsonField(raw, "update");
+    if (field === "null") {
+      return null;
+    }
+    if (field !== null && field.startsWith("{")) {
+      try {
+        return decodeUpdate(utf8Bytes(field));
+      } catch {
+        // Miss.
       }
-      return decodeUpdate(utf8Bytes(JSON.stringify(parsed.update)));
-    } catch {
-      // Miss.
     }
   }
   const update = await updateRepo.getUpdateByUUID(ctx.signal, appId, updateUuid);

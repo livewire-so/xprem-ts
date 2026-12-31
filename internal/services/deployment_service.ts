@@ -67,10 +67,15 @@ import {
   backgroundContext,
   logPrintf,
   newUuidString,
+  supervisedTask,
   withTimeout,
   withoutCancel,
   type ServiceContext,
 } from "./request_context.ts";
+import {
+  normalizeRolloutPercentage,
+  RolloutRequestError,
+} from "./rollout_service.ts";
 import type { BlobStore, SourcemapStore, UpdateStore } from "./storage.ts";
 import type { UpdateRepository, UpdateService } from "./update_service.ts";
 
@@ -254,8 +259,10 @@ export class RequestUploadUrlParams {
   sourcemap: SourcemapUploadItem | null = null;
   message = "";
   // Non-null publishes the update as a progressive rollout served to
-  // this share of devices (1-99).
-  rolloutPercentage: number | null = null;
+  // this share of devices (1-99). A JSON number is accepted at this
+  // boundary and normalized to bigint before any write; NaN and
+  // fractions are a 400 (see normalizeRolloutPercentage).
+  rolloutPercentage: bigint | number | null = null;
   // Non-null groups this update row with the other per-platform rows
   // of the same eoas run. Control-plane only: the bucket repository
   // ignores it.
@@ -682,41 +689,35 @@ export class DeploymentService {
     for (const cacheKey of [branchesCacheKey, channelsCacheKey, runTimeVersionsCacheKey]) {
       await deleteCacheKey(cacheKey);
     }
-    // Background prewarm: supervised so a rejection can never crash
-    // the publish that spawned it.
-    void preWarmManifestCache(
-      this.updateServiceInternal,
-      update.appId,
-      update.branch,
-      update.runtimeVersion,
-      platformIos,
-    ).catch(() => {});
-    void preWarmManifestCache(
-      this.updateServiceInternal,
-      update.appId,
-      update.branch,
-      update.runtimeVersion,
-      platformAndroid,
-    ).catch(() => {});
-    // No-op unless the checked update activated a per-update rollout.
-    void preWarmControlManifest(
-      this.updateServiceInternal,
-      update.appId,
-      update.branch,
-      update.runtimeVersion,
-      platformIos,
-    ).catch(() => {});
-    void preWarmControlManifest(
-      this.updateServiceInternal,
-      update.appId,
-      update.branch,
-      update.runtimeVersion,
-      platformAndroid,
-    ).catch(() => {});
+    // Background prewarm and patch planning: supervised tasks
+    // registered with the request's waitUntil seam, so an edge
+    // runtime keeps them alive past the publish response and a
+    // rejection can never crash the publish that spawned them.
+    for (const platform of [platformIos, platformAndroid]) {
+      supervisedTask(ctx, () =>
+        preWarmManifestCache(
+          this.updateServiceInternal,
+          update.appId,
+          update.branch,
+          update.runtimeVersion,
+          platform,
+        ),
+      );
+      // No-op unless the checked update activated a per-update rollout.
+      supervisedTask(ctx, () =>
+        preWarmControlManifest(
+          this.updateServiceInternal,
+          update.appId,
+          update.branch,
+          update.runtimeVersion,
+          platform,
+        ),
+      );
+    }
     if (updateType === normalUpdate && this.bsDiffServiceInternal !== null) {
       const bsDiff = this.bsDiffServiceInternal;
       const platform = storedMetadata.platform;
-      void (async () => {
+      supervisedTask(ctx, async () => {
         const [bgCtx, cancel] = withTimeout(backgroundContext(), 60_000);
         try {
           await bsDiff.computeBsDiffForPreviousUpdates(bgCtx, update, updateUuid, platform);
@@ -725,7 +726,7 @@ export class DeploymentService {
         } finally {
           cancel();
         }
-      })().catch(() => {});
+      });
     }
     return updateUuid;
   }
@@ -907,6 +908,22 @@ export class DeploymentService {
     ctx: ServiceContext,
     params: RequestUploadUrlParams,
   ): Promise<RequestUploadUrlResponse> {
+    // Validate the rollout share before any write: an out-of-range,
+    // NaN or fractional percentage must not create the branch,
+    // runtime version or update row it would have ridden on.
+    let rolloutPercentage: bigint | null = null;
+    if (params.rolloutPercentage !== null) {
+      rolloutPercentage = normalizeRolloutPercentage(
+        params.rolloutPercentage,
+        "the rollout percentage must be between 1 and 99",
+      );
+      if (rolloutPercentage < 1n || rolloutPercentage > 99n) {
+        throw new RolloutRequestError({
+          status: 400,
+          messageText: "the rollout percentage must be between 1 and 99",
+        });
+      }
+    }
     try {
       await this.branchServiceInternal.upsertBranchAndRuntimeVersion(
         ctx,
@@ -992,7 +1009,7 @@ export class DeploymentService {
 
     let newUpdate: Update | null;
     try {
-      if (params.rolloutPercentage !== null) {
+      if (rolloutPercentage !== null) {
         newUpdate = await this.updateRepoInternal.createUpdateWithRollout(
           ctx.signal,
           params.appId,
@@ -1002,7 +1019,7 @@ export class DeploymentService {
           params.platform,
           params.commitHash,
           params.message,
-          params.rolloutPercentage,
+          rolloutPercentage,
           params.publishGroupId,
         );
       } else {

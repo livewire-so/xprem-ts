@@ -38,6 +38,7 @@ import {
 import {
   backgroundContext,
   printPrintf,
+  supervisedTask,
   type ServiceContext,
 } from "./request_context.ts";
 import type { ChannelRepository } from "./channel_service.ts";
@@ -220,11 +221,17 @@ export class BranchService {
         await forgetSurfableBranches(appId, row.runtimeVersion, platform);
       }
     }
-    // Go runs this in a goroutine; the port starts it supervised so a
+    // Go runs this in a goroutine; the port starts it as a
+    // supervised task registered with the request's waitUntil seam
+    // so an edge runtime cannot kill the deletion mid-flight and a
     // rejection cannot float (section 6).
-    void this.deleteBranchFiles(appId, branchName, rows).catch((err: unknown) => {
-      printPrintf("failed to delete branch files of branch %s: %v\n", branchName, err);
-    });
+    supervisedTask(
+      ctx,
+      () => this.deleteBranchFiles(appId, branchName, rows),
+      (err: unknown) => {
+        printPrintf("failed to delete branch files of branch %s: %v\n", branchName, err);
+      },
+    );
   }
 
   async deleteBranchFiles(

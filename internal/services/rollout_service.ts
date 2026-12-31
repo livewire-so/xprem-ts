@@ -48,6 +48,26 @@ export class RolloutRequestError extends PortError {
   }
 }
 
+
+// normalizeRolloutPercentage is the one percentage boundary:
+// percentages are bigint end to end (the repository and types
+// already carry them so), and a caller handing over a JSON number
+// gets it validated here — NaN, infinities and fractions are a
+// 400, never a BigInt() RangeError or a silently truncated split.
+// Range itself is each operation's rule, checked by the caller.
+export function normalizeRolloutPercentage(
+  percentage: bigint | number,
+  messageText: string,
+): bigint {
+  if (typeof percentage === "bigint") {
+    return percentage;
+  }
+  if (!Number.isInteger(percentage)) {
+    throw new RolloutRequestError({ status: 400, messageText });
+  }
+  return BigInt(percentage);
+}
+
 export interface RolloutRepository {
   createChannelRollout(
     ctx: AbortSignal,
@@ -55,7 +75,7 @@ export interface RolloutRepository {
     appId: string,
     channelName: string,
     rolloutBranchName: string,
-    percentage: number,
+    percentage: bigint,
   ): Promise<bigint>;
   getChannelRollout(
     ctx: AbortSignal,
@@ -66,7 +86,7 @@ export interface RolloutRepository {
     ctx: AbortSignal,
     appId: string,
     channelName: string,
-    percentage: number,
+    percentage: bigint,
   ): Promise<bigint>;
   deleteChannelRollout(
     ctx: AbortSignal,
@@ -89,18 +109,26 @@ export interface RolloutRepository {
     branchName: string,
     runtimeVersion: string,
   ): Promise<RolloutUpdate[]>;
+  // setUpdateRolloutPercentage / clearUpdateRollout carry the
+  // caller's expectedUpdateId into the write itself: the claim is
+  // bound to the rollout the caller saw, so a rollout that ended
+  // and was replaced between the service's read and this write
+  // matches zero rows (409) instead of being progressed or ended
+  // by a stale tab. Null means no expectation was stated.
   setUpdateRolloutPercentage(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
-    percentage: number,
+    percentage: bigint,
+    expectedUpdateId: string | null,
   ): Promise<bigint>;
   clearUpdateRollout(
     ctx: AbortSignal,
     appId: string,
     branchName: string,
     runtimeVersion: string,
+    expectedUpdateId: string | null,
   ): Promise<bigint>;
 }
 
@@ -144,12 +172,16 @@ export class RolloutService {
     appId: string,
     channelName: string,
     branchName: string,
-    percentage: number,
+    percentageInput: bigint | number,
   ): Promise<ChannelRollout | null> {
     const repo = this.requireRepo();
     validationName("channelName", channelName);
     validationName("branchName", branchName);
-    if (percentage < 1 || percentage > 99) {
+    const percentage = normalizeRolloutPercentage(
+      percentageInput,
+      "the rollout percentage must be between 1 and 99",
+    );
+    if (percentage < 1n || percentage > 99n) {
       throw new RolloutRequestError({
         status: 400,
         messageText: "the rollout percentage must be between 1 and 99",
@@ -238,17 +270,21 @@ export class RolloutService {
     ctx: ServiceContext,
     appId: string,
     channelName: string,
-    percentage: number,
+    percentageInput: bigint | number,
   ): Promise<ChannelRollout | null> {
     const repo = this.requireRepo();
     validationName("channelName", channelName);
-    if (percentage === 100) {
+    const percentage = normalizeRolloutPercentage(
+      percentageInput,
+      "the rollout percentage must be between 1 and 99",
+    );
+    if (percentage === 100n) {
       throw new RolloutRequestError({
         status: 400,
         messageText: "a channel rollout cannot be set to 100%; promote it to end it",
       });
     }
-    if (percentage < 1 || percentage > 99) {
+    if (percentage < 1n || percentage > 99n) {
       throw new RolloutRequestError({
         status: 400,
         messageText: "the rollout percentage must be between 1 and 99",
@@ -377,13 +413,17 @@ export class RolloutService {
     appId: string,
     branchName: string,
     runtimeVersion: string,
-    percentage: number,
+    percentageInput: bigint | number,
     expectedUpdateId: string | null,
   ): Promise<RolloutUpdate[]> {
     const repo = this.requireRepo();
     validationName("branchName", branchName);
     validationName("runtimeVersion", runtimeVersion);
-    if (percentage < 1 || percentage > 100) {
+    const percentage = normalizeRolloutPercentage(
+      percentageInput,
+      "the rollout percentage must be between 1 and 100",
+    );
+    if (percentage < 1n || percentage > 100n) {
       throw new RolloutRequestError({
         status: 400,
         messageText: "the rollout percentage must be between 1 and 100",
@@ -396,8 +436,14 @@ export class RolloutService {
       runtimeVersion,
       expectedUpdateId,
     );
-    if (percentage === 100) {
-      const rows = await repo.clearUpdateRollout(ctx.signal, appId, branchName, runtimeVersion);
+    if (percentage === 100n) {
+      const rows = await repo.clearUpdateRollout(
+        ctx.signal,
+        appId,
+        branchName,
+        runtimeVersion,
+        expectedUpdateId,
+      );
       if (rows === 0n) {
         throw new RolloutRequestError({
           status: 409,
@@ -412,7 +458,7 @@ export class RolloutService {
         currentMax = activeRollout.percentage;
       }
     }
-    if (BigInt(percentage) <= currentMax) {
+    if (percentage <= currentMax) {
       throw new RolloutRequestError({
         status: 400,
         messageText: sprintf(
@@ -427,6 +473,7 @@ export class RolloutService {
       branchName,
       runtimeVersion,
       percentage,
+      expectedUpdateId,
     );
     if (rows === 0n) {
       throw new RolloutRequestError({
@@ -473,7 +520,13 @@ export class RolloutService {
       runtimeVersion,
       expectedUpdateId,
     );
-    const rows = await repo.clearUpdateRollout(ctx.signal, appId, branchName, runtimeVersion);
+    const rows = await repo.clearUpdateRollout(
+      ctx.signal,
+      appId,
+      branchName,
+      runtimeVersion,
+      expectedUpdateId,
+    );
     if (rows === 0n) {
       throw new RolloutRequestError({
         status: 409,

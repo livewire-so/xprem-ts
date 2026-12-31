@@ -7,7 +7,6 @@ import {
   Event,
   outcomeFailure,
   outcomeSuccess,
-  recordEvent,
   type RecordFunc,
 } from "../auditlog/auditlog.ts";
 import { decodeAndExtractJWTToken, generateJWTToken } from "../crypto/jwt.ts";
@@ -24,6 +23,7 @@ import {
 } from "../repository/refresh_token_postgres.ts";
 import { normalizeEmail, User } from "../repository/user_postgres.ts";
 import { errorsAs, errorsIs, PortError } from "../types/errors.ts";
+import { recordAuditEvent } from "./audit_events.ts";
 import { wrapError } from "./branch_service.ts";
 import {
   logPrintf,
@@ -290,9 +290,9 @@ export class DashboardAuthService {
     if (this.onAuditEventInternal === null) {
       return;
     }
-    recordEvent(
-      this.onAuditEventInternal,
+    recordAuditEvent(
       ctx,
+      this.onAuditEventInternal,
       new Event({
         actorType: actorUser,
         actorId: principal.userId,
@@ -323,9 +323,9 @@ export class DashboardAuthService {
     } else if (errorsIs(err, errAccountPendingApproval)) {
       reason = "pending_approval";
     }
-    recordEvent(
-      this.onAuditEventInternal,
+    recordAuditEvent(
       ctx,
+      this.onAuditEventInternal,
       new Event({
         actorType: actorUser,
         actorDisplay: email,
@@ -503,6 +503,17 @@ export class DashboardAuthService {
       }
       throw authUnavailable(err);
     }
+    // The ledger row must belong to the account the token claims:
+    // a mismatch is a corrupt or forged binding, and neither the
+    // grace successor nor the replay revocation may act on another
+    // account's chain on this principal's say-so.
+    if (spent.userId !== principal.userId) {
+      logPrintf(
+        "🚨 [AUTH] refresh token %s belongs to a different account than its claims; refusing",
+        spentId,
+      );
+      throw errSessionRevoked;
+    }
     if (spent.usedAt === null) {
       throw errSessionRevoked;
     }
@@ -522,7 +533,11 @@ export class DashboardAuthService {
         }
         throw authUnavailable(err);
       }
-      if (successor.usedAt !== null) {
+      if (
+        successor.usedAt !== null ||
+        successor.userId !== principal.userId ||
+        successor.familyId !== spent.familyId
+      ) {
         throw errSessionRevoked;
       }
       return this.issueSessionPair(principal, successor.id, successor.expiresAt);
@@ -530,11 +545,16 @@ export class DashboardAuthService {
 
     // Spent long ago and presented again: a stolen credential. Bump
     // the account's generation to kill every session, not just this
-    // family.
+    // family. Both revocations are attempted, but a failure is
+    // surfaced as auth-unavailable (500) instead of being logged
+    // and then reported as a successful revocation: the caller and
+    // the operator must not believe sessions died when they did not.
+    const revocationFailures: unknown[] = [];
     try {
       await refreshTokens.deleteRefreshTokenFamily(ctx.signal, spent.familyId);
     } catch (err) {
       logPrintf("failed to revoke refresh token family %s after a replay: %v", spent.familyId, err);
+      revocationFailures.push(err);
     }
     try {
       await (this.userRepoInternal as UserRepository).bumpUserSessionVersion(
@@ -543,6 +563,16 @@ export class DashboardAuthService {
       );
     } catch (err) {
       logPrintf("failed to revoke the sessions of user %s after a replay: %v", principal.userId, err);
+      revocationFailures.push(err);
+    }
+    if (revocationFailures.length > 0) {
+      logPrintf(
+        "🚨 [AUTH] refresh token replay for user %s: family %s revocation INCOMPLETE (%d failure(s)); sessions may still be live",
+        spent.userId,
+        spent.familyId,
+        revocationFailures.length,
+      );
+      throw authUnavailable(revocationFailures[0]);
     }
     logPrintf(
       "🚨 [AUTH] refresh token replay for user %s: family %s revoked, every session of the account invalidated",

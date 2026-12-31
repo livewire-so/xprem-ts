@@ -12,7 +12,7 @@ import {
   handleAssetsWithUrl,
 } from "../assets/assets.ts";
 import { matchPattern } from "../branch/pattern.ts";
-import { closeBucketFile, readAllBytes } from "../bucket/bucket.ts";
+import { closeBucketFile, readAllBytes, requireReader } from "../bucket/bucket.ts";
 import { validateBlobHash } from "../bucket/keys.ts";
 import { getCdn } from "../cdn/cdn.ts";
 import {
@@ -85,6 +85,21 @@ import {
 } from "./request_context.ts";
 import type { BlobStore, PatchStore } from "./storage.ts";
 import type { UpdateRepository, UpdateService } from "./update_service.ts";
+
+// trackBestEffort absorbs a metrics failure: tracking is
+// observability, never a reason to fail the device poll that
+// triggered it. Sync throws and async rejections both land in the
+// log; the poll's answer is already decided either way.
+async function trackBestEffort(
+  requestId: string,
+  track: () => void | Promise<void>,
+): Promise<void> {
+  try {
+    await track();
+  } catch (err) {
+    logPrintf("[RequestID: %s] Error tracking metrics: %v", requestId, err);
+  }
+}
 
 export class ExpoProtocolService {
   appRepoInternal: AppRepository;
@@ -229,19 +244,21 @@ export class ExpoProtocolService {
       }
     }
     if (params.currentUpdateId !== "") {
-      trackUpdateDownload(
-        params.appId,
-        params.platform,
-        lastUpdate.runtimeVersion,
-        lastUpdate.branch,
-        entry.updateUuid,
-        "update",
+      await trackBestEffort(params.requestId, () =>
+        trackUpdateDownload(
+          params.appId,
+          params.platform,
+          lastUpdate.runtimeVersion,
+          lastUpdate.branch,
+          entry.updateUuid,
+          "update",
+        ),
       );
     }
     const response = await this.putRawResponse(ctx, params, contentJson, "manifest");
     response.headers.set(
       "expo-manifest-filters",
-      'branch="' + lastUpdate.branch + '"',
+      'branch="' + escapeStructuredString(lastUpdate.branch) + '"',
     );
     return response;
   }
@@ -328,13 +345,15 @@ export class ExpoProtocolService {
       logPrintf("[RequestID: %s] Error creating rollback directive: %v", params.requestId, err);
       return httpError("Error creating rollback directive", 500);
     }
-    trackUpdateDownload(
-      params.appId,
-      params.platform,
-      lastUpdate.runtimeVersion,
-      lastUpdate.branch,
-      lastUpdate.updateId,
-      "rollback",
+    await trackBestEffort(params.requestId, () =>
+      trackUpdateDownload(
+        params.appId,
+        params.platform,
+        lastUpdate.runtimeVersion,
+        lastUpdate.branch,
+        lastUpdate.updateId,
+        "rollback",
+      ),
     );
     return this.putResponse(ctx, params, utf8Bytes(directiveJson), "directive");
   }
@@ -422,32 +441,38 @@ export class ExpoProtocolService {
 
     if (params.expoFatalError !== "") {
       if (params.currentUpdateId !== "") {
-        await trackUpdateErrorUsers(
-          params.appId,
-          params.clientId,
-          params.platform,
-          params.runtimeVersion,
-          servedBranch,
-          params.currentUpdateId,
+        await trackBestEffort(params.requestId, () =>
+          trackUpdateErrorUsers(
+            params.appId,
+            params.clientId,
+            params.platform,
+            params.runtimeVersion,
+            servedBranch,
+            params.currentUpdateId,
+          ),
         );
       } else if (params.recentFailedUpdateIds !== "") {
-        await trackUpdateErrorUsers(
-          params.appId,
-          params.clientId,
-          params.platform,
-          params.runtimeVersion,
-          servedBranch,
-          params.recentFailedUpdateIds,
+        await trackBestEffort(params.requestId, () =>
+          trackUpdateErrorUsers(
+            params.appId,
+            params.clientId,
+            params.platform,
+            params.runtimeVersion,
+            servedBranch,
+            params.recentFailedUpdateIds,
+          ),
         );
       }
     }
-    await trackActiveUser(
-      params.appId,
-      params.clientId,
-      params.platform,
-      params.runtimeVersion,
-      servedBranch,
-      params.currentUpdateId,
+    await trackBestEffort(params.requestId, () =>
+      trackActiveUser(
+        params.appId,
+        params.clientId,
+        params.platform,
+        params.runtimeVersion,
+        servedBranch,
+        params.currentUpdateId,
+      ),
     );
 
     if (lastUpdate === null) {
@@ -592,7 +617,9 @@ export class ExpoProtocolService {
     }
     let body: Uint8Array;
     try {
-      body = blob.reader === null ? new Uint8Array(0) : await readAllBytes(blob.reader);
+      // Null reader is a corrupt store result, not an empty asset:
+      // requireReader throws and the catch answers 500.
+      body = await readAllBytes(requireReader(blob));
     } catch (err) {
       logPrintf("[RequestID: %s] Error reading blob body: %v", params.requestId, err);
       throw new ExpoAssetError({ statusCode: 500, messageText: "Internal Server Error" });
@@ -1067,6 +1094,31 @@ export class ExpoAssetResult {
 // body: boundary line, part headers sorted by canonical name, blank
 // line, content, closing boundary. The boundary is 60 hex chars from
 // the injected RNG, as Go's randomBoundary.
+// canonicalMIMEHeaderKey is Go's textproto.CanonicalMIMEHeaderKey:
+// the first letter and any letter after a hyphen uppercase, the
+// rest lowercase; a key carrying a byte that cannot appear in a
+// header field name is returned unchanged. Go's multipart writer
+// canonicalizes every part header key, so the bytes carry
+// Expo-Signature, not the expo-signature the caller spelled.
+export function canonicalMIMEHeaderKey(key: string): string {
+  let upper = true;
+  let out = "";
+  for (const ch of key) {
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]$/.test(ch)) {
+      return key;
+    }
+    if (upper && ch >= "a" && ch <= "z") {
+      out += ch.toUpperCase();
+    } else if (!upper && ch >= "A" && ch <= "Z") {
+      out += ch.toLowerCase();
+    } else {
+      out += ch;
+    }
+    upper = ch === "-";
+  }
+  return out;
+}
+
 export function createMultipartResponse(
   headers: Array<[string, string]>,
   contentJson: Uint8Array,
@@ -1074,9 +1126,12 @@ export function createMultipartResponse(
   const boundary = [...servicesRandomBytes(30)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-  const sorted = [...headers].sort((a, b) =>
-    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
-  );
+  // Go's writer holds part headers in a textproto map: keys
+  // canonicalized, written sorted by canonical key, values under
+  // one key in insertion order (the sort is stable).
+  const sorted = headers
+    .map(([name, value]): [string, string] => [canonicalMIMEHeaderKey(name), value])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   let head = "--" + boundary + "\r\n";
   for (const [name, value] of sorted) {
     head += name + ": " + value + "\r\n";
@@ -1111,7 +1166,15 @@ export function writeResponse(
 // nosniff. A 204 carries no body on the wire.
 export function httpError(message: string, statusCode: number): Response {
   if (statusCode === 204) {
-    return new Response(null, { status: 204 });
+    // Go's http.Error sets both headers before WriteHeader; the
+    // 204 suppresses the body on the wire, not the headers.
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   }
   return new Response(message + "\n", {
     status: statusCode,

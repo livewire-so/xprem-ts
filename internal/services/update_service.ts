@@ -34,6 +34,7 @@ import {
 import { name as validationName } from "../validation/validation.ts";
 import { wrapError } from "./branch_service.ts";
 import {
+  extractRawJsonField,
   lastUpdateEnvelopeCacheTtlSeconds,
   lastUpdateGenerationCacheKey,
   resolveCache,
@@ -118,7 +119,7 @@ export interface UpdateRepository {
     platform: Platform,
     commitHash: string,
     message: string,
-    rolloutPercentage: number,
+    rolloutPercentage: bigint,
     publishGroup: string | null,
   ): Promise<Update | null>;
   createRollback(
@@ -578,30 +579,34 @@ async function readManifestEntry(
   if (raw === "") {
     return null;
   }
+  // Slice both fields out of the raw payload: the manifest bytes
+  // are signed as served, so they must be the exact stored bytes,
+  // never a re-serialization, and a marker search would break on a
+  // manifest string containing the marker text or a reordered
+  // payload. A payload that is not an object carrying a manifest
+  // object and a string updateUuid is a miss.
+  const manifestJson = extractRawJsonField(raw, "manifestJson");
+  const updateUuidField = extractRawJsonField(raw, "updateUuid");
+  if (
+    manifestJson === null ||
+    !manifestJson.startsWith("{") ||
+    updateUuidField === null
+  ) {
+    return null;
+  }
+  let updateUuid: unknown;
   try {
-    const parsed = jsonUnmarshal(utf8Bytes(raw)) as {
-      manifestJson?: unknown;
-      updateUuid?: unknown;
-    };
-    if (typeof parsed.updateUuid !== "string" || parsed.manifestJson === undefined) {
-      return null;
-    }
-    // Re-encode the raw manifest object through the same bytes the
-    // cache stored: slice it out of the payload instead of
-    // re-serializing, so signed bytes never drift.
-    const marker = '"manifestJson":';
-    const start = raw.indexOf(marker) + marker.length;
-    const end = raw.lastIndexOf(',"updateUuid":');
-    if (start < marker.length || end <= start) {
-      return null;
-    }
-    return new ManifestResponseEntry({
-      manifestJson: utf8Bytes(raw.slice(start, end)),
-      updateUuid: parsed.updateUuid,
-    });
+    updateUuid = jsonUnmarshal(utf8Bytes(updateUuidField));
   } catch {
     return null;
   }
+  if (typeof updateUuid !== "string") {
+    return null;
+  }
+  return new ManifestResponseEntry({
+    manifestJson: utf8Bytes(manifestJson),
+    updateUuid,
+  });
 }
 
 // ClientUpdateResolution is the per-device answer of

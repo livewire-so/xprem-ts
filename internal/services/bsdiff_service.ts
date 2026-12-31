@@ -20,7 +20,12 @@ import {
 } from "../auditlog/auditlog.ts";
 import { diff as bsdiffDiff } from "../bsdiff/bsdiff.ts";
 import { patch as bsdiffPatch } from "../bsdiff/bspatch.ts";
-import { bytesReader, closeBucketFile, readAllBytes } from "../bucket/bucket.ts";
+import {
+  bytesReader,
+  closeBucketFile,
+  readAllBytes,
+  requireReader,
+} from "../bucket/bucket.ts";
 import { sprintf } from "../gostd/fmt.ts";
 import { strconvParseInt } from "../gostd/strconv.ts";
 import { errorsIs, PortError } from "../types/errors.ts";
@@ -104,6 +109,37 @@ export const errAlreadyRunning = new PortError(
   "a job of this kind is already running for this scope",
   { code: "ErrAlreadyRunning" },
 );
+
+// isAlreadyRunning recognizes the uniqueness refusal wherever it
+// sits in the cause tree: this sentinel by identity (errorsIs
+// walks causes), and the jobs shard's own ErrAlreadyRunning
+// sentinel by code, since that shard defines its sentinel in its
+// own file and identity cannot match across the seam. The code
+// match is scoped to this one seam; everywhere else identity is
+// the check.
+export function isAlreadyRunning(err: unknown): boolean {
+  if (errorsIs(err, errAlreadyRunning)) {
+    return true;
+  }
+  const seen = new Set<unknown>();
+  const walk = (value: unknown): boolean => {
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return false;
+    }
+    seen.add(value);
+    if (value instanceof PortError) {
+      if (value.code === errAlreadyRunning.code) {
+        return true;
+      }
+      return value.causes.some(walk);
+    }
+    if (value instanceof Error && value.cause !== undefined) {
+      return walk(value.cause);
+    }
+    return false;
+  };
+  return walk(err);
+}
 
 export const queueBsDiff = "bsdiff";
 
@@ -323,7 +359,7 @@ export class BsDiffService {
     try {
       await this.jobsInternal.enqueue(ctx.signal, args);
     } catch (err) {
-      if (!errorsIs(err, errAlreadyRunning)) {
+      if (!isAlreadyRunning(err)) {
         const detail = err instanceof Error ? err.message : String(err);
         throw new PortError(
           sprintf(
@@ -450,10 +486,9 @@ export class BsDiffService {
     const maxSize = bundleDiffingMaxBundleSize();
     let data: Uint8Array;
     try {
-      data =
-        blob.reader === null
-          ? new Uint8Array(0)
-          : await readLimited(blob.reader, Number(maxSize + 1n));
+      // Null reader fails closed (wrapBlobError below): an empty
+      // bundle read would plan patches against bytes nobody read.
+      data = await readLimited(requireReader(blob), Number(maxSize + 1n));
     } catch (err) {
       throw wrapBlobError(hash, err);
     } finally {
@@ -768,8 +803,18 @@ export async function gzippedSize(data: Uint8Array): Promise<number> {
   const stream = new CompressionStream("gzip");
   const writer = stream.writable.getWriter();
   const reading = readAllBytes(stream.readable);
-  await writer.write(new Uint8Array(data));
-  await writer.close();
+  // Guard branch: if the write side fails first, the read side's
+  // rejection is still handled here instead of floating as an
+  // unhandled rejection; awaiting `reading` below still surfaces
+  // it on the success path.
+  void reading.catch(() => {});
+  try {
+    await writer.write(new Uint8Array(data));
+    await writer.close();
+  } catch (err) {
+    await reading.catch(() => undefined);
+    throw err;
+  }
   const compressed = await reading;
   return compressed.length;
 }

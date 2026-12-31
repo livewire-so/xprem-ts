@@ -27,9 +27,15 @@ import {
 } from "./cli_auth_service.ts";
 import {
   DashboardAuthService,
+  DashboardPrincipal,
+  errAuthUnavailable,
+  errRefreshTokenReuse,
+  errSessionRevoked,
   marshalSessionClaims,
   SessionClaims,
+  type RefreshTokenRepository,
 } from "./dashboard_auth_service.ts";
+import { RefreshToken } from "../repository/refresh_token_postgres.ts";
 import {
   backgroundContext,
   initServicesDeps,
@@ -456,4 +462,124 @@ test("bsdiff: rollback recompute refused", async () => {
 test("user shape sanity", () => {
   const user = new User({ id: "u1", email: "a@b.dev", isAdmin: true, enabled: true });
   assert.equal(user.email, "a@b.dev");
+});
+
+// --- refresh replay hardening ---
+
+function replayService(options: {
+  spentUserId: string;
+  deleteFamilyError?: unknown;
+  bumpError?: unknown;
+}): {
+  service: DashboardAuthService;
+  calls: { deletedFamily: string[]; bumped: string[] };
+} {
+  const calls = { deletedFamily: [] as string[], bumped: [] as string[] };
+  const refreshTokens = {
+    async getRefreshToken(): Promise<RefreshToken> {
+      return new RefreshToken({
+        id: "spent-1",
+        userId: options.spentUserId,
+        familyId: "family-1",
+        usedAt: 1n,
+        usedRecently: false,
+        replacedBy: "successor-1",
+      });
+    },
+    async deleteRefreshTokenFamily(
+      _ctx: AbortSignal,
+      familyId: string,
+    ): Promise<void> {
+      calls.deletedFamily.push(familyId);
+      if (options.deleteFamilyError !== undefined) {
+        throw options.deleteFamilyError;
+      }
+    },
+  } as unknown as RefreshTokenRepository;
+  const userRepo = {
+    async bumpUserSessionVersion(
+      _ctx: AbortSignal,
+      userId: string,
+    ): Promise<void> {
+      calls.bumped.push(userId);
+      if (options.bumpError !== undefined) {
+        throw options.bumpError;
+      }
+    },
+  } as unknown as UserRepository;
+  return {
+    service: new DashboardAuthService(userRepo, refreshTokens),
+    calls,
+  };
+}
+
+const replayPrincipal = new DashboardPrincipal({
+  userId: "u1",
+  email: "a@b.dev",
+});
+
+test("refresh replay: revocation failure surfaces, both attempted", async () => {
+  setupEnv({ JWT_SECRET: "test-secret" });
+  const { service, calls } = replayService({
+    spentUserId: "u1",
+    deleteFamilyError: new PortError("db down"),
+  });
+  await assert.rejects(
+    service.refreshAfterRefusedRotation(
+      backgroundContext(),
+      replayPrincipal,
+      "spent-1",
+    ),
+    (err: unknown) => errorsIs(err, errAuthUnavailable),
+  );
+  assert.deepEqual(calls.deletedFamily, ["family-1"]);
+  assert.deepEqual(calls.bumped, ["u1"]);
+});
+
+test("refresh replay: bump failure surfaces too", async () => {
+  setupEnv({ JWT_SECRET: "test-secret" });
+  const { service, calls } = replayService({
+    spentUserId: "u1",
+    bumpError: new PortError("db down"),
+  });
+  await assert.rejects(
+    service.refreshAfterRefusedRotation(
+      backgroundContext(),
+      replayPrincipal,
+      "spent-1",
+    ),
+    (err: unknown) => errorsIs(err, errAuthUnavailable),
+  );
+  assert.deepEqual(calls.deletedFamily, ["family-1"]);
+  assert.deepEqual(calls.bumped, ["u1"]);
+});
+
+test("refresh replay: success reports reuse after revoking", async () => {
+  setupEnv({ JWT_SECRET: "test-secret" });
+  const { service, calls } = replayService({ spentUserId: "u1" });
+  await assert.rejects(
+    service.refreshAfterRefusedRotation(
+      backgroundContext(),
+      replayPrincipal,
+      "spent-1",
+    ),
+    (err: unknown) => errorsIs(err, errRefreshTokenReuse),
+  );
+  assert.deepEqual(calls.deletedFamily, ["family-1"]);
+  assert.deepEqual(calls.bumped, ["u1"]);
+});
+
+test("refresh replay: ledger row of another account is refused untouched", async () => {
+  setupEnv({ JWT_SECRET: "test-secret" });
+  const { service, calls } = replayService({ spentUserId: "someone-else" });
+  await assert.rejects(
+    service.refreshAfterRefusedRotation(
+      backgroundContext(),
+      replayPrincipal,
+      "spent-1",
+    ),
+    (err: unknown) => errorsIs(err, errSessionRevoked),
+  );
+  assert.deepEqual(calls.deletedFamily, []);
+  assert.deepEqual(calls.bumped, []);
 });

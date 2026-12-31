@@ -1,6 +1,6 @@
 // Port of internal/services/patch_cache.go.
 
-import { closeBucketFile, readAllBytes } from "../bucket/bucket.ts";
+import { closeBucketFile, readAllBytes, requireReader } from "../bucket/bucket.ts";
 import { key as cacheKeyJoin } from "../cache/cache.ts";
 import {
   detachedWithTimeout,
@@ -99,10 +99,9 @@ export class PatchCache {
       return null;
     }
     try {
-      if (patch.reader === null) {
-        return new Uint8Array(0);
-      }
-      return await readAllBytes(patch.reader);
+      // A stored patch with no reader is corrupt, not empty:
+      // fail closed instead of caching/serving zero bytes.
+      return await readAllBytes(requireReader(patch));
     } finally {
       await closeBucketFile(patch);
     }

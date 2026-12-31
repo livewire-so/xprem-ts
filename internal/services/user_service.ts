@@ -11,7 +11,6 @@ import {
   actorUser,
   Event,
   outcomeSuccess,
-  recordEvent,
   type Action,
   type RecordFunc,
 } from "../auditlog/auditlog.ts";
@@ -27,7 +26,7 @@ import {
   User,
 } from "../repository/user_postgres.ts";
 import { errorsIs, PortError } from "../types/errors.ts";
-import { recordManagementEvent } from "./audit_events.ts";
+import { recordAuditEvent, recordManagementEvent } from "./audit_events.ts";
 import { newUuidString, type ServiceContext } from "./request_context.ts";
 
 // UserRepository is the users table. It has no bucket implementation:
@@ -346,9 +345,9 @@ export class UserService {
     // statement.
     await repo.updateUserPassword(ctx.signal, userId, passwordHash);
     if (this.onAuditEventInternal !== null) {
-      recordEvent(
-        this.onAuditEventInternal,
+      recordAuditEvent(
         ctx,
+        this.onAuditEventInternal,
         new Event({
           actorType: actorUser,
           actorId: user.id,
@@ -418,35 +417,109 @@ async function readTarget(
   }
 }
 
-// isBareEmailAddress is Go's mail.ParseAddress plus the addr equality
-// check, for the bare addr-spec form: exactly one @, a non-empty
-// local part without spaces or specials that would need quoting, and
-// a dotted domain of labels. Display-name and route forms fail the
-// equality check in Go and fail here.
+// isBareEmailAddress is Go's mail.ParseAddress plus the addr
+// equality check, for the bare addr-spec form: a dot-atom or
+// quoted-string local part, one @, and a dot-atom domain (a single
+// label like localhost included) or an address literal
+// ([127.0.0.1]). Display-name, route, comment and whitespace forms
+// fail the equality check in Go and fail here.
 export function isBareEmailAddress(email: string): boolean {
-  if (email === "" || /[\s<>()[\]\\,;:"']/.test(email)) {
-    return false;
-  }
-  const at = email.lastIndexOf("@");
-  if (at <= 0 || at === email.length - 1) {
-    return false;
-  }
-  const local = email.slice(0, at);
-  const domain = email.slice(at + 1);
-  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) {
-    return false;
-  }
-  if (!/^[A-Za-z0-9.!#$%&'*+\-/=?^_`{|}~]+$/.test(local)) {
-    return false;
-  }
-  const labels = domain.split(".");
-  if (labels.length < 2) {
-    return false;
-  }
-  for (const label of labels) {
-    if (!/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label)) {
-      return false;
+  // atext: the atom characters of RFC 5322 as Go's net/mail scans
+  // them (apostrophe included, so o'brien@… is a valid local part).
+  const isAtext = (ch: string): boolean =>
+    /[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]/.test(ch) || ch > "\u007f";
+  const isDotAtom = (value: string): boolean => {
+    if (value === "") return false;
+    for (const atom of value.split(".")) {
+      if (atom === "") return false;
+      for (const ch of atom) {
+        if (!isAtext(ch)) return false;
+      }
     }
+    return true;
+  };
+  let local: string;
+  let rest: string;
+  if (email.startsWith('"')) {
+    // Quoted-string local part: qtext (printable ASCII except the
+    // quote and backslash, space included) and quoted pairs.
+    let i = 1;
+    let closed = false;
+    while (i < email.length) {
+      const ch = email[i];
+      if (ch === '"') {
+        closed = true;
+        i++;
+        break;
+      }
+      if (ch === "\\") {
+        const next = email[i + 1];
+        if (next === undefined || next < " " || next === "\u007f") return false;
+        i += 2;
+        continue;
+      }
+      if (ch < " " || ch === "\u007f") return false;
+      i++;
+    }
+    if (!closed) return false;
+    local = email.slice(0, i);
+    rest = email.slice(i);
+  } else {
+    const at = email.indexOf("@");
+    if (at < 0) return false;
+    local = email.slice(0, at);
+    rest = email.slice(at);
+    if (!isDotAtom(local)) return false;
   }
-  return true;
+  if (local === "" || !rest.startsWith("@")) return false;
+  const domain = rest.slice(1);
+  if (domain.startsWith("[")) {
+    // Address literal: Go's net/mail only accepts an IP literal
+    // here (net.ParseIP inside the brackets), not arbitrary dtext.
+    if (!domain.endsWith("]") || domain.length < 3) return false;
+    return isIpLiteral(domain.slice(1, -1));
+  }
+  return isDotAtom(domain);
+}
+
+// isIpLiteral is net.ParseIP acceptance for the address-literal
+// domain: dotted-quad IPv4 (no leading zeros) or IPv6 with at most
+// one :: compression and an optional embedded IPv4 tail. Zones
+// (%eth0) are ParseAddr's, not ParseIP's, and stay rejected.
+function isIpLiteral(value: string): boolean {
+  const isIpv4 = (v: string): boolean => {
+    const parts = v.split(".");
+    if (parts.length !== 4) return false;
+    return parts.every(
+      (part) =>
+        /^[0-9]+$/.test(part) &&
+        (part === "0" || !part.startsWith("0")) &&
+        Number(part) <= 255,
+    );
+  };
+  if (!value.includes(":")) {
+    return isIpv4(value);
+  }
+  let rest = value;
+  let embeddedV4 = false;
+  const lastColon = rest.lastIndexOf(":");
+  const tail = rest.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    if (!isIpv4(tail)) return false;
+    embeddedV4 = true;
+    rest = rest.slice(0, lastColon + 1) + "0";
+  }
+  const halves = rest.split("::");
+  if (halves.length > 2) return false;
+  const groups = (half: string): string[] =>
+    half === "" ? [] : half.split(":");
+  const isGroup = (g: string): boolean => /^[0-9A-Fa-f]{1,4}$/.test(g);
+  if (halves.length === 1) {
+    const all = groups(halves[0]);
+    return all.length === (embeddedV4 ? 7 : 8) && all.every(isGroup);
+  }
+  const head = groups(halves[0]);
+  const tailGroups = groups(halves[1]);
+  const total = head.length + tailGroups.length + (embeddedV4 ? 1 : 0);
+  return total < 8 && head.every(isGroup) && tailGroups.every(isGroup);
 }
