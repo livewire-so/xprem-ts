@@ -359,6 +359,10 @@ export class Addr {
     return this.compare(other) < 0;
   }
 
+  toString(): string {
+    return this.string();
+  }
+
   string(): string {
     if (this.kind === "invalid") return "invalid IP";
     if (this.kind === "4") return [...this.bytes].join(".");
@@ -556,6 +560,10 @@ export class Prefix {
     const a = new Prefix({ addr: this.addrValue, bits: n }).masked();
     const b = new Prefix({ addr: other.addrValue, bits: n }).masked();
     return a.addrValue.compare(b.addrValue) === 0;
+  }
+
+  toString(): string {
+    return this.string();
   }
 
   string(): string {

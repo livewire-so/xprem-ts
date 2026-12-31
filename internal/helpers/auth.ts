@@ -5,7 +5,7 @@
 // Auth { token: string | null, sessionSecret: string | null } from
 // types - and loading evidence is deferred to the integration stage,
 // where any signature drift is reconciled there, not guessed here.
-import { base, separator } from "../gostd/path_filepath.ts";
+import { filepathBase as base, filepathSeparator as separator } from "../gostd/path_filepath.ts";
 import { stringFromUtf8, trimSpace, utf8Bytes } from "../gostd/strings.ts";
 import type { Auth } from "../types/types.ts";
 
