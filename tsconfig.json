@@ -41,6 +41,9 @@
     "internal/bucket/**/*.ts",
     "internal/update/**/*.ts",
     "internal/assets/**/*.ts",
-    "internal/keyStore/**/*.ts"
+    "internal/keyStore/**/*.ts",
+    "internal/bsdiff/**/*.ts",
+    "internal/bucketmigration/**/*.ts",
+    "internal/bucketmigrations/**/*.ts"
   ]
 }

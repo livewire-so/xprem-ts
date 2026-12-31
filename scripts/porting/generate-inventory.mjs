@@ -112,6 +112,9 @@ const TS_ONLY = [
   "internal/types/update_feed_cursor.marshal.ts",
   "config/apps.marshal.ts",
   "config/apps.marshal.test.ts",
+  "internal/bsdiff/bzip2.test.ts",
+  "internal/bucketmigration/bucketmigration.test.ts",
+  "internal/bucketmigrations/migrations.test.ts",
 ];
 
 function tsOnlyNotes(path) {
