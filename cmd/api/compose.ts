@@ -99,7 +99,12 @@ import { newPostgresUpdateRepository } from "../../internal/repository/update_po
 import { newPostgresUserRepository } from "../../internal/repository/user_postgres.ts";
 import { newRouter, scopeFromEntryContext } from "../../internal/router/router.ts";
 import type { DashboardAssetsDeps } from "../../internal/router/routes_dashboard_assets.ts";
-import { initDependencies, type InitDependenciesDeps } from "../../internal/router/wire.ts";
+import {
+  communityApiKeyAccessPolicy,
+  initDependencies,
+  statelessApiKeyAccessPolicy,
+  type InitDependenciesDeps,
+} from "../../internal/router/wire.ts";
 import { initServicesDeps } from "../../internal/services/request_context.ts";
 import { systemClock, type Clock } from "../../internal/types/clock.ts";
 import { PortError } from "../../internal/types/errors.ts";
@@ -430,7 +435,46 @@ async function compose(
       cache,
       jobsClient,
       dashboardAssets: deps.dashboardAssets,
+      // F-1 explicit operator decision, logged below: community
+      // policy. A keyed credential is allowed only when the
+      // database proves no restriction rows exist for the key --
+      // api_keys.allowed_ips (20260718000000) unset/empty and no
+      // api_key_branch_rules rows (20260729120000); branches.protected
+      // no longer authorizes keys (that migration narrowed it to a
+      // delete guard), so it is not part of the proof. Zero rows
+      // (unknown or revoked key) and any lookup failure refuse.
+      // The read is the existing generated enforcement query; no
+      // SQL is added or changed. App binding is already proven:
+      // authentication resolved this key for the route's app and
+      // access_cli.ts re-checks it before the policy runs.
+      apiKeyAccessPolicy: communityApiKeyAccessPolicy(
+        async (scope, req) => {
+          const rows = await engine.queries.getApiKeyAccess(
+            scope.signal,
+            req.apiKeyId,
+          );
+          if (rows.length === 0) {
+            return false;
+          }
+          return rows.every(
+            (row) =>
+              (row.allowedIps === null || row.allowedIps.length === 0) &&
+              row.pattern === null,
+          );
+        },
+      ),
+      // No appVisibility/visibleApps seam in DB mode: the RBAC stub
+      // stays fail-closed for dashboard principals (F-2). A shared
+      // database may be multi-tenant, and this build cannot prove
+      // per-app membership, so AnyViewer routes refuse dashboard
+      // sessions here rather than vouching for every app.
     };
+    logger.printf(
+      "🔐 [ACCESS] API-key policy: community -- a keyed credential is allowed only when no restriction rows exist for the key; restricted keys and lookup failures are refused.",
+    );
+    logger.printf(
+      "🔐 [ACCESS] Dashboard app visibility: fail-closed in DB mode (no single-tenant assertion); permission-gated dashboard actions are unavailable in community mode.",
+    );
   } else {
     logger.printf("⚙️  [STATELESS] Initializing Stateless Mode (Flat-Env Mode)...");
     try {
@@ -468,12 +512,28 @@ async function compose(
       dashboardAssets: deps.dashboardAssets,
       // Single-tenant composition: the configured app(s) are the
       // visibility evidence the fail-closed RBAC stub requires.
+      // This is the explicit single-tenancy assertion F-2 requires;
+      // the startup warning below names it so it is never silent.
       appVisibility: async (_scope, appId) => listAppIds().includes(appId),
       visibleApps: async () => ({
         restricted: true,
         visible: new Map(listAppIds().map((id) => [id, true])),
       }),
+      // F-1 stateless arm: no database, so no restriction rows can
+      // exist; the flat-env app configuration is the whole policy
+      // surface and authentication is already scoped to one
+      // configured app. The policy still refuses any app outside
+      // the configured set (see statelessApiKeyAccessPolicy).
+      apiKeyAccessPolicy: statelessApiKeyAccessPolicy((appId) =>
+        listAppIds().includes(appId),
+      ),
     };
+    logger.printf(
+      "⚠️  [ACCESS] Single-tenant assertion: stateless mode vouches dashboard app visibility for the configured app(s) to any signed-in account. This asserts the deployment serves only its configured app(s); never point it at a shared multi-tenant database. Permission-gated dashboard actions stay refused in community mode.",
+    );
+    logger.printf(
+      "🔐 [ACCESS] API-key policy: stateless -- no restriction rows exist without a database; credentials are scoped to the configured app(s).",
+    );
   }
 
   if (telemetryEnabled && instanceId !== "") {

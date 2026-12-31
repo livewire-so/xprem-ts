@@ -7,17 +7,18 @@ composition root, so the harnesses survive `cmd/api` wiring changes.
 Exit codes everywhere: `0` pass, `1` failures, `2` NOT RUN (missing
 configuration; never a pass).
 
-CI: `.github/workflows/conformance.yml`. The seeded gates need the
-composition root to reach `/ready` 200; until that wiring lands they
-fail at the readiness check with the server log attached. All other
-gates are independent of it.
+CI: `.github/workflows/conformance.yml`. The composition root is
+wired (G-22): `--expect boot` boots Node/Bun stateless to `/ready`
+200 and holds the edge entries in the never-ready boot shape (no
+platform bindings locally). The seeded gates additionally need
+Postgres + the seed tool.
 
 ## The harnesses
 
 | File | Gate | Needs |
 |---|---|---|
 | `suite.mjs` | Runtime-neutral black-box suite: boot probe shape, or ready probes + frozen judge black-box sequence (`--blackbox`, absolute protocol/invariant assertions on one target) + publish → manifest → rollback → republish flow (`--flow`) | a base URL |
-| `runtime.mjs` | Boots one entry under its runtime/emulator and runs the suite: Node, Bun, Workers (`wrangler dev --local`, pinned), Vercel (handler shim; `--vercel-mode dev` for the real CLI), Deno (`Deno.serve` entry). `--expect ready` seeds an owned DB for Node/Bun | seeded mode: `CONFORMANCE_PG_ADMIN_URL`, `CONFORMANCE_SEED_BIN` |
+| `runtime.mjs` | Boots one entry under its runtime/emulator and runs the suite: Node, Bun, Workers (`wrangler dev --local`, pinned), Vercel (handler shim; `--vercel-mode dev` for the real CLI), Deno (`Deno.serve` entry). `--expect boot`: Node/Bun stateless to `/ready` 200, edge entries hold the boot shape. `--expect ready` seeds an owned DB for Node/Bun | seeded mode: `CONFORMANCE_PG_ADMIN_URL`, `CONFORMANCE_SEED_BIN` |
 | `eoas-e2e.mjs` | `apps/eoas` unmodified (doctor + rollback + wrong-token negative) against the TS server. Complements `test-eoas`, which only unit-tests the CLI | same seeded env, or `--base` |
 | `mixed.mjs` | Go + TS on one Postgres DB/bucket: Go publish → TS joins, reads, publishes, rolls back → TS stops, Go returns with **no restore** and reads/republishes TS-written data | seeded env + `CONFORMANCE_GO_BIN` (prebuilt oracle) |
 | `periodic.ts` | Periodic single-fire (D-10): two TS processes, same periodic job, real Postgres unique index, two buckets, exactly one execution each | `CONFORMANCE_PG_ADMIN_URL` |

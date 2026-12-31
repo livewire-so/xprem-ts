@@ -37,6 +37,23 @@ gate 1 (`stage6.md`).
   the app/key and refuses if any do. Never a bare allow-all. Cover
   with the D-17 fail-closed differential fixtures (restricted key,
   Go-written rows).
+- **Status: closed (stage-6 integration, option (b)).** The
+  composition root (`cmd/api/compose.ts`) injects
+  `communityApiKeyAccessPolicy` (`internal/router/wire.ts`) in DB
+  mode: allowance requires the existing generated enforcement read
+  (`getApiKeyAccess`) to prove no restriction rows for the key —
+  `api_keys.allowed_ips` unset/empty and no `api_key_branch_rules`
+  rows; restriction rows, an unknown/revoked key (zero rows), and
+  lookup failure all refuse with `errCliAccessDenied`. Stateless
+  mode injects `statelessApiKeyAccessPolicy` (no database, so no
+  restriction rows can exist; scoped to the configured apps). The
+  choice is boot-logged in both modes; the wire default remains
+  `failClosedApiKeyAccess` when a root injects nothing. Tests:
+  `internal/router/wire.test.ts` (no-rows allow, rows refuse,
+  lookup-failure refuse, stateless scope, fail-closed default).
+  Remaining: D-17 differential fixtures against Go-written
+  restriction rows are part of the seeded CI conformance gate, not
+  yet evidenced.
 
 ### F-2 (medium) RBAC stub app-visibility depends on an injected seam
 
@@ -54,6 +71,13 @@ gate 1 (`stage6.md`).
   everyone is final clean-room behavior (D-17) — operator docs must
   say which dashboard actions are unavailable in community mode so
   nobody "fixes" it by widening the seam.
+- **Status: closed (stage-6 integration).** The seam is injected
+  only in stateless mode, where the configured app list is the
+  single-tenancy assertion, and boot now logs that assertion as a
+  warning naming the shared-database prohibition. DB mode injects
+  no seam: dashboard app visibility stays fail-closed.
+  Permission-gated routes still refuse everyone (D-17 final);
+  `stage6-hosting.md` §7 lists the unavailable dashboard actions.
 
 ### F-3 (low) `/metrics` unauthenticated when enabled
 
@@ -181,8 +205,9 @@ gate 1 (`stage6.md`).
 
 ## Not covered by this review
 
-- Composition root wiring itself (does not exist yet — gate 1);
-  F-1/F-2 are its acceptance criteria.
+- Composition root wiring itself was out of scope at review time
+  (gate 1); F-1/F-2 were its acceptance criteria and are closed
+  above. The wired root has not had a fresh adversarial pass.
 - Live-cloud credential handling (SigV4/GCS/Azure signing) beyond
   code reading; needs gate-7 live runs.
 - Dashboard SPA (MIT frontend) XSS surface; server-side headers

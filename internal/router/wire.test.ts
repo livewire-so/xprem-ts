@@ -1,11 +1,39 @@
 // Wire hardening tests: GeoIP detection spellings, explicit-null
-// geoMiddleware, and missing-part refusal.
+// geoMiddleware, missing-part refusal, and the F-1 API-key access
+// policies (community proof-of-no-restrictions, stateless scope,
+// fail-closed default).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mustParseAddr } from "../gostd/net_netip.ts";
 import { newRequestScope } from "../middleware/http.ts";
+import { errCliAccessDenied } from "../services/cli_auth_service.ts";
+import { errorsIs } from "../types/errors.ts";
+import { actionPublish, type CliRequest } from "./access_app.ts";
 import { makeContainer, setupConfig } from "./test_helpers.ts";
-import { geoConfigured, initDependencies } from "./wire.ts";
+import {
+  communityApiKeyAccessPolicy,
+  failClosedApiKeyAccess,
+  geoConfigured,
+  initDependencies,
+  statelessApiKeyAccessPolicy,
+} from "./wire.ts";
+
+function cliRequest(appId = "app-1"): CliRequest {
+  return {
+    appId,
+    apiKeyId: 42n,
+    branch: "production",
+    action: actionPublish,
+    clientIp: mustParseAddr("203.0.113.7"),
+  };
+}
+
+async function assertDenied(promise: Promise<void>): Promise<void> {
+  await assert.rejects(promise, (err: unknown) =>
+    errorsIs(err, errCliAccessDenied),
+  );
+}
 
 test("geo detection is conservative about spellings", () => {
   const env = (values: Record<string, string>) => (key: string) =>
@@ -84,4 +112,41 @@ test("initDependencies constructs the real handler graph", () => {
   assert.equal(typeof container.uploadHandler.requestUploadUrlHandler, "function");
   assert.equal(container.userRepo, null);
   assert.equal(container.mcpHandler, null);
+});
+
+test("community policy allows only on proof of no restriction rows", async () => {
+  const scope = newRequestScope();
+  const seen: bigint[] = [];
+  const policy = communityApiKeyAccessPolicy(async (_scope, req) => {
+    seen.push(req.apiKeyId);
+    return true;
+  });
+  await policy.authorize(scope, cliRequest());
+  assert.deepEqual(seen, [42n]);
+});
+
+test("community policy refuses when restriction rows exist", async () => {
+  const policy = communityApiKeyAccessPolicy(async () => false);
+  await assertDenied(policy.authorize(newRequestScope(), cliRequest()));
+});
+
+test("community policy refuses when the restriction lookup fails", async () => {
+  const policy = communityApiKeyAccessPolicy(async () => {
+    throw new Error("database unreachable");
+  });
+  await assertDenied(policy.authorize(newRequestScope(), cliRequest()));
+});
+
+test("stateless policy allows configured apps and refuses others", async () => {
+  const policy = statelessApiKeyAccessPolicy((appId) => appId === "app-1");
+  await policy.authorize(newRequestScope(), cliRequest("app-1"));
+  await assertDenied(
+    policy.authorize(newRequestScope(), cliRequest("other-app")),
+  );
+});
+
+test("default API-key policy stays fail-closed", async () => {
+  await assertDenied(
+    failClosedApiKeyAccess.authorize(newRequestScope(), cliRequest()),
+  );
 });

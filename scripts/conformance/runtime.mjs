@@ -8,6 +8,14 @@
 //   node scripts/conformance/runtime.mjs --runtime vercel  --expect boot
 //   node scripts/conformance/runtime.mjs --runtime deno    --expect boot
 //
+// --expect boot is the unseeded local gate. Since the composition
+// root landed (G-22), Node/Bun boot stateless against a throwaway
+// local bucket and must reach /ready 200 (suite ready checks only,
+// no seeded black-box/flow); the edge entries have no platform
+// bindings locally, so they must hold the never-ready boot shape
+// (/hc 200, everything else the 503 boot body) instead of crashing
+// or serving traffic.
+//
 // --expect ready (Node/Bun) seeds an owned Postgres database via the
 // judge seed tool and runs the ready suite with the frozen black-box
 // sequence and the publish flow. It needs:
@@ -35,6 +43,7 @@
 // CONFORMANCE_WRANGLER_CMD, CONFORMANCE_VERCEL_CMD,
 // CONFORMANCE_DENO_CMD (space-separated, no shell quoting).
 
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -88,7 +97,31 @@ async function runSuite(base, mode, extra = []) {
 async function bootAdapter(runtime, args, workDir) {
   const port = runtime === "deno" ? 8000 : await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env = serverEnv({ PORT: String(port) });
+  // Process runtimes get a complete stateless configuration (flat-env
+  // app + environment signing keys + throwaway local bucket) so the
+  // wired composition root can finish; edge entries deliberately get
+  // none, which is what holds them in the boot shape.
+  const statelessReady = runtime === "node" || runtime === "bun";
+  let env = serverEnv({ PORT: String(port) });
+  if (statelessReady) {
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const b64 = (pem) => Buffer.from(pem).toString("base64");
+    env = serverEnv({
+      PORT: String(port),
+      LOCAL_BUCKET_BASE_PATH: join(workDir, "bucket"),
+      EXPO_APP_ID: "conformance-app",
+      EXPO_ACCESS_TOKEN: "conformance-token",
+      KEYS_STORAGE_TYPE: "environment",
+      PUBLIC_EXPO_KEY_B64: b64(
+        publicKey.export({ type: "spki", format: "pem" }),
+      ),
+      PRIVATE_EXPO_KEY_B64: b64(
+        privateKey.export({ type: "pkcs8", format: "pem" }),
+      ),
+    });
+  }
   let command;
   let cwd = repoRoot;
   let rawTarget = false;
@@ -205,6 +238,16 @@ async function bootAdapter(runtime, args, workDir) {
         `runtime[${runtime}]: /hc never answered 200 (last ${hc}); log tail:\n${managed.logTail()}`,
       );
       return 1;
+    }
+    if (statelessReady) {
+      const ready = await waitForStatus(managed, base, "/ready", 200, 120_000);
+      if (ready !== 200) {
+        console.log(
+          `runtime[${runtime}]: /ready never answered 200 (last ${ready}); log tail:\n${managed.logTail()}`,
+        );
+        return 1;
+      }
+      return await runSuite(base, "ready");
     }
     return await runSuite(base, "boot", rawTarget ? ["--raw-target"] : []);
   } finally {

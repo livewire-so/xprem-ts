@@ -181,6 +181,7 @@ import {
   FailClosedRbacService,
   type AppVisibilitySeam,
   type CliAccessPolicy,
+  type CliRequest,
   type RbacService,
 } from "./access_app.ts";
 import type { BranchListHandler } from "../handlers/branch_list_handler.ts";
@@ -346,7 +347,8 @@ function notSupportedGroup<T extends object>(
 
 // Fail-closed API-key access policy: a keyed credential cannot be judged
 // without the restrictions engine, so it is refused (403 with the reason),
-// not waved through.
+// not waved through. This stays the default when the composition root
+// injects no policy (stage6-security-review.md F-1, option (a)).
 export const failClosedApiKeyAccess: CliAccessPolicy = {
   async authorize(): Promise<void> {
     throw new PortError(
@@ -355,6 +357,73 @@ export const failClosedApiKeyAccess: CliAccessPolicy = {
     );
   },
 };
+
+// ApiKeyRestrictionProbe is the composition root's evidence read for the
+// community policy below. It resolves true only when the backing store
+// proves no restriction rows exist for the key (no IP allow-list, no
+// branch rules); it resolves false when restriction rows exist or the
+// key itself cannot be found live, and it throws when the lookup
+// itself fails. The app binding needs no re-proof here: the credential
+// was authenticated for req.appId and access_cli.ts re-checks it
+// against the route before the policy runs.
+export type ApiKeyRestrictionProbe = (
+  scope: RequestScope,
+  req: CliRequest,
+) => Promise<boolean>;
+
+// Community API-key access policy (F-1, option (b)): Go community mode
+// allows an authenticated API key unrestricted, but this build cannot
+// evaluate ee restriction rows, so allowance is conditioned on proof
+// that none exist for this key. Restriction rows present, an unknown
+// or revoked key, and a failed lookup all refuse -- never a bare
+// allow-all, and never fail-open on a database outage.
+export function communityApiKeyAccessPolicy(
+  probe: ApiKeyRestrictionProbe,
+): CliAccessPolicy {
+  return {
+    async authorize(scope: RequestScope, req: CliRequest): Promise<void> {
+      let unrestricted: boolean;
+      try {
+        unrestricted = await probe(scope, req);
+      } catch (err) {
+        throw new PortError(
+          "access denied: API key restrictions could not be verified",
+          { causes: [errCliAccessDenied, err] },
+        );
+      }
+      if (!unrestricted) {
+        throw new PortError(
+          "access denied: this API key carries access restrictions this deployment cannot enforce",
+          { causes: [errCliAccessDenied] },
+        );
+      }
+    },
+  };
+}
+
+// Stateless API-key access policy: stateless mode has no database and
+// therefore no restriction rows to enforce -- the flat-env app
+// configuration is the whole policy surface, and authentication is
+// already scoped to one configured app (access_cli.ts skips the
+// policy entirely for the stateless keyId 0 credential). This policy
+// exists so the composition choice is explicit and logged rather
+// than an absent default: it allows exactly the configured apps and
+// refuses anything else, so a keyed credential shape reaching it by
+// some future path still cannot cross into an unconfigured app.
+export function statelessApiKeyAccessPolicy(
+  isConfiguredApp: (appId: string) => boolean,
+): CliAccessPolicy {
+  return {
+    async authorize(_scope: RequestScope, req: CliRequest): Promise<void> {
+      if (!isConfiguredApp(req.appId)) {
+        throw new PortError(
+          "access denied: this credential is not valid for this app",
+          { causes: [errCliAccessDenied] },
+        );
+      }
+    },
+  };
+}
 
 // geoConfigured reports whether the operator configured GeoIP in any
 // spelling. Detection is conservative on purpose: TRUST_GEOIP_HEADERS
@@ -463,6 +532,14 @@ export interface InitDependenciesDeps {
   // principals (FailClosedRbacService). The composition root must
   // make this choice explicitly; there is no permissive default.
   appVisibility?: AppVisibilitySeam;
+  // Composition choice point for the API-key access policy
+  // (stage6-security-review.md F-1): the composition root injects
+  // the community policy (allow only on proof that no restriction
+  // rows exist for the key) in DB mode, or the stateless policy in
+  // flat-env mode, and logs the choice at boot. The default is
+  // failClosedApiKeyAccess -- a root that makes no choice refuses
+  // every keyed credential rather than waving it through.
+  apiKeyAccessPolicy?: CliAccessPolicy;
   // The dashboard app-list visibility filter (Go's
   // rbacService.VisibleAppsForPrincipal). Null (the default) fails
   // closed: the app listing and settings 500 rather than serving
@@ -669,7 +746,7 @@ export function initDependencies(
       notSupportedGroup<BranchProtectionHandler>("Branch protection", [
         "setBranchProtectionHandler",
       ]),
-    apiKeyAccessService: failClosedApiKeyAccess,
+    apiKeyAccessService: deps.apiKeyAccessPolicy ?? failClosedApiKeyAccess,
     appHandler: newAppHandler(appService, deps.visibleApps ?? null),
     appRepo: deps.appRepo,
     expoImportHandler: newExpoImportHandler(expoImportService),

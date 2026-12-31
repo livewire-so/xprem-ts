@@ -163,3 +163,32 @@ namespace, byte-exact signature comparison, diff report with
 mismatch classification. Writes excluded or sandboxed. Exit: zero
 unexplained diffs over an agreed window (minimum one full publish +
 rollback cycle in the source data).
+
+## 7. Community-mode dashboard limits (security review F-2)
+
+Final clean-room behavior (D-17), not a defect to widen around:
+permission-gated routes refuse every dashboard principal, admins
+included, because this build cannot judge ee role grants. In
+community mode the dashboard therefore cannot:
+
+- create or delete branches or channels, edit channel→branch
+  mapping or branch surfing, or toggle branch protection;
+- start, adjust, or end channel rollouts; set update rollout
+  percentages; roll back or republish from the dashboard;
+- create or revoke API keys, or read/write per-key access rules
+  (IP allow-list, branch rules) — the access-rules surface answers
+  501;
+- delete or rename an app, change its git URL, or download its
+  certificate;
+- use roles/permissions administration, audit log, licensing,
+  SSO, device identity, or Observe surfaces (501 not-supported).
+
+What still works: CLI/API-key flows (publish, rollback, republish
+via eoas) under the F-1 community policy — a key carrying
+restriction rows is refused, so restricted keys must be replaced
+with unrestricted ones or the deployment needs the ee build;
+admin-only signing-key add/retire; read-only AnyViewer dashboard
+views in stateless mode (single-tenant assertion, boot-logged).
+In DB mode there is no visibility seam, so AnyViewer dashboard
+views refuse dashboard sessions too (fail-closed); do not add a
+seam against a shared multi-tenant database.
