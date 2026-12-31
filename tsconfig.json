@@ -54,6 +54,7 @@
     "internal/expoimport/**/*.ts",
     "internal/router/**/*.ts",
     "internal/middleware/**/*.ts",
-    "internal/ratelimit/**/*.ts"
+    "internal/ratelimit/**/*.ts",
+    "internal/mcptools/**/*.ts"
   ]
 }

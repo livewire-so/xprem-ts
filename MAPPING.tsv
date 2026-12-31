@@ -861,22 +861,22 @@ internal/keyStore/keyStore_test.go	internal/keyStore/keyStore.test.ts	pending	mi
 internal/keyStore/signing_keys.go	internal/keyStore/signing_keys.ts	ported	mit	D3	async AbortSignal; fail-closed store resolution; hash-verified promote/sourcemap/blob put hardening divergences; JWT empty-subject fail-closed; assets tuple return; MIME snapshot table; master-key prevalidation	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 T4 bucket/update/assets/keyStore; dual review + fixes 6cb025d; in-tree tests 61/61 after types/objectstore/providers landed
 internal/mcp/handler.go	internal/mcp/handler.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
 internal/mcp/service.go	internal/mcp/service.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 V3 oauth/jobs/mcp/expoimport pending local seams; dual review fixes 23559f1
-internal/mcptools/get_apps.go	internal/mcptools/get_apps.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_apps.go	internal/mcptools/get_apps.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
 internal/mcptools/get_apps_test.go	internal/mcptools/get_apps.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/mcptools/get_branches.go	internal/mcptools/get_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_certificate.go	internal/mcptools/get_certificate.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_channels.go	internal/mcptools/get_channels.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_server_config.go	internal/mcptools/get_server_config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_update_patches.go	internal/mcptools/get_update_patches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_update_rollout.go	internal/mcptools/get_update_rollout.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/get_updates.go	internal/mcptools/get_updates.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/manage_branches.go	internal/mcptools/manage_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/manage_channels.go	internal/mcptools/manage_channels.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/principal.go	internal/mcptools/principal.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/publish_updates.go	internal/mcptools/publish_updates.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/mcptools/register.go	internal/mcptools/register.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/get_branches.go	internal/mcptools/get_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/get_certificate.go	internal/mcptools/get_certificate.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/get_channels.go	internal/mcptools/get_channels.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/get_server_config.go	internal/mcptools/get_server_config.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/get_update_patches.go	internal/mcptools/get_update_patches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/get_update_rollout.go	internal/mcptools/get_update_rollout.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/get_updates.go	internal/mcptools/get_updates.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/manage_branches.go	internal/mcptools/manage_branches.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/manage_channels.go	internal/mcptools/manage_channels.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/principal.go	internal/mcptools/principal.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/publish_updates.go	internal/mcptools/publish_updates.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
+internal/mcptools/register.go	internal/mcptools/register.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
 internal/mcptools/tools_test.go	internal/mcptools/tools.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/mcptools/whoami.go	internal/mcptools/whoami.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/mcptools/whoami.go	internal/mcptools/whoami.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	stage-5 W2 mcptools pending seam closure; dual review fixes b3e7928; SDK wire byte order
 internal/mcptools/whoami_test.go	internal/mcptools/whoami.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/mcptools/write_tools_test.go	internal/mcptools/write_tools.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/metrics/metrics.go	internal/metrics/metrics.ts	ported	mit	D2	go_*/process_*/promhttp families absent; zstd/protobuf/OpenMetrics not negotiated	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6; exposition byte-matched to client_golang
