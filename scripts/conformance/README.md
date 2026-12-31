@@ -20,6 +20,12 @@ Postgres + the seed tool.
 | `suite.mjs` | Runtime-neutral black-box suite: boot probe shape, or ready probes + frozen judge black-box sequence (`--blackbox`, absolute protocol/invariant assertions on one target) + publish → manifest → rollback → republish flow (`--flow`) | a base URL |
 | `runtime.mjs` | Boots one entry under its runtime/emulator and runs the suite: Node, Bun, Workers (`wrangler dev --local`, pinned), Vercel (handler shim; `--vercel-mode dev` for the real CLI), Deno (`Deno.serve` entry). `--expect boot`: Node/Bun stateless to `/ready` 200, edge entries hold the boot shape. `--expect ready` seeds an owned DB for Node/Bun | seeded mode: `CONFORMANCE_PG_ADMIN_URL`, `CONFORMANCE_SEED_BIN` |
 | `eoas-e2e.mjs` | `apps/eoas` unmodified (doctor + rollback + wrong-token negative) against the TS server. Complements `test-eoas`, which only unit-tests the CLI | same seeded env, or `--base` |
+| `eoas-publish.mjs` | eoas publish + republish unmodified with a real Expo export fixture (ios+android publish, no-change republish, v2 publish, rollback, interactive republish under a pty via `pty-drive.py`, wrong-token negative) | seeded env + eoas built; installs the fixture (~860 packages) unless `EOAS_FIXTURE_NODE_MODULES` reuses one |
+| `mixed-race.mjs` | Go + TS concurrent publish/rollback/republish/auth races on one DB/bucket; invariant assertions (no torn state) plus 5xx reporting | seeded env + `CONFORMANCE_GO_BIN` |
+| `shadow.mjs` | Go primary / TS shadow read diff on one DB/bucket: manifest variants (signed/unsigned/directive/unknown channel+runtime), branch_lists, asset bytes, CLI read models; cache convergence lag after a primary write | seeded env + `CONFORMANCE_GO_BIN` |
+| `load-sanity.mjs` | Local 20/50 RPS open-loop manifest/asset load + publish throughput, TS vs Go baseline on the same stack | seeded env + `CONFORMANCE_GO_BIN` |
+| `recovery.mjs` | Local recovery rehearsal: database template-copy backup + bucket copy, disaster (drop/delete), restore, manifest/asset/publish verification, bucket outage, timed emergency rollback + republish, cache loss | `CONFORMANCE_PG_ADMIN_URL` + `CONFORMANCE_SEED_BIN` |
+| `d17-limits.mjs` | Community-mode dashboard limits (stage6-hosting.md section 7) asserted on TS in DB + stateless mode, with the Go oracle's answers printed as a divergence table | seeded env + `CONFORMANCE_GO_BIN` |
 | `mixed.mjs` | Go + TS on one Postgres DB/bucket: Go publish → TS joins, reads, publishes, rolls back → TS stops, Go returns with **no restore** and reads/republishes TS-written data | seeded env + `CONFORMANCE_GO_BIN` (prebuilt oracle) |
 | `periodic.ts` | Periodic single-fire (D-10): two TS processes, same periodic job, real Postgres unique index, two buckets, exactly one execution each | `CONFORMANCE_PG_ADMIN_URL` |
 | `redis.ts` | Real-Redis conformance of the RESP client + `RedisCache` (D-18): handshake, TTL, cross-client tryLock, sadd/scard, incr script, edge semantics | `CONFORMANCE_REDIS_ADDR` |
@@ -42,9 +48,19 @@ Postgres + the seed tool.
   manifest-cache invalidation is not asserted (phase C restarts Go).
   A mixed deployment needing it runs shared Redis (`redis.ts` proves
   that client); DB/bucket interop is what `mixed.mjs` proves.
-- **eoas publish/republish** are not driven: publish needs a real
-  Expo export install (its wire protocol is covered by `suite --flow`
-  with the identical request sequence); republish is interactive-only.
+- **eoas publish/republish** are driven by `eoas-publish.mjs` with a
+  real Expo export fixture; republish runs under a pty
+  (`pty-drive.py`) because the CLI refuses to prompt without a TTY.
+  The fixture install is heavy (~860 packages, ~320MB), so the
+  harness is not in the default CI seeded job yet.
+- **D-17 differential**: the Go oracle is the full upstream build
+  (ee included), so `d17-limits.mjs` asserts the section-7 contract
+  on TS and records Go answers as divergence; it cannot prove
+  parity with a Go community build, which does not exist as a
+  toggle in the MIT config surface.
+- **Load numbers** from `load-sanity.mjs` are loopback, single-host,
+  local-bucket figures with the generator sharing the CPU: a
+  regression sanity check and TS/Go ratio, not hosted capacity.
 - **Periodic in mixed operation** is owned by one side only (D-10);
   `mixed.mjs` does not judge it. `periodic.ts` proves TS↔TS.
 - Harness self-validation knobs substitute the Go oracle for the TS
