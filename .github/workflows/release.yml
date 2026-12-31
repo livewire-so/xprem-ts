@@ -11,7 +11,22 @@ permissions:
   contents: read
 
 jobs:
+  porting-boundary:
+    # Distribution gate: no artifact may ship while ee originals remain in
+    # the tree or the boundary check fails.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/porting/check-ee-boundary.mjs --distribution
+
   docker:
+    needs: porting-boundary
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -154,6 +169,7 @@ jobs:
           done
 
   npm:
+    needs: porting-boundary
     runs-on: ubuntu-latest
     # npm publish --provenance signs through Sigstore and needs an OIDC token.
     permissions:

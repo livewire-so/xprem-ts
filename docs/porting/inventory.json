@@ -1,0 +1,3157 @@
+{
+  "pin": "6c8db842db761fffe1c755247623b8df1b59048c",
+  "generated_by": "scripts/porting/generate-inventory.mjs",
+  "totals": {
+    "tracked_files": 1092,
+    "mapping_rows": 1103
+  },
+  "by_license": {
+    "asset": {
+      "files": 114,
+      "loc": 87070
+    },
+    "ee": {
+      "files": 266,
+      "loc": 0
+    },
+    "mit": {
+      "files": 712,
+      "loc": 108739
+    }
+  },
+  "by_difficulty": {
+    "D0": {
+      "files": 505,
+      "loc": 106892
+    },
+    "D1": {
+      "files": 351,
+      "loc": 51097
+    },
+    "D2": {
+      "files": 178,
+      "loc": 29354
+    },
+    "D3": {
+      "files": 58,
+      "loc": 8466
+    }
+  },
+  "by_top_dir": {
+    ".cursor": {
+      "files": 3,
+      "loc": 209
+    },
+    ".cursor-plugin": {
+      "files": 1,
+      "loc": 23
+    },
+    ".dockerignore": {
+      "files": 1,
+      "loc": 9
+    },
+    ".github": {
+      "files": 23,
+      "loc": 5918
+    },
+    ".gitignore": {
+      "files": 1,
+      "loc": 58
+    },
+    "AI_POLICY.md": {
+      "files": 1,
+      "loc": 19
+    },
+    "CODE_OF_CONDUCT.md": {
+      "files": 1,
+      "loc": 128
+    },
+    "CONTRIBUTING.md": {
+      "files": 1,
+      "loc": 39
+    },
+    "Dockerfile": {
+      "files": 1,
+      "loc": 45
+    },
+    "Dockerfile-dev": {
+      "files": 1,
+      "loc": 37
+    },
+    "LICENSE.md": {
+      "files": 1,
+      "loc": 32
+    },
+    "Makefile": {
+      "files": 1,
+      "loc": 130
+    },
+    "README.md": {
+      "files": 1,
+      "loc": 138
+    },
+    "SECURITY.md": {
+      "files": 1,
+      "loc": 44
+    },
+    "apps": {
+      "files": 355,
+      "loc": 55032
+    },
+    "cmd": {
+      "files": 1,
+      "loc": 82
+    },
+    "config": {
+      "files": 4,
+      "loc": 1891
+    },
+    "docker-compose.yml": {
+      "files": 1,
+      "loc": 73
+    },
+    "ee": {
+      "files": 178,
+      "loc": 0
+    },
+    "go.mod": {
+      "files": 1,
+      "loc": 124
+    },
+    "go.sum": {
+      "files": 1,
+      "loc": 402
+    },
+    "grafana": {
+      "files": 1,
+      "loc": 1196
+    },
+    "helm": {
+      "files": 13,
+      "loc": 1664
+    },
+    "internal": {
+      "files": 398,
+      "loc": 69525
+    },
+    "keys": {
+      "files": 1,
+      "loc": 0
+    },
+    "mcp.json": {
+      "files": 1,
+      "loc": 12
+    },
+    "prometheus.yml": {
+      "files": 1,
+      "loc": 8
+    },
+    "scripts": {
+      "files": 1,
+      "loc": 70
+    },
+    "skills": {
+      "files": 4,
+      "loc": 318
+    },
+    "sqlc.yaml": {
+      "files": 1,
+      "loc": 27
+    },
+    "test": {
+      "files": 90,
+      "loc": 58556
+    },
+    "updates": {
+      "files": 2,
+      "loc": 0
+    }
+  },
+  "by_status": {
+    "excluded": {
+      "files": 268,
+      "loc": 526
+    },
+    "generated": {
+      "files": 4,
+      "loc": 7728
+    },
+    "pending": {
+      "files": 820,
+      "loc": 187555
+    }
+  },
+  "packages": {
+    ".": {
+      "files": 17,
+      "loc": 1325,
+      "license": "mit",
+      "deps": []
+    },
+    ".cursor": {
+      "files": 3,
+      "loc": 209,
+      "license": "mit",
+      "deps": []
+    },
+    ".cursor-plugin": {
+      "files": 1,
+      "loc": 23,
+      "license": "mit",
+      "deps": []
+    },
+    ".github": {
+      "files": 1,
+      "loc": 3,
+      "license": "mit",
+      "deps": []
+    },
+    ".github/ISSUE_TEMPLATE": {
+      "files": 1,
+      "loc": 32,
+      "license": "mit",
+      "deps": []
+    },
+    ".github/img": {
+      "files": 7,
+      "loc": 5112,
+      "license": "asset",
+      "deps": []
+    },
+    ".github/img/logos": {
+      "files": 10,
+      "loc": 177,
+      "license": "asset",
+      "deps": []
+    },
+    ".github/workflows": {
+      "files": 4,
+      "loc": 594,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/control-center": {
+      "files": 3,
+      "loc": 155,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/control-center/src": {
+      "files": 7,
+      "loc": 972,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard": {
+      "files": 14,
+      "loc": 6296,
+      "license": "mixed",
+      "deps": []
+    },
+    "apps/dashboard/public": {
+      "files": 2,
+      "loc": 6,
+      "license": "mixed",
+      "deps": []
+    },
+    "apps/dashboard/src": {
+      "files": 4,
+      "loc": 321,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/assets": {
+      "files": 5,
+      "loc": 54,
+      "license": "asset",
+      "deps": []
+    },
+    "apps/dashboard/src/components": {
+      "files": 12,
+      "loc": 2143,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/APIError": {
+      "files": 1,
+      "loc": 12,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/Combobox": {
+      "files": 1,
+      "loc": 198,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/DataTable": {
+      "files": 1,
+      "loc": 125,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/PageHeader": {
+      "files": 1,
+      "loc": 23,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/app-creation": {
+      "files": 10,
+      "loc": 963,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/rollout": {
+      "files": 2,
+      "loc": 95,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/components/ui": {
+      "files": 26,
+      "loc": 2180,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/containers/Layout": {
+      "files": 1,
+      "loc": 86,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/ee": {
+      "files": 1,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/components": {
+      "files": 18,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/components/charts": {
+      "files": 3,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/lib": {
+      "files": 6,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/pages/AuditLog": {
+      "files": 1,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/pages/License": {
+      "files": 1,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/pages/Observe": {
+      "files": 48,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/pages/Observe/map": {
+      "files": 8,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/pages/Roles": {
+      "files": 1,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/ee/pages/Sso": {
+      "files": 1,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "apps/dashboard/src/hooks": {
+      "files": 3,
+      "loc": 252,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/lib": {
+      "files": 14,
+      "loc": 2993,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Account": {
+      "files": 1,
+      "loc": 131,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/ApiTokens": {
+      "files": 1,
+      "loc": 295,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/AppInfo": {
+      "files": 1,
+      "loc": 345,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/AppInfo/components": {
+      "files": 2,
+      "loc": 291,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Branches": {
+      "files": 1,
+      "loc": 138,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Channels": {
+      "files": 1,
+      "loc": 534,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Channels/components": {
+      "files": 3,
+      "loc": 509,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Channels/components/SelectBranch": {
+      "files": 1,
+      "loc": 93,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Login": {
+      "files": 1,
+      "loc": 209,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Logout": {
+      "files": 1,
+      "loc": 14,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Mcp": {
+      "files": 2,
+      "loc": 241,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/OAuthConsent": {
+      "files": 1,
+      "loc": 141,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Settings": {
+      "files": 1,
+      "loc": 311,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/UpdateDetails": {
+      "files": 2,
+      "loc": 621,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Updates": {
+      "files": 1,
+      "loc": 892,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Updates/components": {
+      "files": 6,
+      "loc": 868,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Updates/components/BranchesTable": {
+      "files": 1,
+      "loc": 337,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Updates/components/RuntimeVersionsTable": {
+      "files": 1,
+      "loc": 76,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Updates/components/UpdatesTable": {
+      "files": 1,
+      "loc": 229,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/dashboard/src/pages/Users": {
+      "files": 1,
+      "loc": 297,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas": {
+      "files": 10,
+      "loc": 9502,
+      "license": "mixed",
+      "deps": []
+    },
+    "apps/eoas/bin": {
+      "files": 4,
+      "loc": 25,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src": {
+      "files": 1,
+      "loc": 7,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/commands": {
+      "files": 6,
+      "loc": 1611,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/commands/__tests__": {
+      "files": 5,
+      "loc": 1169,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/commands/server": {
+      "files": 2,
+      "loc": 981,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/lib": {
+      "files": 17,
+      "loc": 2385,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/lib/__tests__": {
+      "files": 10,
+      "loc": 1854,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/lib/serverConfig": {
+      "files": 4,
+      "loc": 1244,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/lib/serverConfig/__tests__": {
+      "files": 1,
+      "loc": 400,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/lib/vcs": {
+      "files": 5,
+      "loc": 272,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/eoas/src/lib/vcs/clients": {
+      "files": 3,
+      "loc": 458,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app": {
+      "files": 14,
+      "loc": 8526,
+      "license": "mixed",
+      "deps": []
+    },
+    "apps/example-app/app": {
+      "files": 3,
+      "loc": 102,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/app/(tabs)": {
+      "files": 2,
+      "loc": 39,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/app/(tabs)/catalog": {
+      "files": 3,
+      "loc": 30,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/app/(tabs)/lab": {
+      "files": 3,
+      "loc": 26,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/assets/fonts": {
+      "files": 1,
+      "loc": 486,
+      "license": "asset",
+      "deps": []
+    },
+    "apps/example-app/assets/images": {
+      "files": 8,
+      "loc": 484,
+      "license": "asset",
+      "deps": []
+    },
+    "apps/example-app/certs": {
+      "files": 3,
+      "loc": 54,
+      "license": "asset",
+      "deps": []
+    },
+    "apps/example-app/components": {
+      "files": 3,
+      "loc": 165,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/components/__tests__": {
+      "files": 1,
+      "loc": 10,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/components/__tests__/__snapshots__": {
+      "files": 1,
+      "loc": 24,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/components/ui": {
+      "files": 2,
+      "loc": 75,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/constants": {
+      "files": 1,
+      "loc": 26,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/hooks": {
+      "files": 3,
+      "loc": 43,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/navigation": {
+      "files": 3,
+      "loc": 227,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/screens": {
+      "files": 7,
+      "loc": 1191,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/example-app/scripts": {
+      "files": 3,
+      "loc": 164,
+      "license": "mit",
+      "deps": []
+    },
+    "apps/updates-debugger": {
+      "files": 1,
+      "loc": 6,
+      "license": "mit",
+      "deps": []
+    },
+    "cmd/api": {
+      "files": 1,
+      "loc": 82,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucketmigration",
+        "internal/bucketmigrations",
+        "internal/metrics",
+        "internal/middleware",
+        "internal/router"
+      ]
+    },
+    "config": {
+      "files": 4,
+      "loc": 1891,
+      "license": "mit",
+      "deps": [
+        "internal/helpers"
+      ]
+    },
+    "ee": {
+      "files": 2,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/apikeyrestrictions": {
+      "files": 12,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/audit": {
+      "files": 11,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/branchprotection": {
+      "files": 3,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/geoip": {
+      "files": 6,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/identity": {
+      "files": 12,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/licensing": {
+      "files": 10,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/mcptools": {
+      "files": 13,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/observe": {
+      "files": 63,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/observe/testdata": {
+      "files": 5,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/rbac": {
+      "files": 14,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/sso": {
+      "files": 8,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/symbolication": {
+      "files": 18,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "ee/telemetry": {
+      "files": 1,
+      "loc": 0,
+      "license": "ee",
+      "deps": []
+    },
+    "grafana": {
+      "files": 1,
+      "loc": 1196,
+      "license": "mit",
+      "deps": []
+    },
+    "helm": {
+      "files": 4,
+      "loc": 1299,
+      "license": "mit",
+      "deps": []
+    },
+    "helm/templates": {
+      "files": 8,
+      "loc": 350,
+      "license": "mit",
+      "deps": []
+    },
+    "helm/templates/tests": {
+      "files": 1,
+      "loc": 15,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/assets": {
+      "files": 1,
+      "loc": 164,
+      "license": "mit",
+      "deps": [
+        "internal/bucket",
+        "internal/cdn",
+        "internal/types",
+        "internal/update"
+      ]
+    },
+    "internal/auditlog": {
+      "files": 2,
+      "loc": 204,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/branch": {
+      "files": 5,
+      "loc": 141,
+      "license": "mit",
+      "deps": [
+        "internal/helpers",
+        "internal/providers/expo"
+      ]
+    },
+    "internal/bsdiff": {
+      "files": 10,
+      "loc": 1410,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/bsdiff/testdata": {
+      "files": 4,
+      "loc": 26,
+      "license": "asset",
+      "deps": []
+    },
+    "internal/bsdiff/testdata/expo-bspatch": {
+      "files": 3,
+      "loc": 450,
+      "license": "asset",
+      "deps": []
+    },
+    "internal/bsdiff/testdata/expo-fixtures": {
+      "files": 4,
+      "loc": 5289,
+      "license": "asset",
+      "deps": []
+    },
+    "internal/bucket": {
+      "files": 16,
+      "loc": 2677,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/crypto",
+        "internal/helpers",
+        "internal/objectstore",
+        "internal/providers/expo",
+        "internal/types"
+      ]
+    },
+    "internal/bucketmigration": {
+      "files": 5,
+      "loc": 294,
+      "license": "mit",
+      "deps": [
+        "internal/bucket",
+        "internal/cache",
+        "internal/objectstore"
+      ]
+    },
+    "internal/bucketmigrations": {
+      "files": 1,
+      "loc": 6,
+      "license": "mit",
+      "deps": [
+        "internal/bucketmigrations/20250417_persist_uuid",
+        "internal/bucketmigrations/20260422_v2_scope_data_under_appid"
+      ]
+    },
+    "internal/bucketmigrations/20250417_persist_uuid": {
+      "files": 1,
+      "loc": 32,
+      "license": "mit",
+      "deps": [
+        "internal/bucket",
+        "internal/bucketmigration"
+      ]
+    },
+    "internal/bucketmigrations/20260422_v2_scope_data_under_appid": {
+      "files": 2,
+      "loc": 85,
+      "license": "mit",
+      "deps": [
+        "internal/bucket",
+        "internal/bucketmigration"
+      ]
+    },
+    "internal/cache": {
+      "files": 7,
+      "loc": 1025,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/version"
+      ]
+    },
+    "internal/cdn": {
+      "files": 9,
+      "loc": 892,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/keyStore",
+        "internal/providers/aws",
+        "internal/providers/azure",
+        "internal/providers/gcp"
+      ]
+    },
+    "internal/compression": {
+      "files": 1,
+      "loc": 56,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/crypto": {
+      "files": 5,
+      "loc": 755,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/dashboard": {
+      "files": 1,
+      "loc": 42,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/version"
+      ]
+    },
+    "internal/database": {
+      "files": 1,
+      "loc": 149,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/database/postgres/pgdb"
+      ]
+    },
+    "internal/database/clickhouse": {
+      "files": 4,
+      "loc": 273,
+      "license": "mit",
+      "deps": [
+        "internal/database/postgres"
+      ]
+    },
+    "internal/database/clickhouse/migrations": {
+      "files": 4,
+      "loc": 377,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/database/postgres": {
+      "files": 2,
+      "loc": 169,
+      "license": "mit",
+      "deps": [
+        "internal/database/postgres/migrations"
+      ]
+    },
+    "internal/database/postgres/migrations": {
+      "files": 57,
+      "loc": 2832,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/crypto",
+        "internal/database",
+        "internal/database/postgres/pgdb",
+        "internal/helpers",
+        "internal/keyStore",
+        "internal/repository",
+        "internal/types",
+        "internal/update"
+      ]
+    },
+    "internal/database/postgres/pgdb": {
+      "files": 4,
+      "loc": 7728,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/types"
+      ]
+    },
+    "internal/database/postgres/pgtest": {
+      "files": 2,
+      "loc": 158,
+      "license": "mit",
+      "deps": [
+        "internal/database/postgres"
+      ]
+    },
+    "internal/database/postgres/queries": {
+      "files": 2,
+      "loc": 2836,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/expoimport": {
+      "files": 4,
+      "loc": 1976,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/cache",
+        "internal/crypto",
+        "internal/dashboard",
+        "internal/jobs",
+        "internal/providers/expo",
+        "internal/repository",
+        "internal/services",
+        "internal/types",
+        "internal/validation"
+      ]
+    },
+    "internal/handlers": {
+      "files": 12,
+      "loc": 1864,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/compression",
+        "internal/repository",
+        "internal/services",
+        "internal/types",
+        "internal/validation"
+      ]
+    },
+    "internal/handlers/dashboard": {
+      "files": 17,
+      "loc": 3146,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/cache",
+        "internal/cdn",
+        "internal/crypto",
+        "internal/dashboard",
+        "internal/expoimport",
+        "internal/handlers",
+        "internal/helpers",
+        "internal/keyStore",
+        "internal/providers/expo",
+        "internal/ratelimit",
+        "internal/repository",
+        "internal/services",
+        "internal/types",
+        "internal/validation",
+        "internal/version"
+      ]
+    },
+    "internal/helpers": {
+      "files": 7,
+      "loc": 393,
+      "license": "mit",
+      "deps": [
+        "internal/types"
+      ]
+    },
+    "internal/jobs": {
+      "files": 3,
+      "loc": 305,
+      "license": "mit",
+      "deps": [
+        "internal/database",
+        "internal/database/postgres",
+        "internal/repository"
+      ]
+    },
+    "internal/keyStore": {
+      "files": 3,
+      "loc": 546,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/crypto",
+        "internal/providers/aws",
+        "internal/providers/gcp"
+      ]
+    },
+    "internal/mcp": {
+      "files": 2,
+      "loc": 72,
+      "license": "mit",
+      "deps": [
+        "internal/services",
+        "internal/version"
+      ]
+    },
+    "internal/mcptools": {
+      "files": 18,
+      "loc": 2438,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/cdn",
+        "internal/helpers",
+        "internal/repository",
+        "internal/services",
+        "internal/types",
+        "internal/validation",
+        "internal/version"
+      ]
+    },
+    "internal/metrics": {
+      "files": 2,
+      "loc": 613,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/cache"
+      ]
+    },
+    "internal/middleware": {
+      "files": 16,
+      "loc": 1250,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/auditlog",
+        "internal/handlers",
+        "internal/helpers",
+        "internal/oauth",
+        "internal/services"
+      ]
+    },
+    "internal/oauth": {
+      "files": 7,
+      "loc": 1603,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/crypto",
+        "internal/handlers",
+        "internal/helpers",
+        "internal/ratelimit",
+        "internal/repository",
+        "internal/services"
+      ]
+    },
+    "internal/objectstore": {
+      "files": 8,
+      "loc": 1258,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/providers/aws",
+        "internal/providers/azure",
+        "internal/providers/gcp",
+        "internal/types"
+      ]
+    },
+    "internal/providers/aws": {
+      "files": 3,
+      "loc": 443,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/secretcache"
+      ]
+    },
+    "internal/providers/azure": {
+      "files": 2,
+      "loc": 200,
+      "license": "mit",
+      "deps": [
+        "config"
+      ]
+    },
+    "internal/providers/expo": {
+      "files": 6,
+      "loc": 1271,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/cache",
+        "internal/types",
+        "internal/version"
+      ]
+    },
+    "internal/providers/gcp": {
+      "files": 6,
+      "loc": 725,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/secretcache"
+      ]
+    },
+    "internal/ratelimit": {
+      "files": 2,
+      "loc": 621,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/cache",
+        "internal/metrics"
+      ]
+    },
+    "internal/repository": {
+      "files": 36,
+      "loc": 5732,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/branch",
+        "internal/bucket",
+        "internal/cache",
+        "internal/crypto",
+        "internal/database",
+        "internal/database/postgres/pgdb",
+        "internal/helpers",
+        "internal/providers/expo",
+        "internal/types",
+        "internal/update"
+      ]
+    },
+    "internal/rollout": {
+      "files": 2,
+      "loc": 134,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/router": {
+      "files": 20,
+      "loc": 1874,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/cache",
+        "internal/cdn",
+        "internal/dashboard",
+        "internal/database",
+        "internal/database/clickhouse",
+        "internal/database/postgres",
+        "internal/database/postgres/migrations",
+        "internal/expoimport",
+        "internal/handlers",
+        "internal/handlers/dashboard",
+        "internal/helpers",
+        "internal/jobs",
+        "internal/keyStore",
+        "internal/mcp",
+        "internal/mcptools",
+        "internal/metrics",
+        "internal/middleware",
+        "internal/oauth",
+        "internal/ratelimit",
+        "internal/repository",
+        "internal/services"
+      ]
+    },
+    "internal/secretcache": {
+      "files": 2,
+      "loc": 467,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/services": {
+      "files": 52,
+      "loc": 12231,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/assets",
+        "internal/auditlog",
+        "internal/branch",
+        "internal/bsdiff",
+        "internal/bucket",
+        "internal/cache",
+        "internal/cdn",
+        "internal/crypto",
+        "internal/dashboard",
+        "internal/database",
+        "internal/helpers",
+        "internal/jobs",
+        "internal/keyStore",
+        "internal/metrics",
+        "internal/objectstore",
+        "internal/providers/expo",
+        "internal/providers/gcp",
+        "internal/repository",
+        "internal/rollout",
+        "internal/types",
+        "internal/update",
+        "internal/validation",
+        "internal/version"
+      ]
+    },
+    "internal/services/signingkeytest": {
+      "files": 1,
+      "loc": 246,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/crypto",
+        "internal/keyStore",
+        "internal/services",
+        "internal/validation"
+      ]
+    },
+    "internal/types": {
+      "files": 4,
+      "loc": 649,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/update": {
+      "files": 7,
+      "loc": 1001,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/cache",
+        "internal/crypto",
+        "internal/types",
+        "internal/version"
+      ]
+    },
+    "internal/validation": {
+      "files": 2,
+      "loc": 394,
+      "license": "mit",
+      "deps": []
+    },
+    "internal/version": {
+      "files": 1,
+      "loc": 3,
+      "license": "mit",
+      "deps": []
+    },
+    "keys": {
+      "files": 1,
+      "loc": 0,
+      "license": "mit",
+      "deps": []
+    },
+    "scripts": {
+      "files": 1,
+      "loc": 70,
+      "license": "mit",
+      "deps": []
+    },
+    "skills/xprem-configure-expo": {
+      "files": 1,
+      "loc": 70,
+      "license": "mit",
+      "deps": []
+    },
+    "skills/xprem-connect-mcp": {
+      "files": 1,
+      "loc": 79,
+      "license": "mit",
+      "deps": []
+    },
+    "skills/xprem-publish": {
+      "files": 1,
+      "loc": 65,
+      "license": "mit",
+      "deps": []
+    },
+    "skills/xprem-quickstart": {
+      "files": 1,
+      "loc": 104,
+      "license": "mit",
+      "deps": []
+    },
+    "test": {
+      "files": 23,
+      "loc": 5368,
+      "license": "mit",
+      "deps": [
+        "config",
+        "internal/bucket",
+        "internal/cache",
+        "internal/cdn",
+        "internal/crypto",
+        "internal/handlers",
+        "internal/keyStore",
+        "internal/metrics",
+        "internal/repository",
+        "internal/router",
+        "internal/services",
+        "internal/types"
+      ]
+    },
+    "test/keys": {
+      "files": 4,
+      "loc": 64,
+      "license": "asset",
+      "deps": []
+    },
+    "test/load": {
+      "files": 2,
+      "loc": 1518,
+      "license": "mit",
+      "deps": []
+    },
+    "test/load/results": {
+      "files": 3,
+      "loc": 1459,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/bundles-layout": {
+      "files": 2,
+      "loc": 2,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/bundles-layout/assets": {
+      "files": 1,
+      "loc": 6,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/bundles-layout/bundles": {
+      "files": 2,
+      "loc": 915,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/expo-static-layout": {
+      "files": 2,
+      "loc": 2,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/expo-static-layout/_expo/static/js/android": {
+      "files": 1,
+      "loc": 15730,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/expo-static-layout/_expo/static/js/ios": {
+      "files": 1,
+      "loc": 15335,
+      "license": "asset",
+      "deps": []
+    },
+    "test/sample-exports/expo-static-layout/assets": {
+      "files": 1,
+      "loc": 6,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-1/1/1674170951": {
+      "files": 4,
+      "loc": 4,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-2/1/1666304169": {
+      "files": 3,
+      "loc": 5,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-2/1/1666629107": {
+      "files": 3,
+      "loc": 3,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-2/1/1666629141": {
+      "files": 3,
+      "loc": 5,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-2/1/1674170951": {
+      "files": 4,
+      "loc": 4,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-2/1/1737455526": {
+      "files": 4,
+      "loc": 4,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-3/1/1666304168": {
+      "files": 4,
+      "loc": 4,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-3/1/1666304169": {
+      "files": 3,
+      "loc": 5,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-4/1/1674170951": {
+      "files": 4,
+      "loc": 4,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-4/1/1674170952": {
+      "files": 3,
+      "loc": 3,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-legacy/1/1674170951": {
+      "files": 4,
+      "loc": 4,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-legacy/1/1674170951/assets": {
+      "files": 1,
+      "loc": 6,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/branch-legacy/1/1674170951/bundles": {
+      "files": 2,
+      "loc": 915,
+      "license": "asset",
+      "deps": []
+    },
+    "test/test-updates/test-app-id/cas": {
+      "files": 6,
+      "loc": 17185,
+      "license": "asset",
+      "deps": []
+    },
+    "updates": {
+      "files": 1,
+      "loc": 0,
+      "license": "mit",
+      "deps": []
+    },
+    "updates/DO_NOT_USE": {
+      "files": 1,
+      "loc": 0,
+      "license": "mit",
+      "deps": []
+    }
+  },
+  "ee_dependency_points": [
+    {
+      "file": "internal/router/access_app.go",
+      "line": 7,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/access_app.go",
+      "line": 8,
+      "ee_package": "ee/rbac"
+    },
+    {
+      "file": "internal/router/access_app_test.go",
+      "line": 10,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/access_cli.go",
+      "line": 5,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/access_publish.go",
+      "line": 6,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/router.go",
+      "line": 5,
+      "ee_package": "ee/geoip"
+    },
+    {
+      "file": "internal/router/routes_app.go",
+      "line": 5,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/routes_app.go",
+      "line": 6,
+      "ee_package": "ee/rbac"
+    },
+    {
+      "file": "internal/router/routes_ingest.go",
+      "line": 7,
+      "ee_package": "ee/observe"
+    },
+    {
+      "file": "internal/router/routes_publish.go",
+      "line": 5,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/routes_publish_test.go",
+      "line": 11,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 8,
+      "ee_package": "ee/apikeyrestrictions"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 9,
+      "ee_package": "ee/audit"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 10,
+      "ee_package": "ee/branchprotection"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 11,
+      "ee_package": "ee/geoip"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 12,
+      "ee_package": "ee/identity"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 13,
+      "ee_package": "ee/licensing"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 14,
+      "ee_package": "ee/mcptools"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 15,
+      "ee_package": "ee/observe"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 16,
+      "ee_package": "ee/rbac"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 17,
+      "ee_package": "ee/sso"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 18,
+      "ee_package": "ee/symbolication"
+    },
+    {
+      "file": "internal/router/wire.go",
+      "line": 19,
+      "ee_package": "ee/telemetry"
+    }
+  ],
+  "dashboard_ee_imports": [
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "line": 18,
+      "import": "import { License } from '@/ee/pages/License';"
+    },
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "line": 19,
+      "import": "import { Sso } from '@/ee/pages/Sso';"
+    },
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "line": 20,
+      "import": "import { Roles } from '@/ee/pages/Roles';"
+    },
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "line": 21,
+      "import": "import { AuditLog } from '@/ee/pages/AuditLog';"
+    },
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "line": 24,
+      "import": "import { PermissionsProvider } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "line": 32,
+      "import": "import('@/ee/pages/Observe').then(module => ({ default: module.Observe }))"
+    },
+    {
+      "file": "apps/dashboard/src/components/CommandPalette.tsx",
+      "line": 23,
+      "import": "import { observeNavigation } from '@/ee/pages/Observe/navigation';"
+    },
+    {
+      "file": "apps/dashboard/src/components/RequiresApp.tsx",
+      "line": 7,
+      "import": "import { usePermissions } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/components/app-sidebar.tsx",
+      "line": 38,
+      "import": "import { EnterpriseBadge } from '@/ee/components/EnterpriseBadge';"
+    },
+    {
+      "file": "apps/dashboard/src/components/app-sidebar.tsx",
+      "line": 39,
+      "import": "import { observeNavigation } from '@/ee/pages/Observe/navigation';"
+    },
+    {
+      "file": "apps/dashboard/src/components/app-sidebar.tsx",
+      "line": 40,
+      "import": "import { errorsListHref } from '@/ee/pages/Observe/errorNavigation';"
+    },
+    {
+      "file": "apps/dashboard/src/components/expo-import-banner.tsx",
+      "line": 7,
+      "import": "import { usePermissions } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/components/user-creation-modal.tsx",
+      "line": 18,
+      "import": "import { usePermissions } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/components/user-creation-modal.tsx",
+      "line": 19,
+      "import": "import { DraftGrant, GrantsEditor } from '@/ee/components/GrantsEditor';"
+    },
+    {
+      "file": "apps/dashboard/src/containers/Layout/index.tsx",
+      "line": 3,
+      "import": "import { LicenseGraceBanner } from '@/ee/components/LicenseGraceBanner';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/ApiTokens/index.tsx",
+      "line": 15,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/ApiTokens/index.tsx",
+      "line": 16,
+      "import": "import { ApiKeyAccessSheet } from '@/ee/components/ApiKeyAccessSheet';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/AppInfo/components/SigningKeys.tsx",
+      "line": 6,
+      "import": "import { useAppPermission, usePermissions } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/AppInfo/index.tsx",
+      "line": 14,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Branches/index.tsx",
+      "line": 8,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Channels/index.tsx",
+      "line": 8,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Login/index.tsx",
+      "line": 16,
+      "import": "import { SsoLoginButton } from '@/ee/components/SsoLoginButton';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/UpdateDetails/BundlePatchesSection.tsx",
+      "line": 6,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/UpdateDetails/index.tsx",
+      "line": 28,
+      "import": "import { UpdateHealthHistory } from '@/ee/components/UpdateHealthHistory';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/UpdateDetails/index.tsx",
+      "line": 30,
+      "import": "import { SourcemapIndexSection } from '@/ee/components/SourcemapIndexSection';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/UpdateDetails/index.tsx",
+      "line": 31,
+      "import": "import { UpdateErrorsSection } from '@/ee/components/UpdateErrorsSection';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Updates/components/BranchesTable/index.tsx",
+      "line": 8,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Updates/components/BranchesTable/index.tsx",
+      "line": 23,
+      "import": "import { EnterpriseExplainerDialog } from '@/ee/components/EnterpriseExplainerDialog';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Updates/components/BranchesTable/index.tsx",
+      "line": 24,
+      "import": "import { branchProtectionFeature } from '@/ee/lib/enterpriseFeatures';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Updates/components/UpdateRolloutCard.tsx",
+      "line": 20,
+      "import": "import { UpdateHealthHistory } from '@/ee/components/UpdateHealthHistory';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Updates/components/UpdatesTable/index.tsx",
+      "line": 11,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Updates/index.tsx",
+      "line": 21,
+      "import": "import { useAppPermission } from '@/ee/lib/PermissionsContext';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Users/index.tsx",
+      "line": 5,
+      "import": "import { UserRolesSheet } from '@/ee/components/UserRolesSheet';"
+    },
+    {
+      "file": "apps/dashboard/src/pages/Users/index.tsx",
+      "line": 6,
+      "import": "import { usePermissions } from '@/ee/lib/PermissionsContext';"
+    }
+  ],
+  "env_keys": {
+    "ADMIN_EMAIL": {
+      "default": null,
+      "files": [
+        "internal/database/postgres/migrations/20260717100100_seed_first_admin_user.go",
+        "internal/services/dashboard_auth_service.go"
+      ]
+    },
+    "ADMIN_PASSWORD": {
+      "default": null,
+      "files": [
+        "internal/database/postgres/migrations/20260717100100_seed_first_admin_user.go",
+        "internal/services/dashboard_auth_service.go"
+      ]
+    },
+    "ARCHIVE_AUDIT_LOGS": {
+      "default": "false",
+      "files": []
+    },
+    "AUDIT_LOGS_EXPORT_INTERVAL_SECONDS": {
+      "default": "300",
+      "files": []
+    },
+    "AUDIT_LOG_RETENTION_DAYS": {
+      "default": "550",
+      "files": []
+    },
+    "AWSSM_CLOUDFRONT_PRIVATE_KEY_SECRET_ID": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/keyStore/keyStore.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "AWSSM_DB_KEYS_MASTER_KEY_SECRET_ID": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/keyStore/keyStore.go"
+      ]
+    },
+    "AWSSM_EXPO_PRIVATE_KEY_SECRET_ID": {
+      "default": null,
+      "files": [
+        "config/apps.go"
+      ]
+    },
+    "AWSSM_EXPO_PUBLIC_KEY_SECRET_ID": {
+      "default": null,
+      "files": [
+        "config/apps.go"
+      ]
+    },
+    "AWS_ACCESS_KEY_ID": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/providers/aws/aws.go"
+      ]
+    },
+    "AWS_BASE_ENDPOINT": {
+      "default": "",
+      "files": [
+        "config/config_test.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/providers/aws/aws.go"
+      ]
+    },
+    "AWS_REGION": {
+      "default": "eu-west-3",
+      "files": [
+        "config/config.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/providers/aws/aws.go"
+      ]
+    },
+    "AWS_S3_FORCE_PATH_STYLE": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/providers/aws/aws.go"
+      ]
+    },
+    "AWS_SECRET_ACCESS_KEY": {
+      "default": null,
+      "files": [
+        "internal/providers/aws/aws.go",
+        "internal/services/signingkeytest/signingkeytest.go"
+      ]
+    },
+    "AZURE_BLOB_CONTAINER_NAME": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/cdn/azure_direct.go",
+        "internal/cdn/generic.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/objectstore/store.go"
+      ]
+    },
+    "AZURE_BLOB_ENDPOINT": {
+      "default": null,
+      "files": [
+        "internal/providers/azure/azure.go"
+      ]
+    },
+    "AZURE_BLOB_SOURCEMAPS_CONTAINER_NAME": {
+      "default": null,
+      "files": [
+        "internal/bucket/sourcemaps.go"
+      ]
+    },
+    "AZURE_STORAGE_ACCOUNT_KEY": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/cdn/azure_direct.go",
+        "internal/providers/azure/azure.go"
+      ]
+    },
+    "AZURE_STORAGE_ACCOUNT_NAME": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/cdn/azure_direct.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/providers/azure/azure.go"
+      ]
+    },
+    "BASE_URL": {
+      "default": "<computed>",
+      "files": [
+        "config/config.go",
+        "internal/bucket/upload.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "test/helpers.go"
+      ]
+    },
+    "BIND_TO_ADDRESS": {
+      "default": "0.0.0.0",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "BSDIFF_LARGE_DIR": {
+      "default": null,
+      "files": [
+        "internal/bsdiff/bsdiff_test.go"
+      ]
+    },
+    "BUCKET_KEY_PREFIX": {
+      "default": null,
+      "files": [
+        "internal/bucket/keys.go"
+      ]
+    },
+    "BUCKET_MIGRATION_CONCURRENCY": {
+      "default": null,
+      "files": [
+        "internal/bucket/v2_migration.go"
+      ]
+    },
+    "BUNDLE_DIFFING": {
+      "default": "false",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "BUNDLE_DIFFING_CDN_REDIRECT": {
+      "default": "false",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "BUNDLE_DIFFING_MAX_BUNDLE_SIZE_MB": {
+      "default": "64",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "BUNDLE_DIFFING_PATCH_CACHE_SIZE_MB": {
+      "default": "32",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "BUNDLE_DIFFING_PATCH_MAX_RATIO": {
+      "default": "0.3",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "CACHE_KEY_PREFIX": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go"
+      ]
+    },
+    "CACHE_MODE": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "CDN_BASE_URL": {
+      "default": null,
+      "files": [
+        "internal/cdn/generic.go",
+        "internal/handlers/dashboard/settings_handler.go"
+      ]
+    },
+    "CI": {
+      "default": null,
+      "files": [
+        "internal/database/clickhouse/migrations_test.go",
+        "internal/database/postgres/migrations/backfill_update_asset_mapping_test.go",
+        "internal/repository/branch_postgres_test.go",
+        "internal/repository/refresh_token_postgres_test.go",
+        "internal/repository/rollout_postgres_test.go",
+        "internal/repository/user_postgres_test.go"
+      ]
+    },
+    "CLICKHOUSE_DB": {
+      "default": null,
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "CLICKHOUSE_PASSWORD": {
+      "default": null,
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "CLICKHOUSE_URL": {
+      "default": null,
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "CLICKHOUSE_USER": {
+      "default": null,
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "CLOUDFRONT_DOMAIN": {
+      "default": null,
+      "files": [
+        "internal/cdn/cloudfront.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "CLOUDFRONT_KEY_PAIR_ID": {
+      "default": null,
+      "files": [
+        "internal/cdn/cloudfront.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "CONTAINER_PORT": {
+      "default": null,
+      "files": [
+        "helm/templates/NOTES.txt"
+      ]
+    },
+    "CONTROL_PLANE_ENABLED": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go"
+      ]
+    },
+    "DASHBOARD_ROOT_REDIRECT": {
+      "default": null,
+      "files": [
+        "internal/router/routes_dashboard_assets.go"
+      ]
+    },
+    "DB_KEYS_MASTER_KEY_B64": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/keyStore/keyStore.go"
+      ]
+    },
+    "DB_MAX_CONNS": {
+      "default": "25",
+      "files": [
+        "internal/database/database.go"
+      ]
+    },
+    "DB_MAX_CONN_IDLE_TIME": {
+      "default": "5m",
+      "files": [
+        "internal/database/database.go"
+      ]
+    },
+    "DB_MAX_CONN_LIFETIME": {
+      "default": "30m",
+      "files": [
+        "internal/database/database.go"
+      ]
+    },
+    "DB_MIN_CONNS": {
+      "default": "5",
+      "files": [
+        "internal/database/database.go"
+      ]
+    },
+    "DB_URL": {
+      "default": "",
+      "files": [
+        "config/apps.go",
+        "config/config.go",
+        "internal/database/database.go",
+        "internal/services/signingkeytest/signingkeytest.go"
+      ]
+    },
+    "DISABLE_DEVICE_TELEMETRY": {
+      "default": null,
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "DISABLE_S3_DIRECT_CDN": {
+      "default": null,
+      "files": [
+        "internal/cdn/s3_direct.go"
+      ]
+    },
+    "DISABLE_TELEMETRY": {
+      "default": null,
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "ENABLE_PREVENT_CDN_REDIRECTION_HEADER": {
+      "default": "false",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "EXPO_ACCESS_TOKEN": {
+      "default": null,
+      "files": [
+        "config/apps.go",
+        "test/helpers.go"
+      ]
+    },
+    "EXPO_APP_ID": {
+      "default": null,
+      "files": [
+        "config/apps.go",
+        "internal/bucketmigrations/20260422_v2_scope_data_under_appid/20260422_v2_scope_data_under_appid.go",
+        "internal/database/postgres/migrations/20260613110419_migrate_infra_to_db.go",
+        "internal/router/wire.go"
+      ]
+    },
+    "EXPO_PUBLIC_NAV": {
+      "default": null,
+      "files": [
+        "apps/example-app/index.js",
+        "apps/example-app/metro.config.js",
+        "apps/example-app/navigation/mode.ts",
+        "apps/example-app/package.json"
+      ]
+    },
+    "GCS_BUCKET_NAME": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/cdn/gcs_direct.go",
+        "internal/cdn/generic.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/objectstore/store.go"
+      ]
+    },
+    "GCS_BUCKET_SOURCEMAPS_NAME": {
+      "default": null,
+      "files": [
+        "internal/bucket/sourcemaps.go"
+      ]
+    },
+    "GOOGLE_APPLICATION_CREDENTIALS_B64": {
+      "default": null,
+      "files": [
+        "internal/cdn/gcs_direct.go",
+        "internal/providers/gcp/gcp.go"
+      ]
+    },
+    "HIDE_IP_ADDRESS_IN_LOGS": {
+      "default": "false",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "JWT_SECRET": {
+      "default": "",
+      "files": [
+        "config/config.go",
+        "helm/helm_template_test.go",
+        "internal/bucket/upload.go",
+        "internal/oauth/service.go",
+        "internal/ratelimit/ratelimit.go",
+        "internal/router/routes_publish_test.go",
+        "internal/services/dashboard_auth_service.go",
+        "test/helpers.go"
+      ]
+    },
+    "KEYS_STORAGE_TYPE": {
+      "default": null,
+      "files": [
+        "config/apps.go",
+        "internal/keyStore/keyStore.go"
+      ]
+    },
+    "LOCAL_AUDIT_LOGS_BASE_PATH": {
+      "default": "./audit-logs",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "LOCAL_BUCKET_BASE_PATH": {
+      "default": "./updates",
+      "files": [
+        "config/config.go",
+        "config/config_test.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/objectstore/store.go",
+        "internal/router/routes_publish_test.go",
+        "internal/services/sourcemap_upload_test.go",
+        "test/helpers.go"
+      ]
+    },
+    "LOCAL_SOURCEMAPS_BASE_PATH": {
+      "default": "./sourcemaps",
+      "files": [
+        "config/config.go",
+        "internal/bucket/sourcemaps.go"
+      ]
+    },
+    "NODE_IP": {
+      "default": null,
+      "files": [
+        "helm/templates/NOTES.txt"
+      ]
+    },
+    "NODE_PORT": {
+      "default": null,
+      "files": [
+        "helm/templates/NOTES.txt"
+      ]
+    },
+    "NOTE": {
+      "default": null,
+      "files": [
+        "helm/templates/NOTES.txt"
+      ]
+    },
+    "NOT_FOUND": {
+      "default": null,
+      "files": [
+        "config/config_test.go"
+      ]
+    },
+    "OBSERVE_INGEST_LIMIT_PER_APP": {
+      "default": "6000",
+      "files": []
+    },
+    "OBSERVE_INGEST_LIMIT_PER_IP": {
+      "default": "120",
+      "files": []
+    },
+    "POD_NAME": {
+      "default": null,
+      "files": [
+        "helm/templates/NOTES.txt"
+      ]
+    },
+    "PORT": {
+      "default": null,
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "POSTGRES_DB": {
+      "default": null,
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "POSTGRES_PASSWORD": {
+      "default": null,
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "POSTGRES_USER": {
+      "default": null,
+      "files": [
+        "docker-compose.yml"
+      ]
+    },
+    "PRIVATE_CLOUDFRONT_KEY_B64": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/keyStore/keyStore.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "PRIVATE_CLOUDFRONT_KEY_PATH": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/keyStore/keyStore.go",
+        "internal/mcptools/get_server_config.go",
+        "test/helpers.go"
+      ]
+    },
+    "PRIVATE_EXPO_KEY_B64": {
+      "default": null,
+      "files": [
+        "config/apps.go"
+      ]
+    },
+    "PRIVATE_LOCAL_EXPO_KEY_PATH": {
+      "default": null,
+      "files": [
+        "config/apps.go",
+        "test/helpers.go"
+      ]
+    },
+    "PROMETHEUS_ENABLED": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/metrics/metrics.go",
+        "internal/router/routes_infra.go"
+      ]
+    },
+    "PUBLIC_EXPO_KEY_B64": {
+      "default": null,
+      "files": [
+        "config/apps.go"
+      ]
+    },
+    "PUBLIC_LOCAL_EXPO_KEY_PATH": {
+      "default": null,
+      "files": [
+        "config/apps.go",
+        "test/helpers.go"
+      ]
+    },
+    "REDIS_CA_CERT_B64": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go"
+      ]
+    },
+    "REDIS_HOST": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "REDIS_PASSWORD": {
+      "default": null,
+      "files": [
+        "docker-compose.yml",
+        "internal/cache/cache.go"
+      ]
+    },
+    "REDIS_PORT": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "REDIS_SENTINEL_ADDRS": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "REDIS_SENTINEL_MASTER_NAME": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go"
+      ]
+    },
+    "REDIS_SENTINEL_PASSWORD": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go"
+      ]
+    },
+    "REDIS_USERNAME": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go"
+      ]
+    },
+    "REDIS_USE_TLS": {
+      "default": null,
+      "files": [
+        "internal/cache/cache.go"
+      ]
+    },
+    "S3_BUCKET_NAME": {
+      "default": null,
+      "files": [
+        "config/config.go",
+        "internal/cdn/generic.go",
+        "internal/cdn/s3_direct.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/objectstore/store.go"
+      ]
+    },
+    "S3_BUCKET_SOURCEMAPS_NAME": {
+      "default": null,
+      "files": [
+        "internal/bucket/sourcemaps.go"
+      ]
+    },
+    "S3_CDN_PREFIX": {
+      "default": null,
+      "files": [
+        "internal/cdn/generic.go"
+      ]
+    },
+    "S3_KEY_PREFIX": {
+      "default": null,
+      "files": [
+        "internal/bucket/keys.go"
+      ]
+    },
+    "SERVE_FROM_SUB_PATH": {
+      "default": null,
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "SERVICE_IP": {
+      "default": null,
+      "files": [
+        "helm/templates/NOTES.txt"
+      ]
+    },
+    "SKIP_LEGACY_APP_ID_FALLBACK": {
+      "default": null,
+      "files": [
+        "config/apps.go"
+      ]
+    },
+    "SSO_ENABLED": {
+      "default": null,
+      "files": [
+        "internal/handlers/dashboard/settings_handler.go"
+      ]
+    },
+    "STORAGE_MODE": {
+      "default": "local",
+      "files": [
+        "config/config.go",
+        "internal/cdn/azure_direct.go",
+        "internal/cdn/gcs_direct.go",
+        "internal/cdn/generic.go",
+        "internal/cdn/s3_direct.go",
+        "internal/handlers/dashboard/settings_handler.go",
+        "internal/mcptools/get_server_config.go",
+        "internal/objectstore/store.go"
+      ]
+    },
+    "TEST_AZURE_BLOB_ENDPOINT": {
+      "default": null,
+      "files": [
+        "internal/bucket/azure_integration_test.go"
+      ]
+    },
+    "TEST_CLICKHOUSE_URL": {
+      "default": null,
+      "files": [
+        "internal/database/clickhouse/migrations_test.go"
+      ]
+    },
+    "TEST_DATABASE_URL": {
+      "default": null,
+      "files": [
+        "internal/database/clickhouse/migrations_test.go",
+        "internal/database/postgres/migrations/backfill_update_asset_mapping_test.go",
+        "internal/database/postgres/pgtest/pgtest.go",
+        "internal/repository/branch_postgres_test.go",
+        "internal/repository/refresh_token_postgres_test.go",
+        "internal/repository/rollout_postgres_test.go",
+        "internal/repository/signing_keys_postgres_test.go",
+        "internal/repository/user_postgres_test.go"
+      ]
+    },
+    "TEST_SUBPROCESS": {
+      "default": null,
+      "files": [
+        "config/config_test.go"
+      ]
+    },
+    "TODO": {
+      "default": null,
+      "files": [
+        "helm/values.yaml"
+      ]
+    },
+    "TRUST_PROXY_DEPTH": {
+      "default": null,
+      "files": [
+        "internal/helpers/client_ip.go"
+      ]
+    },
+    "TRUST_PROXY_HEADERS": {
+      "default": null,
+      "files": [
+        "internal/helpers/client_ip.go"
+      ]
+    },
+    "UPLOAD_SOURCEMAPS": {
+      "default": "false",
+      "files": [
+        "config/config.go"
+      ]
+    },
+    "USE_DASHBOARD": {
+      "default": null,
+      "files": [
+        "internal/dashboard/dashboard.go"
+      ]
+    },
+    "VITE_OTA_API_URL": {
+      "default": null,
+      "files": [
+        "apps/dashboard/package.json",
+        "apps/dashboard/src/lib/api.ts",
+        "apps/dashboard/src/vite-env.d.ts",
+        "internal/router/routes_dashboard_assets.go"
+      ]
+    }
+  },
+  "routes": {
+    "/.well-known/oauth-authorization-server": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/.well-known/oauth-protected-resource": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/.well-known/oauth-protected-resource/mcp": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/api": [
+      "internal/router/router.go"
+    ],
+    "/apiKeys": [
+      "internal/router/routes_app.go"
+    ],
+    "/apiKeys/access": [
+      "internal/router/routes_app.go"
+    ],
+    "/apiKeys/{API_KEY_ID}/access": [
+      "internal/router/routes_app.go"
+    ],
+    "/apiKeys/{API_KEY_ID}/revoke": [
+      "internal/router/routes_app.go"
+    ],
+    "/apps": [
+      "internal/router/routes_account.go"
+    ],
+    "/apps/{APP_ID}": [
+      "internal/router/routes_app.go"
+    ],
+    "/assets": [
+      "internal/router/routes_client.go"
+    ],
+    "/audit/events": [
+      "internal/router/routes_account.go"
+    ],
+    "/auth": [
+      "internal/router/routes_auth.go"
+    ],
+    "/branch/{BRANCH_ID}/updateChannelBranchMapping": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/publish-groups": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/republish": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/rollback": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/rollout": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/rollout/revert": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/updates": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/updates/{UPDATE_ID}": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/updates/{UPDATE_ID}/patches": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/updates/{UPDATE_ID}/patches/recompute": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/updates/{UPDATE_ID}/sourcemap": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersion/{RUNTIME_VERSION}/updates/{UPDATE_ID}/sourcemap/reindex": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch/{BRANCH}/runtimeVersions": [
+      "internal/router/routes_app.go"
+    ],
+    "/branch_lists": [
+      "internal/router/routes_client.go"
+    ],
+    "/branches": [
+      "internal/router/routes_app.go"
+    ],
+    "/branches/{BRANCH}": [
+      "internal/router/routes_app.go"
+    ],
+    "/branches/{BRANCH}/protection": [
+      "internal/router/routes_app.go"
+    ],
+    "/certificate": [
+      "internal/router/routes_app.go"
+    ],
+    "/channels": [
+      "internal/router/routes_app.go"
+    ],
+    "/channels/{CHANNEL}": [
+      "internal/router/routes_app.go"
+    ],
+    "/channels/{CHANNEL}/branch-surfing": [
+      "internal/router/routes_app.go"
+    ],
+    "/channels/{CHANNEL}/rollout": [
+      "internal/router/routes_app.go"
+    ],
+    "/channels/{CHANNEL}/rollout/end": [
+      "internal/router/routes_app.go"
+    ],
+    "/consent": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/dashboard": [
+      "internal/router/routes_dashboard_assets.go"
+    ],
+    "/dashboard/": [
+      "internal/router/routes_dashboard_assets.go"
+    ],
+    "/dashboard/env.js": [
+      "internal/router/routes_dashboard_assets.go"
+    ],
+    "/expo-import": [
+      "internal/router/routes_account.go"
+    ],
+    "/expo-import/apps": [
+      "internal/router/routes_account.go"
+    ],
+    "/expo-import/apps/{APP_ID}/job": [
+      "internal/router/routes_account.go"
+    ],
+    "/expo-import/jobs/{JOB_ID}": [
+      "internal/router/routes_account.go"
+    ],
+    "/expo-import/jobs/{JOB_ID}/cancel": [
+      "internal/router/routes_account.go"
+    ],
+    "/expo-import/preview": [
+      "internal/router/routes_account.go"
+    ],
+    "/git-url": [
+      "internal/router/routes_app.go"
+    ],
+    "/hc": [
+      "cmd/api/main.go",
+      "internal/router/routes_infra.go"
+    ],
+    "/identity/devices": [
+      "internal/router/routes_app.go"
+    ],
+    "/identity/devices/{EAS_CLIENT_ID}": [
+      "internal/router/routes_app.go"
+    ],
+    "/identity/online": [
+      "internal/router/routes_app.go"
+    ],
+    "/identity/schema": [
+      "internal/router/routes_app.go"
+    ],
+    "/identity/schema/{KEY}": [
+      "internal/router/routes_app.go"
+    ],
+    "/identity/update-health": [
+      "internal/router/routes_app.go"
+    ],
+    "/identity/values": [
+      "internal/router/routes_app.go"
+    ],
+    "/license": [
+      "internal/router/routes_account.go"
+    ],
+    "/license/check": [
+      "internal/router/routes_account.go"
+    ],
+    "/login": [
+      "internal/router/routes_auth.go"
+    ],
+    "/manifest": [
+      "internal/router/routes_client.go"
+    ],
+    "/markUpdateAsUploaded/{BRANCH}": [
+      "internal/router/routes_publish.go"
+    ],
+    "/mcp": [
+      "internal/router/routes_mcp.go",
+      "internal/router/routes_oauth.go"
+    ],
+    "/me": [
+      "internal/router/routes_account.go"
+    ],
+    "/me/password": [
+      "internal/router/routes_account.go"
+    ],
+    "/me/permissions": [
+      "internal/router/routes_account.go"
+    ],
+    "/metrics": [
+      "internal/router/routes_infra.go"
+    ],
+    "/name": [
+      "internal/router/routes_app.go"
+    ],
+    "/oauth": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/oauth/authorize": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/oauth/register": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/oauth/token": [
+      "internal/router/routes_oauth.go"
+    ],
+    "/observe/breakdown": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/check-ins": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/conditions": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/errors": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/errors/groups/{ERROR_ID}": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/errors/{FINGERPRINT}": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/events": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/fleet": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/logs": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/overview": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/releases": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/update-health/history": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/update-health/segments": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/updates/{UPDATE_ID}/errors": [
+      "internal/router/routes_app.go"
+    ],
+    "/observe/{APP_ID}": [
+      "internal/router/routes_ingest.go"
+    ],
+    "/ready": [
+      "internal/router/routes_infra.go"
+    ],
+    "/refreshToken": [
+      "internal/router/routes_auth.go"
+    ],
+    "/republish/{BRANCH}": [
+      "internal/router/routes_publish.go"
+    ],
+    "/requestUploadUrl/{BRANCH}": [
+      "internal/router/routes_publish.go"
+    ],
+    "/roles": [
+      "internal/router/routes_account.go"
+    ],
+    "/roles/{ROLE_ID}": [
+      "internal/router/routes_account.go"
+    ],
+    "/rollback/{BRANCH}": [
+      "internal/router/routes_publish.go"
+    ],
+    "/settings": [
+      "internal/router/routes_account.go"
+    ],
+    "/signing-keys": [
+      "internal/router/routes_app.go"
+    ],
+    "/signing-keys/{KEY_ID}": [
+      "internal/router/routes_app.go"
+    ],
+    "/signing-keys/{KEY_ID}/certificate": [
+      "internal/router/routes_app.go"
+    ],
+    "/sso": [
+      "internal/router/routes_account.go"
+    ],
+    "/sso/callback": [
+      "internal/router/routes_auth.go"
+    ],
+    "/sso/config": [
+      "internal/router/routes_auth.go"
+    ],
+    "/sso/login": [
+      "internal/router/routes_auth.go"
+    ],
+    "/updates": [
+      "internal/router/routes_app.go"
+    ],
+    "/uploadLocalFile": [
+      "internal/router/routes_publish.go"
+    ],
+    "/users": [
+      "internal/router/routes_account.go"
+    ],
+    "/users/grants/summary": [
+      "internal/router/routes_account.go"
+    ],
+    "/users/{USER_ID}": [
+      "internal/router/routes_account.go"
+    ],
+    "/users/{USER_ID}/grants": [
+      "internal/router/routes_account.go"
+    ],
+    "/users/{USER_ID}/password": [
+      "internal/router/routes_account.go"
+    ],
+    "/var/folders/": [
+      "internal/router/routes_dashboard_assets.go"
+    ],
+    "/{APP_ID}": [
+      "internal/router/routes_publish.go"
+    ],
+    "/{PROJECT_ID}/v1/logs": [
+      "internal/router/routes_ingest.go"
+    ],
+    "/{PROJECT_ID}/v1/metrics": [
+      "internal/router/routes_ingest.go"
+    ]
+  },
+  "sql": {
+    "files": [
+      "internal/database/clickhouse/migrations/20260727160000_observe_schema.sql",
+      "internal/database/clickhouse/migrations/20260727170000_health_segment_snapshots.sql",
+      "internal/database/clickhouse/migrations/20260927100000_error_occurrences.sql",
+      "internal/database/clickhouse/migrations/20260927110000_error_groups.sql",
+      "internal/database/postgres/migrations/20260521183047_init.sql",
+      "internal/database/postgres/migrations/20260614000000_app_delete_cascade.sql",
+      "internal/database/postgres/migrations/20260717100000_users.sql",
+      "internal/database/postgres/migrations/20260717120000_enterprise_license.sql",
+      "internal/database/postgres/migrations/20260718000000_api_key_restrictions.sql",
+      "internal/database/postgres/migrations/20260718120000_sso.sql",
+      "internal/database/postgres/migrations/20260718130000_sso_trust_unverified_email.sql",
+      "internal/database/postgres/migrations/20260719000000_progressive_rollouts.sql",
+      "internal/database/postgres/migrations/20260719110000_add_manual_user_validation.sql",
+      "internal/database/postgres/migrations/20260720000000_user_roles.sql",
+      "internal/database/postgres/migrations/20260720120000_audit_log.sql",
+      "internal/database/postgres/migrations/20260722000000_audit_export_state.sql",
+      "internal/database/postgres/migrations/20260722150000_identity.sql",
+      "internal/database/postgres/migrations/20260723140000_updates_uuid_index.sql",
+      "internal/database/postgres/migrations/20260724100000_update_health.sql",
+      "internal/database/postgres/migrations/20260724120000_publish_group.sql",
+      "internal/database/postgres/migrations/20260724130000_dashboard_branch_summaries.sql",
+      "internal/database/postgres/migrations/20260724170000_device_health_outbox.sql",
+      "internal/database/postgres/migrations/20260724190000_runtime_health_recovery.sql",
+      "internal/database/postgres/migrations/20260725100000_device_profile.sql",
+      "internal/database/postgres/migrations/20260726120000_device_release_columns.sql",
+      "internal/database/postgres/migrations/20260726125000_device_release_backfill.sql",
+      "internal/database/postgres/migrations/20260726130000_device_release_indexes.sql",
+      "internal/database/postgres/migrations/20260726140000_failure_type_in_key.sql",
+      "internal/database/postgres/migrations/20260726150000_device_app_version.sql",
+      "internal/database/postgres/migrations/20260726170000_device_update_observed_at.sql",
+      "internal/database/postgres/migrations/20260727220000_device_update_arrived_at.sql",
+      "internal/database/postgres/migrations/20260727230000_adoption_event_uses_arrival.sql",
+      "internal/database/postgres/migrations/20260728120000_session_revocation.sql",
+      "internal/database/postgres/migrations/20260729120000_api_key_branch_rules.sql",
+      "internal/database/postgres/migrations/20260730120000_oauth_clients.sql",
+      "internal/database/postgres/migrations/20260730130000_oauth_authorization_codes.sql",
+      "internal/database/postgres/migrations/20260731120000_publish_group_pagination_index.sql",
+      "internal/database/postgres/migrations/20260802120000_channel_branch_surfing.sql",
+      "internal/database/postgres/migrations/20260803120000_branch_surfing_pattern_default.sql",
+      "internal/database/postgres/migrations/20260804090000_surfable_branches_index.sql",
+      "internal/database/postgres/migrations/20260815120000_server_instance.sql",
+      "internal/database/postgres/migrations/20260815130000_enterprise_license_server.sql",
+      "internal/database/postgres/migrations/20260829120000_blobs.sql",
+      "internal/database/postgres/migrations/20260829130000_update_asset_mapping.sql",
+      "internal/database/postgres/migrations/20260902160000_bundle_patches.sql",
+      "internal/database/postgres/migrations/20260903120000_app_git_url.sql",
+      "internal/database/postgres/migrations/20260925120000_update_sourcemap.sql",
+      "internal/database/postgres/migrations/20260926100000_sourcemap_indexes.sql",
+      "internal/database/postgres/migrations/20261003120000_device_channel_name.sql",
+      "internal/database/postgres/migrations/20261004073500_updates_serving_heads_index.sql",
+      "internal/database/postgres/migrations/20261130120000_app_gcp_secret_version_names.sql",
+      "internal/database/postgres/migrations/20261208120000_app_signing_keys.sql",
+      "internal/database/postgres/migrations/20261227120000_foreign_key_indexes.sql",
+      "internal/database/postgres/queries/queries.sql",
+      "internal/database/postgres/queries/serving_updates.sql"
+    ],
+    "postgres_sql_migrations": 49,
+    "postgres_go_migrations": [
+      "internal/database/postgres/migrations/20260613110419_migrate_infra_to_db.go",
+      "internal/database/postgres/migrations/20260717100100_seed_first_admin_user.go",
+      "internal/database/postgres/migrations/20260913120000_backfill_update_asset_mapping.go"
+    ],
+    "migration_dir_files": 57,
+    "clickhouse_migrations": 4,
+    "query_files": [
+      "internal/database/postgres/queries/queries.sql",
+      "internal/database/postgres/queries/serving_updates.sql"
+    ],
+    "sqlc_named_queries": 176,
+    "create_table_statements": 31
+  },
+  "tests": {
+    "go_test_files": 239,
+    "by_top_dir": {
+      "(non-test)": {
+        "files": 853,
+        "loc": 167859
+      },
+      "config": {
+        "files": 2,
+        "loc": 928
+      },
+      "ee": {
+        "files": 86,
+        "loc": 0
+      },
+      "helm": {
+        "files": 1,
+        "loc": 482
+      },
+      "internal": {
+        "files": 129,
+        "loc": 21883
+      },
+      "test": {
+        "files": 21,
+        "loc": 4657
+      }
+    }
+  },
+  "deployment_assets": [
+    ".dockerignore",
+    ".github/workflows/create-tag.yml",
+    ".github/workflows/promote-latest.yml",
+    ".github/workflows/push.yml",
+    ".github/workflows/release.yml",
+    "Dockerfile",
+    "Dockerfile-dev",
+    "Makefile",
+    "apps/control-center/package.json",
+    "apps/dashboard/package.json",
+    "apps/dashboard/vite.config.ts",
+    "apps/eoas/package.json",
+    "apps/example-app/app.json",
+    "apps/example-app/metro.config.js",
+    "apps/example-app/package.json",
+    "docker-compose.yml",
+    "grafana/dashboard.json",
+    "helm/.helmignore",
+    "helm/Chart.yaml",
+    "helm/helm_template_test.go",
+    "helm/templates/NOTES.txt",
+    "helm/templates/_helpers.tpl",
+    "helm/templates/deployment.yaml",
+    "helm/templates/hpa.yaml",
+    "helm/templates/ingress.yaml",
+    "helm/templates/secret.yaml",
+    "helm/templates/service.yaml",
+    "helm/templates/serviceaccount.yaml",
+    "helm/templates/tests/test-connection.yaml",
+    "helm/values.yaml",
+    "mcp.json",
+    "prometheus.yml",
+    "scripts/test-docker-nonroot.sh",
+    "sqlc.yaml"
+  ],
+  "apps": {
+    "dashboard": {
+      "files": 215,
+      "loc": 22319,
+      "ee_files": 88,
+      "package_name": "dashboard",
+      "package_version": "0.0.0"
+    },
+    "eoas": {
+      "files": 68,
+      "loc": 19908,
+      "ee_files": 0,
+      "package_name": "eoas",
+      "package_version": "2.3.0"
+    },
+    "example-app": {
+      "files": 61,
+      "loc": 11672,
+      "ee_files": 0,
+      "package_name": "example-app",
+      "package_version": "1.0.0"
+    },
+    "control-center": {
+      "files": 10,
+      "loc": 1127,
+      "ee_files": 0,
+      "package_name": "@xprem/control-center",
+      "package_version": "0.1.0"
+    },
+    "updates-debugger": {
+      "files": 1,
+      "loc": 6,
+      "ee_files": 0,
+      "package_name": "",
+      "package_version": ""
+    }
+  }
+}

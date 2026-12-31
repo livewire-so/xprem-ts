@@ -1,0 +1,608 @@
+// Deterministic stage-0 inventory generator for the Go -> TypeScript port.
+//
+// Reads only: tracked file paths, line counts, MIT-side import statements,
+// route string literals, environment-variable keys, and app package metadata.
+// Enterprise-edition (ee) source content is never inspected: ee files are
+// classified by path only, and ee dependency points are collected from the
+// MIT files that import ee packages.
+//
+// Outputs (all deterministic, sorted, no timestamps):
+//   MAPPING.tsv
+//   docs/porting/inventory.json
+//   docs/porting/inventory.md
+//   docs/porting/license-inventory.md
+//
+// Usage: node scripts/porting/generate-inventory.mjs [--check]
+//   --check  regenerate in memory and fail if committed outputs differ.
+
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+String.prototype.codeCompare = function (other) { return this < other ? -1 : this > other ? 1 : 0; };
+const PIN = "6c8db842db761fffe1c755247623b8df1b59048c";
+
+// Files created by the port itself (no upstream counterpart).
+const TS_ONLY = [
+  "UPSTREAM.md",
+  "SYNC_LEDGER.tsv",
+  "MAPPING.tsv",
+  "docs/porting/compatibility.md",
+  "docs/porting/inventory.json",
+  "docs/porting/inventory.md",
+  "docs/porting/license-inventory.md",
+  "scripts/porting/generate-inventory.mjs",
+  "scripts/porting/check-ee-boundary.mjs",
+  "scripts/porting/ee-import-baseline.tsv",
+  ".github/workflows/porting-boundary.yml",
+];
+const GENERATED_OUTPUTS = new Set([
+  "MAPPING.tsv",
+  "docs/porting/inventory.json",
+  "docs/porting/inventory.md",
+  "docs/porting/license-inventory.md",
+]);
+
+const ASSET_EXT = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".avif",
+  ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".zip",
+  ".gz", ".tgz", ".bin", ".pem", ".crt", ".key", ".der", ".wasm",
+]);
+const D3_PACKAGES = new Set([
+  "bucket", "crypto", "rollout", "update", "bsdiff", "keyStore",
+]);
+const D1_PACKAGES = new Set([
+  "types", "helpers", "validation", "version", "metrics",
+]);
+const D3_NAME = /(sign|bucket|rollout|manifest|publish|rollback|auth|token|client_ip|multipart|presign|cas_|seal)/i;
+
+function git(args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+function trackedFiles() {
+  // Files tracked at the pin, plus stage-0 additions already in the tree.
+  const atPin = git(["ls-tree", "-r", "--name-only", PIN])
+    .split("\n").filter(Boolean);
+  return [...new Set(atPin)].sort();
+}
+
+function isEe(path) {
+  return path.split("/").includes("ee");
+}
+function ext(path) {
+  const base = path.split("/").pop();
+  const i = base.lastIndexOf(".");
+  return i <= 0 ? "" : base.slice(i).toLowerCase();
+}
+function lineCount(path) {
+  // Count newline bytes only; content is not retained or emitted.
+  try {
+    const buf = readFileSync(join(root, path));
+    let n = 0;
+    for (const b of buf) if (b === 10) n++;
+    return buf.length && buf[buf.length - 1] !== 10 ? n + 1 : n;
+  } catch {
+    return 0;
+  }
+}
+function readText(path) {
+  try {
+    return readFileSync(join(root, path), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function licenseOf(path) {
+  if (isEe(path)) return "ee";
+  if (ASSET_EXT.has(ext(path))) return "asset";
+  if (path.includes("/testdata/") || path.startsWith("test/keys/")) return "asset";
+  if (path.startsWith("test/sample-exports/") || path.startsWith("test/test-updates/")) return "asset";
+  if (path.startsWith("test/load/results/")) return "asset";
+  if (path.endsWith(".lock") || path.endsWith("package-lock.json")) return "asset";
+  return "mit";
+}
+
+function tsPathOf(path, license) {
+  if (path === "go.mod") return "package.json";
+  if (path === "go.sum") return "package-lock.json";
+  if (path.endsWith("_test.go")) return path.slice(0, -"_test.go".length) + ".test.ts";
+  if (path.endsWith(".go")) return path.slice(0, -3) + ".ts";
+  return path;
+}
+
+function statusOf(path, license) {
+  if (license === "ee") return "excluded";
+  if (path.includes("/pgdb/")) return "generated";
+  if (path === "go.mod" || path === "go.sum") return "excluded";
+  return "pending";
+}
+
+function difficultyOf(path, license) {
+  if (license === "ee") return "D0"; // excluded; stub interfaces are D4 work at MIT call sites
+  const e = ext(path);
+  if (license === "asset") return "D0";
+  if ([".sql", ".json", ".yaml", ".yml", ".toml", ".md", ".sum", ".mod"].includes(e)) return "D0";
+  if (path.includes("/pgdb/")) return "D0";
+  if (path.startsWith("helm/") || path.startsWith("grafana/")) return "D0";
+  const pkg = path.startsWith("internal/") ? path.split("/")[1] : "";
+  const base = path.split("/").pop();
+  if (base === "LICENSE" || base.startsWith(".git") || base === ".keep") return "D0";
+  if (path.startsWith("apps/")) return "D1"; // already TypeScript: maintain/integrate
+  if (path === "cmd/api/main.go") return "D3"; // wiring incl. ee interface points
+  if (path.endsWith("_test.go")) {
+    return D3_PACKAGES.has(pkg) || path.startsWith("test/") ? "D2" : "D1";
+  }
+  if (D3_NAME.test(base) && (path.startsWith("internal/") || path.startsWith("config/"))) return "D3";
+  if (D3_PACKAGES.has(pkg)) return "D3";
+  if (D1_PACKAGES.has(pkg)) return "D1";
+  if (e === ".go" || e === ".ts" || e === ".tsx" || e === ".js" || e === ".mjs") return "D2";
+  return "D1";
+}
+
+function notesOf(path, license, status) {
+  const notes = [];
+  if (license === "ee") notes.push("ee: not ported; ts_path is the clean-room stub candidate path, stubs only at interface points");
+  if (status === "generated") notes.push("sqlc-generated; regenerate from queries/*.sql, do not hand-port");
+  if (path.endsWith("_test.go")) notes.push("port-or-judge decision in stage 1; exclusion needs recorded reason");
+  if (path.endsWith(".sql")) notes.push("keep as-is: SQL text unchanged");
+  if (path.includes("/migrations/") && path.endsWith(".sql")) notes.push("keep as-is: migration unchanged");
+  if (path.includes("/migrations/") && path.endsWith(".go") && !path.endsWith("_test.go")) notes.push("Go migration: port logic, migration unit unchanged");
+  if (/\.(ts|tsx)$/.test(path) && license === "mit") notes.push("already TypeScript; keep path and structure");
+  if (path === "go.mod" || path === "go.sum") notes.push("replaced by package.json/tsconfig.json");
+  if (path === "Dockerfile" || path === "Dockerfile-dev") notes.push("deployment asset: Node/Bun image counterpart in stage 8");
+  return notes.join("; ");
+}
+
+// ---- collect -------------------------------------------------------------
+const files = trackedFiles();
+const rows = files.map((path) => {
+  const license = licenseOf(path);
+  const status = statusOf(path, license);
+  return {
+    go_path: path,
+    ts_path: tsPathOf(path, license),
+    status,
+    license,
+    difficulty: difficultyOf(path, license),
+    divergence: license === "ee" ? "ee excluded from parity guarantee" : "",
+    last_synced_sha: PIN,
+    notes: notesOf(path, license, status),
+    loc: license === "ee" ? 0 : lineCount(path), // ee bytes never read
+  };
+});
+for (const path of TS_ONLY) {
+  rows.push({
+    go_path: "",
+    ts_path: path,
+    status: "ts-only",
+    license: "mit",
+    difficulty: "D0",
+    divergence: "port-only artifact; no upstream counterpart",
+    last_synced_sha: PIN,
+    notes: "stage-0 porting artifact",
+    loc: existsSync(join(root, path)) ? lineCount(path) : 0,
+  });
+}
+// Preserve manual ledger edits: status ported/stub, and any divergence,
+// notes, difficulty, or last_synced_sha that differs from the computed
+// value, survive regeneration unless --refresh-classification is passed.
+if (!process.argv.includes("--refresh-classification") && existsSync(join(root, "MAPPING.tsv"))) {
+  const prev = new Map();
+  const lines = readText("MAPPING.tsv").trimEnd().split("\n");
+  const header = lines[0].split("\t");
+  const idx = Object.fromEntries(header.map((h, i) => [h, i]));
+  for (const line of lines.slice(1)) {
+    const c = line.split("\t");
+    prev.set(c[idx.go_path] || c[idx.ts_path], c);
+  }
+  for (const r of rows) {
+    const c = prev.get(r.go_path || r.ts_path);
+    if (!c) continue;
+    if (["ported", "stub"].includes(c[idx.status])) r.status = c[idx.status];
+    for (const col of ["divergence", "notes", "difficulty", "last_synced_sha"]) {
+      if (c[idx[col]] && c[idx[col]] !== r[col]) r[col] = c[idx[col]];
+    }
+  }
+}
+rows.sort((a, b) =>
+  (a.go_path || a.ts_path).codeCompare(b.go_path || b.ts_path));
+
+// MIT-side ee dependency points + Go package graph + env keys + routes.
+const eeDeps = []; // {file, line, ee_package}
+const goEdges = new Map(); // pkg -> Set(pkg)
+const envKeys = new Map(); // key -> Set(file)
+const routes = new Map(); // route -> Set(file)
+const goImportRe = /^\s*(?:\w+\s+)?"(xprem\/[^"]+)"/;
+const envRe = /(?:GetEnv|os\.Getenv|os\.LookupEnv)\("([A-Z0-9_]+)"\)/g;
+const envTagRe = /env:"([A-Z0-9_]+)(?:,[^"]*)?"/g;
+const routeRe = /"(\/[A-Za-z0-9_\-.\/{}:*]*)"/g;
+
+for (const path of files) {
+  if (isEe(path)) continue; // never inspect ee content
+  if (!path.endsWith(".go")) continue;
+  const text = readText(path);
+  const pkg = path.split("/").slice(0, -1).join("/") || ".";
+  text.split("\n").forEach((line, i) => {
+    const m = line.match(goImportRe);
+    if (m) {
+      const target = m[1].replace(/^xprem\//, "");
+      if (target.startsWith("ee/") || target === "ee") {
+        eeDeps.push({ file: path, line: i + 1, ee_package: target });
+      } else if (!path.endsWith("_test.go") && target !== pkg) {
+        if (!goEdges.has(pkg)) goEdges.set(pkg, new Set());
+        goEdges.get(pkg).add(target);
+      }
+    }
+  });
+  for (const re of [envRe, envTagRe]) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      if (!envKeys.has(m[1])) envKeys.set(m[1], new Set());
+      envKeys.get(m[1]).add(path);
+    }
+  }
+  if ((path.startsWith("internal/router/") || path.startsWith("internal/handlers/") ||
+       path === "cmd/api/main.go") && !path.endsWith("_test.go")) {
+    routeRe.lastIndex = 0;
+    let m;
+    while ((m = routeRe.exec(text))) {
+      if (m[1].length < 2) continue;
+      if (!routes.has(m[1])) routes.set(m[1], new Set());
+      routes.get(m[1]).add(path);
+    }
+  }
+}
+// Dashboard MIT -> ee imports (path-level only).
+const tsEeDeps = [];
+for (const path of files) {
+  if (isEe(path) || !/\.(ts|tsx)$/.test(path)) continue;
+  const text = readText(path);
+  text.split("\n").forEach((line, i) => {
+    if (/(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'][^"']*(?:^|\/)ee\/[^"']*["']/.test(line)) {
+      tsEeDeps.push({ file: path, line: i + 1, import: line.trim().slice(0, 160) });
+    }
+  });
+}
+
+// Env keys referenced outside GetEnv literals: helm values, compose,
+// app bundles, and map-literal bucket names in MIT Go code.
+for (const path of files) {
+  if (isEe(path)) continue;
+  const isHelm = path.startsWith("helm/");
+  const isCompose = path === "docker-compose.yml";
+  const isApp = path.startsWith("apps/") && /\.(ts|tsx|js|json|yaml|yml)$/.test(path);
+  const isGoMap = path.endsWith(".go") && !path.endsWith("_test.go");
+  if (!isHelm && !isCompose && !isApp && !isGoMap) continue;
+  const text = readText(path);
+  const patterns = [];
+  if (isHelm || isCompose) patterns.push(/\b([A-Z][A-Z0-9_]{2,})\s*[:=]/g);
+  if (isApp) patterns.push(/\b((?:VITE|EXPO_PUBLIC|XPREM)_[A-Z0-9_]+)\b/g);
+  if (isGoMap) patterns.push(/"([A-Z][A-Z0-9_]*_(?:NAME|PATH|URL|KEY|SECRET|TOKEN|MODE|ENABLED|DISABLED))"/g);
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(text))) {
+      if (!envKeys.has(m[1])) envKeys.set(m[1], new Set());
+      envKeys.get(m[1]).add(path);
+    }
+  }
+}
+
+// DefaultEnvValues map in config/config.go: literal defaults only;
+// computed defaults (resolveDefaultBaseUrl) are recorded as "<computed>".
+const envDefaults = {};
+{
+  const cfg = readText("config/config.go");
+  const block = cfg.match(/var DefaultEnvValues = map\[string\]string\{([\s\S]*?)\n\}/);
+  if (block) {
+    for (const m of block[1].matchAll(/"([A-Z0-9_]+)":\s*(?:"([^"]*)"|(\w+\(\)))/g)) {
+      envDefaults[m[1]] = m[2] !== undefined ? m[2] : "<computed>";
+    }
+  }
+}
+
+function summarize(keyFn) {
+  const out = {};
+  for (const r of rows) {
+    if (!r.go_path) continue;
+    const k = keyFn(r);
+    out[k] = out[k] || { files: 0, loc: 0 };
+    out[k].files++;
+    out[k].loc += r.loc;
+  }
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.codeCompare(b)));
+}
+
+const byLicense = summarize((r) => r.license);
+const byDifficulty = summarize((r) => r.difficulty);
+const byTopDir = summarize((r) => r.go_path.split("/")[0]);
+const byStatus = summarize((r) => r.status);
+
+const packages = {};
+for (const r of rows) {
+  if (!r.go_path) continue;
+  const dir = r.go_path.split("/").slice(0, -1).join("/") || ".";
+  packages[dir] = packages[dir] || { files: 0, loc: 0, license: r.license, deps: [] };
+  packages[dir].files++;
+  packages[dir].loc += r.loc;
+  if (packages[dir].license !== r.license) packages[dir].license = "mixed";
+}
+for (const [pkg, deps] of [...goEdges.entries()].sort()) {
+  if (packages[pkg]) packages[pkg].deps = [...deps].sort();
+}
+
+const sqlFiles = files.filter((f) => f.endsWith(".sql"));
+const inventory = {
+  pin: PIN,
+  generated_by: "scripts/porting/generate-inventory.mjs",
+  totals: { tracked_files: files.length, mapping_rows: rows.length },
+  by_license: byLicense,
+  by_difficulty: byDifficulty,
+  by_top_dir: byTopDir,
+  by_status: byStatus,
+  packages: Object.fromEntries(Object.entries(packages).sort(([a], [b]) => a.codeCompare(b))),
+  ee_dependency_points: eeDeps.sort((a, b) =>
+    a.file.codeCompare(b.file) || a.line - b.line),
+  dashboard_ee_imports: tsEeDeps.sort((a, b) =>
+    a.file.codeCompare(b.file) || a.line - b.line),
+  env_keys: Object.fromEntries(
+    [...new Set([...envKeys.keys(), ...Object.keys(envDefaults)])]
+      .sort((a, b) => a.codeCompare(b))
+      .map((k) => [k, {
+        default: envDefaults[k] ?? null,
+        files: [...(envKeys.get(k) || [])].sort(),
+      }])),
+  routes: Object.fromEntries(
+    [...routes.entries()].sort(([a], [b]) => a.codeCompare(b))
+      .map(([k, v]) => [k, [...v].sort()])),
+  sql: {
+    files: sqlFiles,
+    postgres_sql_migrations: sqlFiles.filter((f) => f.includes("database/postgres/migrations/")).length,
+    postgres_go_migrations: files.filter((f) =>
+      f.includes("database/postgres/migrations/") && f.endsWith(".go") &&
+      !f.endsWith("_test.go") && !f.endsWith("engine.go")),
+    migration_dir_files: files.filter((f) => f.includes("database/postgres/migrations/")).length,
+    clickhouse_migrations: sqlFiles.filter((f) => f.includes("clickhouse")).length,
+    query_files: sqlFiles.filter((f) => f.includes("/queries/")),
+    sqlc_named_queries: sqlFiles.filter((f) => f.includes("/queries/"))
+      .reduce((n, f) => n + (readText(f).match(/^-- name:/gm) || []).length, 0),
+    create_table_statements: sqlFiles
+      .filter((f) => f.includes("database/postgres/migrations/"))
+      .reduce((n, f) => n + (readText(f).match(/create table/gi) || []).length, 0),
+  },
+  tests: {
+    go_test_files: files.filter((f) => f.endsWith("_test.go")).length,
+    by_top_dir: summarize((r) => r.go_path.endsWith("_test.go") ? r.go_path.split("/")[0] : "(non-test)"),
+  },
+  deployment_assets: files.filter((f) =>
+    /^(Dockerfile|docker-compose|prometheus\.yml|mcp\.json|Makefile|\.dockerignore|sqlc\.yaml|helm\/|grafana\/|scripts\/|\.github\/workflows\/)/.test(f) ||
+    /^apps\/[^/]+\/(package\.json|vite\.config\.[tj]s|app\.json|metro\.config\.js)$/.test(f)),
+  apps: Object.fromEntries(
+    ["dashboard", "eoas", "example-app", "control-center", "updates-debugger"].map((app) => {
+      const appFiles = rows.filter((r) => r.go_path.startsWith(`apps/${app}/`));
+      const pkgJson = readText(`apps/${app}/package.json`);
+      let name = "", version = "";
+      try {
+        const parsed = JSON.parse(pkgJson);
+        name = parsed.name || "";
+        version = parsed.version || "";
+      } catch { /* no package.json */ }
+      return [app, {
+        files: appFiles.length,
+        loc: appFiles.reduce((s, r) => s + r.loc, 0),
+        ee_files: appFiles.filter((r) => r.license === "ee").length,
+        package_name: name,
+        package_version: version,
+      }];
+    })),
+};
+
+// ---- render --------------------------------------------------------------
+const tsvHeader = ["go_path", "ts_path", "status", "license", "difficulty",
+  "divergence", "last_synced_sha", "notes"].join("\t");
+const mappingTsv = [tsvHeader, ...rows.map((r) =>
+  [r.go_path, r.ts_path, r.status, r.license, r.difficulty,
+   r.divergence, r.last_synced_sha, r.notes].join("\t"))].join("\n") + "\n";
+
+function table(obj, cols) {
+  const head = `| ${cols.join(" | ")} |`;
+  const sep = `| ${cols.map(() => "---").join(" | ")} |`;
+  const body = Object.entries(obj).map(([k, v]) =>
+    `| ${[k, ...cols.slice(1).map((c) => v[c.toLowerCase()])].join(" | ")} |`);
+  return [head, sep, ...body].join("\n");
+}
+
+const eePkgs = [...new Set(eeDeps.map((d) => d.ee_package))].sort();
+const inventoryMd = `# Stage-0 inventory
+
+Generated by \`scripts/porting/generate-inventory.mjs\` from upstream pin
+\`${PIN}\`. Do not edit by hand; regenerate instead. Machine-readable form:
+\`inventory.json\` in this directory. Per-file mapping: \`MAPPING.tsv\` at the
+repository root.
+
+## Totals
+
+- Tracked files at pin: ${files.length}
+- Mapping rows (including port-only artifacts): ${rows.length}
+- Go test files: ${inventory.tests.go_test_files}
+- SQL files: ${sqlFiles.length} (Postgres SQL migrations ${inventory.sql.postgres_sql_migrations}, Go migrations ${inventory.sql.postgres_go_migrations.length}, ClickHouse migrations ${inventory.sql.clickhouse_migrations}, sqlc named queries ${inventory.sql.sqlc_named_queries})
+- Environment/config keys inventoried: ${Object.keys(inventory.env_keys).length} (defaults in inventory.json)
+- Route literals found in router/handlers: ${routes.size}
+- LOC for asset files (lockfiles, fixtures, binaries) is a newline count, not source size.
+
+## By license
+
+${table(byLicense, ["License", "Files", "LOC"])}
+
+## By difficulty (draft)
+
+${table(byDifficulty, ["Difficulty", "Files", "LOC"])}
+
+## By top-level directory
+
+${table(byTopDir, ["Directory", "Files", "LOC"])}
+
+## By mapping status
+
+${table(byStatus, ["Status", "Files", "LOC"])}
+
+## Apps
+
+| App | Files | LOC | ee files | Package | Version |
+| --- | --- | --- | --- | --- | --- |
+${Object.entries(inventory.apps).map(([k, v]) =>
+  `| ${k} | ${v.files} | ${v.loc} | ${v.ee_files} | ${v.package_name} | ${v.package_version} |`).join("\n")}
+
+## ee dependency points (MIT Go code importing ee)
+
+${eeDeps.length} import sites in ${new Set(eeDeps.map((d) => d.file)).size} MIT files,
+covering ${eePkgs.length} ee packages: ${eePkgs.map((p) => `\`${p}\``).join(", ")}.
+Dashboard MIT code importing ee paths: ${tsEeDeps.length} sites.
+Full list with line numbers: \`inventory.json\` (\`ee_dependency_points\`,
+\`dashboard_ee_imports\`). Fallback replacements are specified in
+\`license-inventory.md\` and \`compatibility.md\`.
+
+## Reconciliation with planning estimates
+
+- Migrations: planning said 57. Measured: the Postgres migrations
+  directory holds ${inventory.sql.migration_dir_files} files =
+  ${inventory.sql.postgres_sql_migrations} SQL migrations +
+  ${inventory.sql.postgres_go_migrations.length} Go migrations + engine +
+  tests. Migration units are SQL + Go migrations; all are kept unchanged
+  as units, Go migration logic is ported.
+- sqlc: ${inventory.sql.sqlc_named_queries} named queries in
+  ${inventory.sql.query_files.length} query files;
+  ${inventory.sql.create_table_statements} CREATE TABLE statements.
+- ee originals remain in the tree at stage 0 (${byLicense.ee.files} files).
+  Distribution is gated on their replacement by clean-room stubs;
+  \`check-ee-boundary.mjs --distribution\` fails while they remain.
+
+## External surface
+
+- Routes: see \`inventory.json\` \`routes\` (literals from \`internal/router\`
+  and \`internal/handlers\`; registration semantics are verified by the
+  stage-1 judge, not by this inventory).
+- SQL: Postgres migrations and query files are kept byte-identical;
+  ClickHouse migrations are retained in-tree, implementation excluded.
+- Storage/signing/bucketing packages: \`internal/objectstore\`,
+  \`internal/crypto\`, \`internal/keyStore\`, \`internal/bucket\`,
+  \`internal/rollout\` (see \`packages\` in \`inventory.json\` for the
+  dependency graph).
+- Deployment assets: ${inventory.deployment_assets.length} files
+  (Docker, compose, helm, grafana, CI workflows; list in \`inventory.json\`).
+`;
+
+const licenseMd = `# License inventory and distribution allowlist
+
+Generated by \`scripts/porting/generate-inventory.mjs\` from upstream pin
+\`${PIN}\`. Per-file classification is in \`MAPPING.tsv\` (column
+\`license\`). This document is an engineering inventory, not legal advice;
+the clean-room procedure requires separate legal review before public
+distribution.
+
+## License boundary
+
+- Every directory named \`ee/\` at any depth (for example \`ee/\` and
+  \`apps/dashboard/src/ee/\`) is under the Mercure Technologies Enterprise
+  Edition License (see \`ee/LICENSE\` in the upstream tree). Everything
+  else is MIT (see \`LICENSE.md\`).
+- Classification rule used by the generator: a file is \`ee\` if any path
+  segment is exactly \`ee\`; binary/test-fixture/lockfile files outside
+  \`ee/\` are \`asset\`; all other files are \`mit\`. Third-party material
+  inside the MIT tree keeps its own license (for example
+  \`internal/bsdiff/LICENSE\`, test fixture licenses, fonts, logos, and npm
+  dependencies, whose license inventory is a stage-8 deliverable). Test
+  private keys under \`test/keys/\` and example-app certs are fixtures and
+  are never distributed.
+- The ee license allows free production use of some features (for example
+  Observe) but that permission does not extend to a build that adds or
+  substitutes for a license-key feature (SSO, RBAC, audit, API token
+  restrictions, and similar). The port does not interpret the free-use
+  permission as permission to reimplement or distribute ee features; the
+  community fallbacks below need legal review before public distribution
+  precisely because of the substitution clause.
+
+${table(byLicense, ["License", "Files", "LOC"])}
+
+## Distribution allowlist
+
+- Distributable in the TypeScript port: \`mit\` files (ported or kept) and
+  \`asset\` files that are not derived from ee code, subject to their own
+  notices (for example \`internal/bsdiff/LICENSE\`).
+- Never distributable from this port: any \`ee\` file content, in source,
+  bundle, source map, or CI artifact form. ee paths in the port contain
+  only clean-room stubs written from MIT-side interface signatures and the
+  community-mode behavior specification; stub authors must not read ee
+  source.
+- Enforcement: \`scripts/porting/check-ee-boundary.mjs\` (CI workflow
+  \`.github/workflows/porting-boundary.yml\`) fails on new ee imports from
+  MIT code (upstream dashboard sites are frozen in
+  \`scripts/porting/ee-import-baseline.tsv\`), on mapping/license
+  inconsistencies, on unmarked ee stubs, and on artifact trees whose paths
+  or text content reference ee code. MIT and third-party license notices
+  must ship inside every distribution artifact (Docker image, npm package,
+  templates).
+- Stage-0 state: ee originals remain in the tree and nothing here is
+  distributable yet. \`check-ee-boundary.mjs --distribution\` fails while
+  any ee original remains; distribution is gated on stub replacement.
+
+## ee dependency points and community fallback
+
+MIT Go code imports ee packages at ${eeDeps.length} sites in
+${new Set(eeDeps.map((d) => d.file)).size} files (all under
+\`internal/router\`); dashboard MIT code imports ee paths at
+${tsEeDeps.length} sites. Exact sites: \`inventory.json\`.
+
+| ee package | Community fallback in the port | Direction |
+| --- | --- | --- |
+| \`ee/rbac\` | Admin/member roles only; finer permission checks deny | fail-closed |
+| \`ee/apikeyrestrictions\` | No per-key restrictions beyond authentication | fail-open, intentional |
+| \`ee/geoip\` | No GeoIP enrichment; location-dependent rules see no location | rule-dependent |
+| \`ee/branchprotection\` | No branch protection rules | fail-open, intentional |
+| \`ee/audit\` | No audit log writes | n/a |
+| \`ee/identity\` | No device check-in recording | n/a |
+| \`ee/observe\` | Ingest endpoints ack-and-drop after auth and rate limits; no ClickHouse writes | n/a |
+| \`ee/sso\` | Local accounts only; SSO-only accounts cannot sign in | fail-closed |
+| \`ee/licensing\` | No license key checks; license status routes report community mode | n/a |
+| \`ee/mcptools\` | MIT MCP tools only; ee tool calls return an unsupported error | fail-closed |
+| \`ee/symbolication\` | No symbolication; source-map upload follows the MIT upload path | n/a |
+| \`ee/telemetry\` | No telemetry reporting | n/a |
+| custom attributes (license-listed, no MIT import site) | Not implemented | fail-closed |
+
+Dashboard ee screens (permissions, SSO, license, Observe navigation) are
+removed or replaced by inactive stubs in the dashboard stage; the frozen
+import baseline must only shrink.
+
+Fallback behavior is an intentional divergence from the Go original and is
+recorded in \`compatibility.md\`. Fail-open rows are security-relevant
+divergences and must be called out in deployment documentation; every other
+unsupported permission feature fails closed.
+`;
+
+const outputs = new Map([
+  ["MAPPING.tsv", mappingTsv],
+  ["docs/porting/inventory.json", JSON.stringify(inventory, null, 2) + "\n"],
+  ["docs/porting/inventory.md", inventoryMd],
+  ["docs/porting/license-inventory.md", licenseMd],
+]);
+
+if (process.argv.includes("--check")) {
+  let failed = false;
+  for (const [path, content] of outputs) {
+    const current = existsSync(join(root, path)) ? readText(path) : "";
+    if (current !== content) {
+      console.error(`stale: ${path} (regenerate with node scripts/porting/generate-inventory.mjs)`);
+      failed = true;
+    }
+  }
+  process.exit(failed ? 1 : 0);
+}
+for (const [path, content] of outputs) {
+  writeFileSync(join(root, path), content);
+  console.log(`wrote ${path} (${content.length} bytes)`);
+}
+console.log(`tracked=${files.length} rows=${rows.length} ee_deps=${eeDeps.length} env_keys=${envKeys.size} routes=${routes.size}`);
