@@ -4,7 +4,7 @@ import { pemDecode } from "../internal/crypto/crypto.ts";
 import { bytesEqual } from "../internal/gostd/bytes.ts";
 import { base64StdDecode } from "../internal/gostd/encoding_base64.ts";
 import { stringFromUtf8, utf8Bytes } from "../internal/gostd/strings.ts";
-import { parseMediaType } from "../internal/handlers/http_seam.ts";
+import { parseMediaType } from "../internal/middleware/http.ts";
 import { mainPublicKey } from "../internal/keyStore/keyStore.ts";
 import { PortError } from "../internal/types/errors.ts";
 

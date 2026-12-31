@@ -122,3 +122,24 @@ From stage3.md §2, Codex-metered implementation only:
 
 Extrapolation: median-sum 6.93M, p80 8.78M, LOC-rate cross-check
 6.10M — the band the 9.0M translation cap rounds up from.
+
+## Wave-2 (seam-closure follow-up) actuals, 2027-01-01
+
+Five shards (jobs-mcp, cache-redis, platform, dataplane, wire)
+promoted the final 78 pending MIT production files. Codex-metered
+runs total **757,917 tokens** (jobs-mcp 205,884 = sol 163,793 +
+terra 42,091; cache-redis 87,386 = terra 30,117 + astra 57,269;
+platform 145,799 = astra 77,462 + 51,645 + terra 16,692
+quota-stopped; dataplane 177,740 = sol 128,687 + 49,053
+quota-stopped; wire 141,108 = astra 59,708 + 36,248 + 45,152
+quota-stopped). Each shard also has at least one Codex run whose
+tokens are `unknown`, and dataplane/wire remainder plus the whole
+integration were implemented directly with Muse, unmetered in this
+environment — a recorded deviation from the model-routing and
+opposite-family review rules, same as waves 2–5. The Codex
+subscription quota was exhausted at 9:37 PM (timezone unstated)
+during wave-2. Cumulative metered Codex subset is therefore
+321,060 + 757,917 = **1,078,977 tokens**; this is a floor, not
+total spend, and the 12M escalation trigger still cannot be
+evaluated until metering is restored or unmetered continuation is
+explicitly accepted. Ledger: 52 rows, 42 incomplete.

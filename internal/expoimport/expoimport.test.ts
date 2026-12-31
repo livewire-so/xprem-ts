@@ -93,9 +93,9 @@ function makeFakes(): Fakes {
         url: "https://assets.example/launch",
       }),
       assets: [],
-      extra: { expoClient: { name: "app" } },
+      extra: new Map([["expoClient", { name: "app" }]]),
     }),
-    assetRequestHeaders: {},
+    assetRequestHeaders: new Map(),
   });
   const apps = {
     getAppById: async (_ctx: ServiceContext, id: string) => {
