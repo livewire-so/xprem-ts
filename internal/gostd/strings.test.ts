@@ -5,12 +5,15 @@ import {
   byteLength,
   equalFold,
   fields,
+  split,
   stringCompare,
   stringFromUtf8,
   trimLeft,
   trimPrefix,
   trimRight,
   trimSpace,
+  toLower,
+  toUpper,
   trimSuffix,
   utf8Bytes,
 } from "./strings.ts";
@@ -78,4 +81,43 @@ test("EqualFold uses simple case folding orbits", () => {
   assert.equal(equalFold("\u03a3", "\u03c2"), true); // Sigma / final sigma
   assert.equal(equalFold("abc", "abd"), false);
   assert.equal(equalFold("ab", "abc"), false);
+});
+
+test("Split follows strings.Split, empty sep splits per rune", () => {
+  assert.deepEqual(split("a,b,", ","), ["a", "b", ""]);
+  assert.deepEqual(split("", ","), [""]);
+  assert.deepEqual(split("abc", ""), ["a", "b", "c"]);
+  assert.deepEqual(split("héllo", ""), ["h", "é", "l", "l", "o"]);
+  assert.deepEqual(split("", ""), []);
+  assert.deepEqual(split("aaa", "aa"), ["", "a"]);
+  assert.deepEqual(split("abc", "x"), ["abc"]);
+  assert.deepEqual(split("a𝄞b", ""), ["a", "𝄞", "b"]);
+});
+
+test("ToLower/ToUpper are simple mappings, no expansion or context", () => {
+  assert.equal(toLower("ΟΣ Σ"), "οσ σ"); // no final-sigma rule
+  assert.equal(toUpper("ος σ ς"), "ΟΣ Σ Σ");
+  assert.equal(toUpper("ß ﬀ"), "ß ﬀ"); // no SS/FF expansion
+  assert.equal(toLower("İ"), "i");
+  assert.equal(toUpper("ı ſ"), "I S");
+  assert.equal(toLower("K"), "k");
+  assert.equal(toUpper("ǆ"), "Ǆ");
+  assert.equal(toLower("ǅ"), "ǆ");
+  assert.equal(toUpper("\u{1f80}"), "\u{1f88}");
+  // Runes Go's table does not map stay unchanged even though newer
+  // Unicode platform mappings would case-map them.
+  assert.equal(toLower("\u{10d50}"), "\u{10d50}");
+  assert.equal(toUpper("\u{10d70}"), "\u{10d70}");
+  assert.equal(toLower("Hello"), "hello");
+  assert.equal(toUpper("Hello"), "HELLO");
+});
+
+test("EqualFold full SimpleFold orbits", () => {
+  assert.equal(equalFold("µ", "Μ"), true); // micro sign / Mu
+  assert.equal(equalFold("ǅ", "ǆ"), true);
+  assert.equal(equalFold("ß", "ẞ"), true);
+  assert.equal(equalFold("ᾈ", "ᾀ"), true);
+  assert.equal(equalFold("ﬀ", "FF"), false);
+  assert.equal(equalFold("\u{1c89}", "\u{1c8a}"), false);
+  assert.equal(equalFold("\u{10d50}", "\u{10d70}"), false);
 });

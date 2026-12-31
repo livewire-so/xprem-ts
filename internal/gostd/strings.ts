@@ -175,32 +175,129 @@ export function fields(s: string): string[] {
   return fields;
 }
 
+// strings.Split: splits after each occurrence of sep. An empty sep
+// splits after each rune (Go: each UTF-8 sequence); splitting the
+// empty string by an empty sep yields no elements, by a non-empty
+// sep one empty element.
+export function split(s: string, sep: string): string[] {
+  if (sep === "") return [...s];
+  const parts: string[] = [];
+  let rest = s;
+  for (;;) {
+    const at = rest.indexOf(sep);
+    if (at < 0) {
+      parts.push(rest);
+      return parts;
+    }
+    parts.push(rest.slice(0, at));
+    rest = rest.slice(at + sep.length);
+  }
+}
+
+// Case mapping and folding follow Go's unicode simple mappings
+// (unicode.ToLower/ToUpper/SimpleFold), not JS full mappings: no
+// expansions (ß stays ß under toUpper, ﬀ stays ﬀ), no context
+// (Σ lowers to σ even word-finally, never ς). The platform
+// single-rune mapping reproduces Go's for almost every rune; the
+// overrides below are the exhaustive difference between Go 1.26's
+// tables and the platform (Node 24, Unicode 17) mappings over all
+// code points, derived by running Go's unicode package against the
+// JS mappings. Identity ranges pin runes newer Unicode case-maps
+// but Go's table does not (e.g. U+1C89, Georgian Extended
+// U+10D50..U+10D65): Go leaves them unchanged, so must we.
+// Regenerate when Go's Unicode version moves.
+const FOLD_OVERRIDES = new Map<number, number>([
+  [0x399, 0x345], [0x39c, 0xb5], [0x3b9, 0x345], [0x3bc, 0xb5],
+  [0x3d0, 0x3b2], [0x3d1, 0x3b8], [0x3d5, 0x3c6], [0x3d6, 0x3c0],
+  [0x3f0, 0x3ba], [0x3f1, 0x3c1], [0x3f5, 0x3b5], [0x1c80, 0x432],
+  [0x1c81, 0x434], [0x1c82, 0x43e], [0x1c83, 0x441], [0x1c84, 0x442],
+  [0x1c85, 0x442], [0x1c86, 0x44a], [0x1c87, 0x463], [0x1e9b, 0x1e61],
+  [0x1fbe, 0x345], [0xa64a, 0x1c88], [0xa64b, 0x1c88],
+]);
+const LOWER_OVERRIDES = new Map<number, number>([[0x130, 0x69]]);
+const UPPER_OVERRIDES = new Map<number, number>([
+  [0x1fb3, 0x1fbc], [0x1fc3, 0x1fcc], [0x1ff3, 0x1ffc],
+]);
+// Greek with ypogegrammeni: JS uppercases to two runes, Go's simple
+// mapping is the single prosgegrammeni capital eight above.
+const UPPER_RANGES: Array<[number, number]> = [
+  [0x1f80, 0x1f87], [0x1f90, 0x1f97], [0x1fa0, 0x1fa7],
+];
+const LOWER_IDENTITY: Array<[number, number]> = [
+  [0x1c89, 0x1c89], [0xa7cb, 0xa7cc], [0xa7ce, 0xa7ce],
+  [0xa7d2, 0xa7d2], [0xa7d4, 0xa7d4], [0xa7da, 0xa7da],
+  [0xa7dc, 0xa7dc], [0x10d50, 0x10d65], [0x16ea0, 0x16eb8],
+];
+const UPPER_IDENTITY: Array<[number, number]> = [
+  [0x19b, 0x19b], [0x264, 0x264], [0x1c8a, 0x1c8a],
+  [0xa7cd, 0xa7cd], [0xa7cf, 0xa7cf], [0xa7d3, 0xa7d3],
+  [0xa7d5, 0xa7d5], [0xa7db, 0xa7db], [0x10d70, 0x10d85],
+  [0x16ebb, 0x16ed3],
+];
+
+function inRanges(ranges: Array<[number, number]>, cp: number): boolean {
+  return ranges.some(([lo, hi]) => cp >= lo && cp <= hi);
+}
+
+// One rune through a simple case mapping: override first, then the
+// platform mapping when it is a single rune, else the rune itself
+// (a multi-rune platform result is a full mapping Go does not do).
+function mapRune(
+  ch: string,
+  upper: boolean,
+): string {
+  const cp = ch.codePointAt(0) as number;
+  const override = (upper ? UPPER_OVERRIDES : LOWER_OVERRIDES).get(cp);
+  if (override !== undefined) return String.fromCodePoint(override);
+  if (upper && inRanges(UPPER_RANGES, cp)) {
+    return String.fromCodePoint(cp + 8);
+  }
+  if (inRanges(upper ? UPPER_IDENTITY : LOWER_IDENTITY, cp)) return ch;
+  const mapped = upper ? ch.toUpperCase() : ch.toLowerCase();
+  return [...mapped].length === 1 ? mapped : ch;
+}
+
+// strings.ToLower: per-rune unicode.ToLower. İ (U+0130) lowers to
+// plain i in Go; ß and ﬀ are unchanged by toUpper.
+export function toLower(s: string): string {
+  return [...s].map((ch) => mapRune(ch, false)).join("");
+}
+
+// strings.ToUpper: per-rune unicode.ToUpper.
+export function toUpper(s: string): string {
+  return [...s].map((ch) => mapRune(ch, true)).join("");
+}
+
 // strings.EqualFold: Unicode simple case folding equality, not
 // locale lowercasing. Go folds through unicode.SimpleFold cycles, so
-// 'K' = 'k' = U+212A (Kelvin), 's' = 'S' = U+017F (long s), and
-// Sigma has a three-rune cycle. JS toLowerCase alone misses the
-// Kelvin/long-s folds (and encoding/json's field fallback is
-// EqualFold, so the miss is observable there). The fold key below
-// canonicalizes each rune to the smallest code point in its fold
-// orbit as approximated by lower/upper mappings plus the recorded
-// special orbits; full SimpleFold table parity is a stage-5 gate
-// (stage4-freeze.md section 16).
+// 'K' = 'k' = U+212A (Kelvin), 's' = 'S' = U+017F (long s), Sigma has
+// a three-rune cycle, and the micro sign folds with Mu. The fold key
+// canonicalizes each rune through the override table above plus the
+// special orbits and single-rune lowercasing; with the overrides
+// this matches Go's SimpleFold orbits for every code point
+// (verified exhaustively against Go 1.26, including no false
+// positives from newer-Unicode platform mappings). Go compares rune
+// by rune, so different rune counts are unequal. (encoding/json's
+// field fallback is EqualFold, so parity is observable there.)
 const FOLD_SPECIALS = new Map<number, number>([
   [0x212a, 0x6b], // Kelvin sign folds with K/k
   [0x017f, 0x73], // long s folds with S/s
   [0x03c2, 0x03c3], // final sigma folds with Sigma/sigma
 ]);
 
-function foldKey(ch: string): string {
+function foldKey(ch: string): number {
   const cp = ch.codePointAt(0) as number;
+  const override = FOLD_OVERRIDES.get(cp);
+  if (override !== undefined) return override;
+  if (inRanges(LOWER_IDENTITY, cp)) return cp;
   const special = FOLD_SPECIALS.get(cp);
-  if (special !== undefined) return String.fromCodePoint(special);
+  if (special !== undefined) return special;
   const lower = ch.toLowerCase();
   // Multi-rune lower mappings (e.g. U+0130) are not simple folds;
-  // Go compares rune-by-rune, so such a rune folds only with itself.
-  if ([...lower].length !== 1) return ch;
+  // such a rune folds only with itself.
+  if ([...lower].length !== 1) return cp;
   const lowerCp = lower.codePointAt(0) as number;
-  return String.fromCodePoint(FOLD_SPECIALS.get(lowerCp) ?? lowerCp);
+  return FOLD_SPECIALS.get(lowerCp) ?? lowerCp;
 }
 
 export function equalFold(a: string, b: string): boolean {
