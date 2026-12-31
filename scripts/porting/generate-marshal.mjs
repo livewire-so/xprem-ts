@@ -54,6 +54,19 @@ export const MARSHAL_TARGETS = [
   "internal/types/types.go",
   "internal/types/update_feed_cursor.go",
   "config/apps.go",
+  "internal/mcptools/get_apps.go",
+  "internal/mcptools/get_branches.go",
+  "internal/mcptools/get_certificate.go",
+  "internal/mcptools/get_channels.go",
+  "internal/mcptools/get_server_config.go",
+  "internal/mcptools/get_update_patches.go",
+  "internal/mcptools/get_update_rollout.go",
+  "internal/mcptools/get_updates.go",
+  "internal/mcptools/manage_branches.go",
+  "internal/mcptools/manage_channels.go",
+  "internal/mcptools/publish_updates.go",
+  "internal/mcptools/register.go",
+  "internal/mcptools/whoami.go",
 ];
 
 // --- Renaming (PORTING.md section 1 acronym table) ---
