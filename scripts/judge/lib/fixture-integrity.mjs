@@ -16,7 +16,7 @@ export const FIXTURE_VERSIONS = {
   rollout: 2,
   signing: 2,
   goJson: 2,
-  blackbox: 2,
+  blackbox: 3,
 };
 
 export const REQUIRED_ROLLOUT_NAMED = [
@@ -134,6 +134,14 @@ export const REQUIRED_BLACKBOX_CASES = [
   "branch-lists-invalid-platform",
   "unknown-route",
   "manifest-wrong-method",
+  "manifest-channel-rollout-in-boundary",
+  "manifest-channel-rollout-out-boundary",
+  "manifest-channel-rollout-no-client-id",
+  "manifest-surf-honoured",
+  "manifest-surf-refused-token",
+  "manifest-surf-refused-failed-update",
+  "manifest-surf-blocked-channel",
+  "branch-lists-surf-blocked-channel",
 ];
 
 // Per-case request+assertion fingerprints (canonical-JSON SHA-256 of the
@@ -169,6 +177,14 @@ export const REQUIRED_BLACKBOX_CASE_FINGERPRINTS = {
   "branch-lists-invalid-platform": "7230fb9e99e9e7765deff398a6a012230f216fd2d665d146331735a857a4de6e",
   "unknown-route": "45a874a6bf3e60b71b49172cda8a3a4501dabcb8eb39a2be6554cd31fc67625b",
   "manifest-wrong-method": "06cdcf11207bcb4233713a35ca46a1d3552390622d53b0392a7068748696b07d",
+  "manifest-channel-rollout-in-boundary": "ee328d31d9c185dad046871f50219e5919a273ef3baaaf83d17273dd1f1b03e0",
+  "manifest-channel-rollout-out-boundary": "6ef67669607489486535bf8f2df437eac784aec00f08dd81d4bb05af7d6d0e47",
+  "manifest-channel-rollout-no-client-id": "e059db9035692c3bd4a4f0aecb8b5e331af5ef242c5ca305f676c5bf0103a335",
+  "manifest-surf-honoured": "4e5fbcb085b58b96ecb7bb0a40775b1ba2d6f2f0d22aa94f3ef867571d33cab5",
+  "manifest-surf-refused-token": "865e7aeefca9a9030dc3818bc4717dbe6b2f818fa45a81ce01ab2733b1de02d5",
+  "manifest-surf-refused-failed-update": "583e5ac84b01b9dacdc2ec2e1e6aee1dd6a6ecb6f41a0f67652fbad4c13ea75b",
+  "manifest-surf-blocked-channel": "85a7a3817b961b027c45876db223078cb8b3274b32da37b0854b65ff21d58400",
+  "branch-lists-surf-blocked-channel": "036e5c413e8991553ca0ac0e84c6e2b8b7047cab493b5304e38dfbf8c1071afa",
 };
 
 export const MIN_BULK_DEVICES = 2000;

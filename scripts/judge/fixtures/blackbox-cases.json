@@ -1599,6 +1599,1051 @@
     "method": "POST",
     "path": "/manifest"
    }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T01:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "preview"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "33333333-3333-4333-8333-333333333333"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "qJ9Wcg2HP8_5GPMM8YtuuTncL2L9DWcPYmWWWO9MhQo"
+         },
+         "launchAsset.key": {
+          "exact": "5fe029c9e096fef65a58135786229944"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=qJ9Wcg2HP8_5GPMM8YtuuTncL2L9DWcPYmWWWO9MhQo&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "preview"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"preview\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-channel-rollout-in-boundary",
+   "note": "Active channel rollout: channel rollout maps to main with a 50% rollout to preview; rollout row UUID 55555555-5555-4555-8555-555555555555 is the bucketing salt. This client buckets to 0.4999990280... (< 0.5, in), so the preview update is served.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "00000000-0000-4000-8000-0000000343bb",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "rollout",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T00:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "11111111-1111-4111-8111-111111111111"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
+         },
+         "launchAsset.key": {
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-channel-rollout-out-boundary",
+   "note": "Same active channel rollout, other side of the boundary: this client buckets to 0.5000002312... (>= 0.5, out under the strict <), so the mapped main update is served.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "00000000-0000-4000-8000-000000122143",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "rollout",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T00:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "11111111-1111-4111-8111-111111111111"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
+         },
+         "launchAsset.key": {
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-channel-rollout-no-client-id",
+   "note": "No EAS-Client-ID on the rollout channel: bucket is 1.0, never inside the rollout, so the mapped main update is served.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "rollout",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T01:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "preview"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "33333333-3333-4333-8333-333333333333"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "qJ9Wcg2HP8_5GPMM8YtuuTncL2L9DWcPYmWWWO9MhQo"
+         },
+         "launchAsset.key": {
+          "exact": "5fe029c9e096fef65a58135786229944"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=qJ9Wcg2HP8_5GPMM8YtuuTncL2L9DWcPYmWWWO9MhQo&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "preview"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"preview\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-surf-honoured",
+   "note": "Branch surfing honoured on the production channel (enabled, pattern *): asking for preview serves the preview update, with no server-defined headers.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}",
+     "xprem-branch": "preview"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T00:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "extra.branchSurfingRefused": {
+          "exact": "preview"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "11111111-1111-4111-8111-111111111111"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
+         },
+         "launchAsset.key": {
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-server-defined-headers": "xprem-surf-blocked=\"cHJldmlldwAxNzY3MjI1NjEwMDAwMQ\"",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-surf-refused-token",
+   "note": "Surf refusal: the device echoes the surf-block token for the preview iOS update (base64url of branch, NUL, decimal update row id 17672256100001), so preview is refused, main is served, extra.branchSurfingRefused names preview, and expo-server-defined-headers re-issues the verdict.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}",
+     "xprem-branch": "preview",
+     "xprem-surf-blocked": "cHJldmlldwAxNzY3MjI1NjEwMDAwMQ"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T00:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "extra.branchSurfingRefused": {
+          "exact": "preview"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "11111111-1111-4111-8111-111111111111"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
+         },
+         "launchAsset.key": {
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-server-defined-headers": "xprem-surf-blocked=\"cHJldmlldwAxNzY3MjI1NjEwMDAwMQ\"",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-surf-refused-failed-update",
+   "note": "Surf refusal from a crash report: Expo-Recent-Failed-Update-Ids names the preview iOS update UUID, resolved to the same block as the echoed token; main is served with extra.branchSurfingRefused and the verdict in expo-server-defined-headers.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "Expo-Recent-Failed-Update-Ids": "\"33333333-3333-4333-8333-333333333333\"",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "${CHANNEL}",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}",
+     "xprem-branch": "preview"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "multipart",
+     "parts": [
+      {
+       "headers": [
+        [
+         "Content-Disposition",
+         "form-data; name=\"manifest\""
+        ],
+        [
+         "Content-Type",
+         "application/json"
+        ],
+        [
+         "content-type",
+         "application/json; charset=utf-8"
+        ]
+       ],
+       "json": {
+        "arrayLengths": {
+         "assets": 1
+        },
+        "fields": {
+         "assets": {
+          "type": "array"
+         },
+         "assets.0.contentType": {
+          "exact": "image/png"
+         },
+         "assets.0.fileExtension": {
+          "exact": ".png"
+         },
+         "assets.0.hash": {
+          "exact": "S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU"
+         },
+         "assets.0.key": {
+          "exact": "588962ead0aaf0068269c5bf0dc7929c"
+         },
+         "assets.0.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=png&h=S-udAml8xXDX4JNuunmR9SzaRNS4Hz1sc1kBEzlyIeU&platform=ios"
+         },
+         "createdAt": {
+          "exact": "2026-01-01T00:00:00.000Z"
+         },
+         "extra": {
+          "type": "object"
+         },
+         "extra.branch": {
+          "exact": "${BRANCH}"
+         },
+         "extra.expoClient.name": {
+          "exact": "judge-app"
+         },
+         "extra.expoClient.runtimeVersion": {
+          "exact": "${RUNTIME}"
+         },
+         "extra.expoClient.slug": {
+          "exact": "judge-app"
+         },
+         "id": {
+          "exact": "11111111-1111-4111-8111-111111111111"
+         },
+         "launchAsset": {
+          "type": "object"
+         },
+         "launchAsset.contentType": {
+          "exact": "application/javascript"
+         },
+         "launchAsset.fileExtension": {
+          "exact": ".bundle"
+         },
+         "launchAsset.hash": {
+          "exact": "62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4"
+         },
+         "launchAsset.key": {
+          "exact": "e58498d27536042c139b0945e2a6d999"
+         },
+         "launchAsset.url": {
+          "exact": "http://judge.invalid:3000/assets?ext=bundle&h=62PA4519unEIUnLbBY4wgAgnvOCEOVy8YMq3warTNW4&platform=ios"
+         },
+         "metadata": {
+          "type": "object"
+         },
+         "metadata.branch": {
+          "exact": "${BRANCH}"
+         },
+         "runtimeVersion": {
+          "exact": "${RUNTIME}"
+         }
+        },
+        "requiredKeys": [
+         "id",
+         "createdAt",
+         "runtimeVersion",
+         "metadata",
+         "assets",
+         "launchAsset",
+         "extra"
+        ]
+       },
+       "name": "manifest",
+       "signature": {
+        "required": false
+       }
+      }
+     ]
+    },
+    "forbiddenHeaders": [
+     "expo-server-defined-headers",
+     "xprem-branch-surfing"
+    ],
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-security-policy": "sandbox; default-src 'none'",
+     "content-type": {
+      "pattern": "^multipart/mixed; boundary=[^;\\s\\\"]+$"
+     },
+     "expo-manifest-filters": "branch=\"${BRANCH}\"",
+     "expo-protocol-version": "1",
+     "expo-sfv-version": "0",
+     "x-content-type-options": "nosniff"
+    },
+    "status": 200
+   },
+   "expectStatus": 200,
+   "id": "manifest-surf-blocked-channel",
+   "note": "Surf-blocked channel (surfing disabled): asking for preview is not honoured and is not a refusal verdict either; the mapped main update is served with no server-defined headers.",
+   "request": {
+    "headers": {
+     "Accept": "multipart/mixed, application/expo+json, application/json",
+     "EAS-Client-ID": "${CLIENT_ID}",
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "surf-blocked",
+     "expo-platform": "ios",
+     "expo-protocol-version": "1",
+     "expo-runtime-version": "${RUNTIME}",
+     "xprem-branch": "preview"
+    },
+    "method": "GET",
+    "path": "/manifest"
+   }
+  },
+  {
+   "expect": {
+    "body": {
+     "kind": "exact",
+     "text": "Branch surfing is not enabled for this channel\n"
+    },
+    "forbiddenHeaders": [
+     "content-security-policy",
+     "cache-control",
+     "expo-protocol-version",
+     "expo-server-defined-headers"
+    ],
+    "headers": {
+     "content-type": "text/plain; charset=utf-8",
+     "x-content-type-options": "nosniff",
+     "xprem-branch-surfing": "off"
+    },
+    "status": 404
+   },
+   "expectStatus": 404,
+   "id": "branch-lists-surf-blocked-channel",
+   "note": "Surf-blocked channel: /branch_lists refuses with 404 and xprem-branch-surfing: off, the same answer as an unknown channel.",
+   "request": {
+    "headers": {
+     "expo-app-id": "${APP_ID}",
+     "expo-channel-name": "surf-blocked",
+     "expo-platform": "ios",
+     "expo-runtime-version": "${RUNTIME}"
+    },
+    "method": "GET",
+    "path": "/branch_lists"
+   }
   }
  ],
  "defaults": {
@@ -1610,14 +2655,16 @@
   "RUNTIME": "1.0.0",
   "SECONDARY_KEY_ID": "secondary"
  },
- "note": "Differential request sequence with absolute per-side expectations. ${APP_ID}, ${CHANNEL}, ${RUNTIME}, ${CLIENT_ID}, ${BRANCH}, ${MAIN_KEY_ID}, ${SECONDARY_KEY_ID} are substituted from JUDGE_<name> env vars (defaults below). Expectations are derived from the Go handlers (internal/handlers/manifest_handler.go, branch_list_handler.go, internal/services/expo_protocol_service.go writeResponse/putRawResponse, internal/router routes): status, required/forbidden headers, multipart part count/names/header sequence, directive/update identity, and signature presence/keyid are asserted on EACH side independently, so both targets being wrong the same way still fails. Absolute expectations verified against a live Go server (DB mode, seeded per the seed contract) on 2026-12-31 by scripts/judge/live.mjs: 24/24 cases on two independently seeded instances, twice, with identical per-case results. The 204 case pins the Content-Type http.Error sets before WriteHeader(204), which net/http keeps while suppressing the body.",
+ "note": "Differential request sequence with absolute per-side expectations. ${APP_ID}, ${CHANNEL}, ${RUNTIME}, ${CLIENT_ID}, ${BRANCH}, ${MAIN_KEY_ID}, ${SECONDARY_KEY_ID} are substituted from JUDGE_<name> env vars (defaults below). Expectations are derived from the Go handlers (internal/handlers/manifest_handler.go, branch_list_handler.go, internal/services/expo_protocol_service.go writeResponse/putRawResponse, internal/router routes): status, required/forbidden headers, multipart part count/names/header sequence, directive/update identity, and signature presence/keyid are asserted on EACH side independently, so both targets being wrong the same way still fails. Absolute expectations verified against a live Go server (DB mode, seeded per the seed contract) on 2026-12-31 by scripts/judge/live.mjs: 24/24 cases (the then-current sequence) on two independently seeded instances, twice, with identical per-case results. The 204 case pins the Content-Type http.Error sets before WriteHeader(204), which net/http keeps while suppressing the body. The eight rollout/surfing cases appended in fixture version 3 (active channel rollout boundary in/out/no-client, surf honoured, surf refused by echoed token and by failed-update report, surf-blocked channel manifest and branch list) are derived from the same handlers (branch_rules.go, branch_surf_block.go, header_dictionary.go, branch_list_handler.go) and the seeded preview update identity; they are not yet live-verified and must pass scripts/judge/live.mjs against the Go oracle before the sequence is claimed live-proven at 32 cases. The extended seed was verified against Postgres 16 on 2026-12-31: two independently seeded databases gave identical summaries and identical normalized DB/bucket snapshots, including the rollout/surf-blocked channels and the fixed rollout row.",
  "seedContract": [
-  "Both targets seeded identically: same app (${APP_ID}), channel (${CHANNEL}) mapped to branch ${BRANCH}, a normal (non-rollback) update for runtime ${RUNTIME} on both ios and android, no channel/update rollout in play for ${CLIENT_ID}.",
+  "Both targets seeded identically: same app (${APP_ID}), channel (${CHANNEL}) mapped to branch ${BRANCH}, a normal (non-rollback) update for runtime ${RUNTIME} on both ios and android, no channel/update rollout in play on ${CHANNEL} for ${CLIENT_ID}.",
   "The app holds two signing keys, keyids ${MAIN_KEY_ID} and ${SECONDARY_KEY_ID}; the runner key registry carries both public keys for ${APP_ID}.",
   "Branch surfing is enabled on the seeded channel (otherwise /branch_lists answers 404).",
   "EXPO_APP_ID is unset or SKIP_LEGACY_APP_ID_FALLBACK=true on both targets (no legacy app-id fallback).",
-  "No branch-surf block applies, so expo-server-defined-headers is absent.",
-  "A second branch with a checked update for ${RUNTIME} on both platforms exists, so /branch_lists answers a non-empty list (the channel's own branch is excluded)."
+  "A second branch with a checked update for ${RUNTIME} on both platforms exists, so /branch_lists answers a non-empty list (the channel's own branch is excluded).",
+  "A separate rollout channel maps to ${BRANCH} with an active 50% channel rollout to the second branch; the rollout row UUID 55555555-5555-4555-8555-555555555555 is fixed, so it is the known bucketing salt, and the boundary client ids in the rollout cases bucket to 0.4999990280... (in) and 0.5000002312... (out). Branch surfing is disabled on the rollout channel, so a surf request cannot bypass the percentage draw.",
+  "A separate surf-blocked channel maps to ${BRANCH} with branch surfing disabled: /branch_lists answers 404 with xprem-branch-surfing: off and a surf request on /manifest serves ${BRANCH} with no server-defined headers.",
+  "No branch-surf block applies except where a case itself supplies one: the surf-refused cases echo the block token for the second branch's ios update (decimal row id 17672256100001) or report its UUID as a recent failed update, and expect ${BRANCH} served with extra.branchSurfingRefused and the verdict re-issued in expo-server-defined-headers."
  ],
- "version": 2
+ "version": 3
 }

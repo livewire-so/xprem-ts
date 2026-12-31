@@ -84,17 +84,18 @@ counted as translation cost.
 
 1. **Manifest read path** — `manifest_handler` + `bucketing` + `updates`
    composition + protocol-cache behavior, against the stage-1 judge
-   fixtures (signed multipart, directive). The rollout-boundary and
-   surfing-refusal cases are **not** in the current seed contract:
-   `fixtures/blackbox-cases.json` explicitly seeds no channel/update
-   rollout in play and no branch-surf block, so those two cases cannot
-   run against the frozen seed. Extending the seed (an active rollout
-   with a known salt and boundary client ids, plus a surf-blocked
-   channel) is a stated prerequisite for claiming them — until that
-   extension lands, this integration proves the signed-manifest and
-   directive contract only, and the pilot report must not claim
-   rollout/surfing coverage from it. Proves the P0 read contract end
-   to end for the seeded cases.
+   fixtures (signed multipart, directive). The seed prerequisite for the
+   rollout-boundary and surfing-refusal cases has landed (fixture
+   version 3): a separate `rollout` channel with an active 50% rollout
+   (fixed rollout-row UUID as the known salt, boundary client ids within
+   1e-6 of the threshold) and a `surf-blocked` channel, plus surf
+   honoured/refused cases on the production channel; the plain
+   production cases are unchanged. The eight new cases are
+   handler-derived and self-test-pinned but **not yet live-verified**
+   against the Go oracle, so this integration may claim
+   rollout/surfing coverage only after `scripts/judge/live.mjs` passes
+   the 32-case sequence. Proves the P0 read contract end to end for the
+   seeded cases.
 2. **Signing-key lifecycle** — `crypto` + key-store sealing (AAD main vs
    additional key) + pre-sign/rotation fallback, cross-verified Go↔TS.
    Proves §9 including the main-key AAD trap.
