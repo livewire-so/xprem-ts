@@ -4,7 +4,8 @@
     "exactOptionalPropertyTypes": false,
     "forceConsistentCasingInFileNames": true,
     "lib": [
-      "ES2022"
+      "ES2022",
+      "WebWorker"
     ],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
@@ -23,6 +24,7 @@
     "cmd/api/**/*.ts",
     "config/**/*.ts",
     "internal/cache/**/*.ts",
-    "internal/metrics/**/*.ts"
+    "internal/metrics/**/*.ts",
+    "internal/crypto/**/*.ts"
   ]
 }

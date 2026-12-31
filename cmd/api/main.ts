@@ -197,7 +197,7 @@ async function writeResponse(
     return;
   }
   const stream = Readable.fromWeb(
-    response.body as ReadableStream<Uint8Array>,
+    response.body as unknown as Parameters<typeof Readable.fromWeb>[0],
   );
   stream.on("error", () => res.destroy());
   stream.pipe(res);

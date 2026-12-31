@@ -88,6 +88,11 @@ const TS_ONLY = [
   "internal/gostd/sort.test.ts",
   "internal/gostd/sort.ts",
   // Shared contracts with no single Go file counterpart (D-1, sec. 8).
+  "internal/crypto/bcrypt.test.ts",
+  "internal/crypto/bcrypt.ts",
+  "internal/crypto/unicode15.ts",
+  "internal/crypto/x509.test.ts",
+  "internal/crypto/x509.ts",
   "internal/types/clock.ts",
   "internal/types/errors.ts",
   // Entry points and the shared boot/probe state machine.

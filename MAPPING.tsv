@@ -680,11 +680,16 @@ internal/cdn/generic.go	internal/cdn/generic.ts	pending	mit	D2		6c8db842db761fff
 internal/cdn/patch_redirect_test.go	internal/cdn/patch_redirect.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
 internal/cdn/s3_direct.go	internal/cdn/s3_direct.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/compression/compression.go	internal/compression/compression.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
-internal/crypto/crypto.go	internal/crypto/crypto.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+	internal/crypto/bcrypt.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 cross-verify vectors
+	internal/crypto/bcrypt.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 D-11 pure-TS bcrypt, cross-verify both directions
+internal/crypto/crypto.go	internal/crypto/crypto.ts	ported	mit	D3	public-key e=1/even rejected where Go parser accepts; multi-prime RSA rejected	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5; in-port RSA validation, Go-exact PEM selection
 internal/crypto/crypto_test.go	internal/crypto/crypto.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
-internal/crypto/jwt.go	internal/crypto/jwt.ts	pending	mit	D3	intentional divergence (PORTING.md section 9): verification pins alg=HS256 and requires exp at every site; Go's bare ParseWithClaims accepts HS384/HS512 and exp-less tokens	6c8db842db761fffe1c755247623b8df1b59048c	
-internal/crypto/password.go	internal/crypto/password.ts	pending	mit	D3		6c8db842db761fffe1c755247623b8df1b59048c	
+internal/crypto/jwt.go	internal/crypto/jwt.ts	ported	mit	D3	crit header and empty secret rejected where Go accepts	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5; HS256 pin, exp required, sentinels exported
+internal/crypto/password.go	internal/crypto/password.ts	ported	mit	D3	bcrypt verify cost cap 16 default, raisable to 31 for Go parity	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5; Unicode 15.0 policy tables
 internal/crypto/password_test.go	internal/crypto/password.test.ts	pending	mit	D2		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
+	internal/crypto/unicode15.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 Go Unicode 15.0 Lu/Ll/Nd ranges for password policy
+	internal/crypto/x509.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 cross-verify vectors
+	internal/crypto/x509.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S5 D-12 DER encoder, parsed-field and cross-parse verified
 internal/dashboard/dashboard.go	internal/dashboard/dashboard.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/clickhouse/clickhouse.go	internal/database/clickhouse/clickhouse.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	
 internal/database/clickhouse/clickhouse_test.go	internal/database/clickhouse/clickhouse.test.ts	pending	mit	D1		6c8db842db761fffe1c755247623b8df1b59048c	port-or-judge decision in stage 1; exclusion needs recorded reason
