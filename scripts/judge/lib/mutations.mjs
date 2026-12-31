@@ -301,15 +301,15 @@ export const mutations = [
     },
   },
   {
-    id: "json-backspace-formfeed-short-escapes",
+    id: "json-backspace-formfeed-long-escapes",
     description:
-      "backspace/form feed use the JSON short escapes \\b and \\f, which Go " +
-      "never emits (it writes \\u0008 / \\u000c)",
+      "backspace/form feed use \\u0008 / \\u000c long escapes instead of " +
+      "the \\b / \\f short escapes Go emits",
     overrides: {
       goJsonEncode(value, options = {}) {
         return reference.goJsonEncode(value, options)
-          .replaceAll("\\u0008", "\\b")
-          .replaceAll("\\u000c", "\\f");
+          .replaceAll("\\b", "\\u0008")
+          .replaceAll("\\f", "\\u000c");
       },
     },
   },

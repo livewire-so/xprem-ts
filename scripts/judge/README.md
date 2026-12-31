@@ -168,7 +168,7 @@ expresses what JS cannot distinguish:
 | `{"$type":"stringCodeUnits","units":[...]}` | JS string by UTF-16 code units (lone surrogates) |
 
 Also pinned: `<>&` → `\u003c\u003e\u0026`, U+2028/U+2029 escaping, `\n\r\t`
-short escapes but **no `\b`/`\f`** (Go emits `\u0008`/`\u000c`), raw DEL,
+short escapes including `\b`/`\f` (Go 1.26, verified in CI), raw DEL,
 raw non-ASCII, astral map keys in UTF-8 byte order (U+E000 before
 U+10000, unlike JS UTF-16 order), malformed multibyte sequences replaced
 byte by byte (truncated, overlong, surrogate halves), a BOM preserved raw

@@ -31,7 +31,7 @@ Date: 2026-12-31. Upstream pin: `6c8db842db761fffe1c755247623b8df1b59048c`.
   client ID, uint64 conversion order, endianness, signature byte tamper,
   RSA-PSS substitution, JSON HTML escaping, nil-vs-empty, map key order,
   update-salt Number rounding, ignored sign/verify key, int-key numeric
-  sort, astral UTF-16 sort, invalid-UTF-8 replacement, `\b`/`\f` escapes,
+  sort, astral UTF-16 sort, invalid-UTF-8 replacement, `\b`/`\f` long escapes,
   empty RawMessage).
 - Black-box self-test: 24/24 cases; identical-wrong targets fail protocol
   assertions, wrong key ID and missing signature fail invariant checks,

@@ -169,8 +169,8 @@ export async function verifyRSASHA256WebCrypto(data, signatureBase64, publicKeyS
 //   - map keys sorted as their rendered strings in byte order: integer
 //     keys are stringified first, so -1, 10, 2 (not -1, 2, 10);
 //   - strings: <, >, & escape to \u003c etc. (HTML escaping), U+2028 and
-//     U+2029 escape, \n \r \t use short escapes but \b and \f do NOT
-//     (Go emits \u0008 / \u000c), other control characters use \u00XX,
+//     U+2029 escape, \n \r \t \b \f use short escapes (verified
+//     against Go 1.26 in CI), other control characters use \u00XX,
 //     DEL (0x7f) is emitted raw, and each invalid UTF-8 byte becomes the
 //     six ASCII bytes "\\ufffd" (not a raw U+FFFD);
 //   - numbers: integers as plain digits (int64/uint64 via BigInt, exact
@@ -251,7 +251,8 @@ function escapeCodePoint(ch, code, escapeHTML) {
   if (ch === "\n") return "\\n";
   if (ch === "\r") return "\\r";
   if (ch === "\t") return "\\t";
-  // Go has no \b / \f short escapes: 0x08 and 0x0c fall through to \u00XX.
+  if (ch === "\b") return "\\b";
+  if (ch === "\f") return "\\f";
   if (escapeHTML && HTML_ESCAPES[ch]) return HTML_ESCAPES[ch];
   if (code === 0x2028) return "\\u2028";
   if (code === 0x2029) return "\\u2029";

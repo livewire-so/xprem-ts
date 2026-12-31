@@ -271,9 +271,9 @@
    "value": "q\"bs\\nl\ncr\rtb\t nul\u0000 us\u001f del slash/ apos'"
   },
   {
-   "expected": "\"\\u0008\\u000c\"",
+   "expected": "\"\\b\\f\"",
    "id": "string-backspace-formfeed",
-   "note": "Go has no \\b or \\f short escapes: backspace and form feed encode as \\u0008 and \\u000c.",
+   "note": "Backspace and form feed encode as the short escapes \\b and \\f (Go 1.26, verified in CI).",
    "value": "\b\f"
   },
   {
