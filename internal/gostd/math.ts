@@ -46,11 +46,17 @@ export function copysign(x: number, y: number): number {
   return float64fromBits((float64bits(x) & (sign - 1n)) | (float64bits(y) & sign));
 }
 
+// Go math.Max/Min check the absorbing infinity before NaN, unlike
+// JS Math.max/min (and Go's builtin max/min): Max(+Inf, NaN) is
+// +Inf and Min(-Inf, NaN) is -Inf, while the opposite infinities
+// still propagate NaN.
 export function max(x: number, y: number): number {
+  if (x === Infinity || y === Infinity) return Infinity;
   return Math.max(x, y);
 }
 
 export function min(x: number, y: number): number {
+  if (x === -Infinity || y === -Infinity) return -Infinity;
   return Math.min(x, y);
 }
 

@@ -179,14 +179,25 @@ test("Replace respects limits and inserts at each UTF-8 boundary", () => {
   );
 });
 
-test("case conversion uses simple mappings and preserves invalid bytes", () => {
+test("case conversion uses simple mappings and expands invalid bytes to U+FFFD", () => {
   assert.deepEqual(bytesToUpper(utf8Bytes("aßz")), utf8Bytes("AßZ"));
   assert.deepEqual(bytesToLower(utf8Bytes("AßK\u212a")), utf8Bytes("aßkk"));
   assert.deepEqual(bytesToLower(utf8Bytes("İΟΣ")), utf8Bytes("iοσ"));
   assert.deepEqual(bytesToUpper(utf8Bytes("ﬃᾀᾳ𐐨")), utf8Bytes("ﬃᾈᾼ𐐀"));
   const mixed = Uint8Array.of(0xff, 0x61, 0x42, 0xf0, 0x90);
-  assert.deepEqual(bytesToUpper(mixed), Uint8Array.of(0xff, 0x41, 0x42, 0xf0, 0x90));
-  assert.deepEqual(bytesToLower(mixed), Uint8Array.of(0xff, 0x61, 0x62, 0xf0, 0x90));
+  const replacement = [0xef, 0xbf, 0xbd];
+  assert.deepEqual(
+    bytesToUpper(mixed),
+    Uint8Array.of(...replacement, 0x41, 0x42, ...replacement, ...replacement),
+  );
+  assert.deepEqual(
+    bytesToLower(mixed),
+    Uint8Array.of(...replacement, 0x61, 0x62, ...replacement, ...replacement),
+  );
+  assert.deepEqual(
+    bytesToUpper(Uint8Array.of(0xe2, 0x82)),
+    Uint8Array.of(...replacement, ...replacement),
+  );
 });
 
 test("copying operations allocate fresh arrays even for unchanged output", () => {

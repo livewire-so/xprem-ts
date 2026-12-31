@@ -25,45 +25,56 @@ class ParseFailure {
   }
 }
 
+// Sequential field parse with Go's error precedence: leading-zero
+// and >255 are reported as the digits are scanned (before any
+// trailing garbage in the field), a non-digit where a field or a
+// "." is expected is "unexpected character" at the whole remaining
+// string, and a lone trailing "." after the fourth field is a
+// missing-digit error rather than "too long".
 function parseIPv4(s: string): Uint8Array {
-  const parts = s.split(".");
   const out = new Uint8Array(4);
-  for (let i = 0; i < parts.length; i++) {
-    if (i === 4) throw new ParseFailure("IPv4 address too long");
-    const part = parts[i];
-    if (part === "") {
+  let rest = s;
+  for (let field = 0; field < 4; field++) {
+    if (rest === "" || rest.startsWith(".")) {
       throw new ParseFailure(
         "IPv4 field must have at least one digit",
-        "." + parts.slice(i + 1).join("."),
+        rest === "" ? "." : rest,
       );
     }
+    if (rest[0] < "0" || rest[0] > "9") {
+      throw new ParseFailure("unexpected character", rest);
+    }
+    let value = 0;
     let digits = 0;
-    while (
-      digits < part.length &&
-      part[digits] >= "0" &&
-      part[digits] <= "9"
-    ) {
+    while (digits < rest.length && rest[digits] >= "0" && rest[digits] <= "9") {
+      if (digits === 1 && value === 0) {
+        throw new ParseFailure("IPv4 field has octet with leading zero");
+      }
+      value = value * 10 + (rest.charCodeAt(digits) - 0x30);
       digits++;
+      if (value > 255) {
+        throw new ParseFailure("IPv4 field has value >255");
+      }
     }
-    if (digits === 0) {
-      throw new ParseFailure(
-        "unexpected character",
-        parts.slice(i).join("."),
-      );
+    out[field] = value;
+    rest = rest.slice(digits);
+    if (field < 3) {
+      if (rest === "") throw new ParseFailure("IPv4 address too short");
+      if (!rest.startsWith(".")) {
+        throw new ParseFailure("unexpected character", rest);
+      }
+      rest = rest.slice(1);
     }
-    if (digits < part.length) {
-      throw new ParseFailure("unexpected character", part.slice(digits));
-    }
-    if (digits > 1 && part[0] === "0") {
-      throw new ParseFailure("IPv4 field has octet with leading zero");
-    }
-    const value = Number(part);
-    if (value > 255) {
-      throw new ParseFailure("IPv4 field has value >255");
-    }
-    out[i] = value;
   }
-  if (parts.length < 4) throw new ParseFailure("IPv4 address too short");
+  if (rest !== "") {
+    if (rest === ".") {
+      throw new ParseFailure("IPv4 field must have at least one digit", ".");
+    }
+    if (rest.startsWith(".")) {
+      throw new ParseFailure("IPv4 address too long");
+    }
+    throw new ParseFailure("unexpected character", rest);
+  }
   return out;
 }
 
@@ -180,10 +191,25 @@ export class Addr {
   private readonly bytes: Uint8Array;
   private readonly zoneStr: string;
 
+  // Invariant: invalid carries no bytes or zone, "4" carries
+  // exactly 4 bytes and no zone, "6" exactly 16 bytes. Go's
+  // unexported fields make other states unrepresentable; the
+  // constructor enforces the same here.
   constructor(init?: AddrInit) {
-    this.kind = init?.kind ?? "invalid";
-    this.bytes = init?.bytes ? new Uint8Array(init.bytes) : new Uint8Array(0);
-    this.zoneStr = init?.zone ?? "";
+    const kind = init?.kind ?? "invalid";
+    if (kind === "invalid") {
+      this.kind = kind;
+      this.bytes = new Uint8Array(0);
+      this.zoneStr = "";
+      return;
+    }
+    const want = kind === "4" ? 4 : 16;
+    if (!init?.bytes || init.bytes.length !== want) {
+      throw new PortError(`Addr kind ${kind} requires exactly ${want} bytes`);
+    }
+    this.kind = kind;
+    this.bytes = new Uint8Array(init.bytes);
+    this.zoneStr = kind === "6" ? (init.zone ?? "") : "";
   }
 
   isValid(): boolean {
@@ -223,6 +249,9 @@ export class Addr {
   as4(): Uint8Array {
     if (this.kind === "4") return new Uint8Array(this.bytes);
     if (this.is4In6()) return new Uint8Array(this.bytes.subarray(12));
+    if (this.kind === "invalid") {
+      throw new PortError("As4 called on IP zero value");
+    }
     throw new PortError("As4 called on IPv6 address");
   }
 
@@ -244,11 +273,11 @@ export class Addr {
     return null;
   }
 
+  // Only 0.0.0.0 and :: are unspecified; ::ffff:0.0.0.0 is a
+  // distinct 4-in-6 address and is not, even though the other
+  // predicates read through the mapping.
   isUnspecified(): boolean {
-    if (!this.isValid()) return false;
-    const v4 = this.v4Bytes();
-    if (v4) return v4.every((b) => b === 0);
-    return this.bytes.every((b) => b === 0);
+    return this.isValid() && this.bytes.every((b) => b === 0);
   }
 
   isLoopback(): boolean {
@@ -297,7 +326,12 @@ export class Addr {
   isGlobalUnicast(): boolean {
     if (!this.isValid()) return false;
     const v4 = this.v4Bytes();
-    if (v4 && v4.every((b) => b === 0xff)) return false;
+    // Broadcast and the zero address, read through a 4-in-6
+    // mapping as Go does (::ffff:0.0.0.0 is not global unicast
+    // even though it is not unspecified either).
+    if (v4 && (v4.every((b) => b === 0xff) || v4.every((b) => b === 0))) {
+      return false;
+    }
     return (
       !this.isUnspecified() &&
       !this.isLoopback() &&
@@ -386,17 +420,18 @@ function addrParseError(s: string, failure: ParseFailure): PortError {
 // netip.ParseAddr.
 export function parseAddr(s: string): Addr {
   try {
-    if (s.includes(":")) {
-      const { bytes, zone } = parseIPv6(s);
-      return new Addr({ kind: "6", bytes, zone });
+    // Go dispatch: the first of ".", ":", "%" decides the form, so
+    // "1.2.3.4:80" is a malformed IPv4 address and "abc%zone" is
+    // a missing IPv6 address, not the other way around.
+    for (const c of s) {
+      if (c === ".") return new Addr({ kind: "4", bytes: parseIPv4(s) });
+      if (c === ":") {
+        const { bytes, zone } = parseIPv6(s);
+        return new Addr({ kind: "6", bytes, zone });
+      }
+      if (c === "%") throw new ParseFailure("missing IPv6 address");
     }
-    if (s.startsWith("%")) {
-      throw new ParseFailure("missing IPv6 address");
-    }
-    if (!s.includes(".")) {
-      throw new ParseFailure("unable to parse IP");
-    }
-    return new Addr({ kind: "4", bytes: parseIPv4(s) });
+    throw new ParseFailure("unable to parse IP");
   } catch (err) {
     if (err instanceof ParseFailure) throw addrParseError(s, err);
     throw err;
@@ -408,12 +443,20 @@ export function mustParseAddr(s: string): Addr {
   return parseAddr(s);
 }
 
+// Go takes [4]byte/[16]byte arrays; the length is a runtime
+// check here and a wrong length is an error, not a truncation.
 export function addrFrom4(bytes: Uint8Array): Addr {
-  return new Addr({ kind: "4", bytes: bytes.subarray(0, 4) });
+  if (bytes.length !== 4) {
+    throw new PortError("AddrFrom4 requires exactly 4 bytes");
+  }
+  return new Addr({ kind: "4", bytes });
 }
 
 export function addrFrom16(bytes: Uint8Array): Addr {
-  return new Addr({ kind: "6", bytes: bytes.subarray(0, 16) });
+  if (bytes.length !== 16) {
+    throw new PortError("AddrFrom16 requires exactly 16 bytes");
+  }
+  return new Addr({ kind: "6", bytes });
 }
 
 // netip.AddrFromSlice: ok=false (null here) unless 4 or 16 bytes.
@@ -432,9 +475,20 @@ export class Prefix {
   private readonly addrValue: Addr;
   private readonly bitsValue: number;
 
+  // Invariant: either the zero Prefix (invalid addr, bits -1) or
+  // a valid zoneless addr with 0 <= bits <= address length, as
+  // PrefixFrom produces. Anything else normalizes to zero.
   constructor(init?: PrefixInit) {
-    this.addrValue = init?.addr ?? new Addr();
-    this.bitsValue = init?.bits ?? -1;
+    const addr = init?.addr ?? new Addr();
+    const bits = init?.bits ?? -1;
+    const max = addr.is4() ? 32 : 128;
+    if (!addr.isValid() || !Number.isInteger(bits) || bits < 0 || bits > max) {
+      this.addrValue = new Addr();
+      this.bitsValue = -1;
+      return;
+    }
+    this.addrValue = addr.withZone("");
+    this.bitsValue = bits;
   }
 
   isValid(): boolean {
@@ -513,10 +567,7 @@ export class Prefix {
 // netip.PrefixFrom: invalid if addr is invalid or bits out of
 // range; the zone is dropped.
 export function prefixFrom(addr: Addr, bits: number): Prefix {
-  if (!addr.isValid()) return new Prefix();
-  const max = addr.is4() ? 32 : 128;
-  if (bits < 0 || bits > max) return new Prefix();
-  return new Prefix({ addr: addr.withZone(""), bits });
+  return new Prefix({ addr, bits });
 }
 
 // netip.ParsePrefix.
@@ -527,11 +578,9 @@ export function parsePrefix(s: string): Prefix {
   }
   const addrPart = s.slice(0, slash);
   const bitsPart = s.slice(slash + 1);
-  if (!/^(0|[1-9][0-9]*)$/.test(bitsPart)) {
-    throw new PortError(
-      `netip.ParsePrefix(${quote(s)}): bad bits after slash: ${quote(bitsPart)}`,
-    );
-  }
+  // Go order: address first, then the zone check, then bits
+  // syntax, then bits range. A bad address or a zone is reported
+  // even when the bits are also malformed.
   let addr: Addr;
   try {
     addr = parseAddr(addrPart);
@@ -544,6 +593,11 @@ export function parsePrefix(s: string): Prefix {
   if (addr.zone() !== "") {
     throw new PortError(
       `netip.ParsePrefix(${quote(s)}): IPv6 zones cannot be present in a prefix`,
+    );
+  }
+  if (!/^(0|[1-9][0-9]*)$/.test(bitsPart)) {
+    throw new PortError(
+      `netip.ParsePrefix(${quote(s)}): bad bits after slash: ${quote(bitsPart)}`,
     );
   }
   const bits = Number(bitsPart);

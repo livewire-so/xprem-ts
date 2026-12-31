@@ -1,6 +1,7 @@
 // Go bytes package subset (PORTING.md sections 3 and 5). Trims share
-// storage with the input. Case conversion preserves malformed bytes
-// verbatim, even though rune comparisons read each as U+FFFD.
+// storage with the input. Case conversion reads each malformed byte
+// as U+FFFD and writes the replacement character back, expanding
+// one invalid byte to its three-byte encoding, as Go does.
 
 import { PortError } from "../types/errors.ts";
 import { assertNoLoneSurrogates, equalFold, stringFromUtf8, utf8Bytes } from "./strings.ts";
@@ -249,7 +250,9 @@ function mapCase(s: Uint8Array, upper: boolean): Uint8Array {
       const first = upper ? 0x61 : 0x41;
       out.push(cp >= first && cp < first + 26 ? cp ^ 0x20 : cp);
     } else if (size === 1) {
-      out.push(s[i]);
+      // Invalid byte: decoded as U+FFFD, which case-maps to
+      // itself and re-encodes as three bytes.
+      out.push(0xef, 0xbf, 0xbd);
     } else {
       out.push(...utf8Bytes(simpleCase(cp, upper)));
     }

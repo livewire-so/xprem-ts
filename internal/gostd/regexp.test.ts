@@ -90,10 +90,22 @@ test("RE2 class semantics: \\s excludes \\v, \\d ASCII, dot excludes only \\n", 
   assert.equal(mustCompileRegexp("a.c").matchString("a\nc"), false);
   assert.equal(mustCompileRegexp("(?s)a.c").matchString("a\nc"), true);
   assert.equal(mustCompileRegexp(".").findString("\u{10000}"), "\u{10000}");
-  // (?i) with \w must not admit Kelvin sign / long s.
-  assert.equal(mustCompileRegexp("(?i)\\w").matchString("\u212a"), false);
-  assert.equal(mustCompileRegexp("(?i)\\w").matchString("\u017f"), false);
+  // (?i) fold-closes \w: K/k/S/s and their fold variants Kelvin
+  // sign / long s are all word characters, so \W excludes them.
+  // Without (?i) the variants are not word characters.
+  for (const ch of ["K", "k", "S", "s", "\u212a", "\u017f", "5", "_"]) {
+    assert.equal(mustCompileRegexp("(?i)\\w").matchString(ch), true, ch);
+    assert.equal(mustCompileRegexp("(?i)\\W").matchString(ch), false, ch);
+    assert.equal(mustCompileRegexp("(?i)[\\w]").matchString(ch), true, ch);
+    assert.equal(mustCompileRegexp("(?i)[^\\w]").matchString(ch), false, ch);
+  }
+  assert.equal(mustCompileRegexp("\\w").matchString("\u212a"), false);
+  assert.equal(mustCompileRegexp("\\W").matchString("\u017f"), true);
   assert.equal(mustCompileRegexp("(?i)k").matchString("\u212a"), true);
+  assert.equal(mustCompileRegexp("(?i)s").matchString("\u017f"), true);
+  // \b stays ASCII under (?i): no boundary next to a Kelvin sign.
+  assert.equal(mustCompileRegexp("(?i)\\b").matchString("\u212a "), false);
+  assert.equal(mustCompileRegexp("(?i)\\b").matchString("k "), true);
 });
 
 test("anchors and multiline follow RE2", () => {
@@ -101,6 +113,76 @@ test("anchors and multiline follow RE2", () => {
   assert.equal(mustCompileRegexp("(?m)^b").matchString("a\nb"), true);
   assert.equal(mustCompileRegexp("a$").matchString("a\n"), false);
   assert.equal(mustCompileRegexp("(?m)a$").matchString("a\n"), true);
+  // (?m) breaks at \n only, not at \r/U+2028/U+2029 as JS m does.
+  for (const sep of ["\r", "\u2028", "\u2029"]) {
+    assert.equal(mustCompileRegexp("(?m)^b").matchString("a" + sep + "b"), false);
+    assert.equal(mustCompileRegexp("(?m)a$").matchString("a" + sep + "b"), false);
+  }
+  assert.deepEqual(mustCompileRegexp("(?m)^").findAllString("a\nb", -1), ["", ""]);
+  assert.deepEqual(mustCompileRegexp("(?m)$").findAllString("a\nb", -1), ["", ""]);
+});
+
+test("findAllString follows Go empty-match and n rules", () => {
+  // Astral rune: empty matches before and after it, no hang.
+  assert.deepEqual(mustCompileRegexp("x*").findAllString("\u{10000}", -1), ["", ""]);
+  assert.deepEqual(mustCompileRegexp("a*").findAllString("\u{10000}a", -1), ["", "a"]);
+  // Empty match abutting the previous match end is discarded.
+  assert.deepEqual(mustCompileRegexp("a*").findAllString("aa", -1), ["aa"]);
+  assert.deepEqual(mustCompileRegexp("a*").findAllString("aab", -1), ["aa", ""]);
+  assert.deepEqual(mustCompileRegexp("a*").findAllString("baa", -1), ["", "aa"]);
+  assert.deepEqual(mustCompileRegexp("x*").findAllString("axbx", -1), ["", "x", "x"]);
+  assert.deepEqual(mustCompileRegexp("").findAllString("ab", -1), ["", "", ""]);
+  assert.deepEqual(mustCompileRegexp("a*").findAllString("aa", 0), []);
+  assert.deepEqual(mustCompileRegexp("a").findAllString("aaa", 2), ["a", "a"]);
+  assert.equal(mustCompileRegexp("a*").replaceAllString("aa", "<$0>"), "<aa>");
+  assert.equal(
+    mustCompileRegexp("x*").replaceAllString("\u{10000}", "<$0>"),
+    "<>\u{10000}<>",
+  );
+});
+
+test("character class boundaries follow RE2", () => {
+  // "-" after a class expansion or POSIX class is a literal.
+  for (const pat of ["[\\s-a]", "[\\d-a]", "[[:alpha:]-a]", "[\\p{L}-a]"]) {
+    assert.equal(mustCompileRegexp(pat).matchString("-"), true, pat);
+    assert.equal(mustCompileRegexp(pat).matchString("a"), true, pat);
+    assert.equal(mustCompileRegexp(pat).matchString("0"), pat === "[\\d-a]", pat);
+  }
+  assert.equal(mustCompileRegexp("[\\s-a]").matchString(" "), true);
+  assert.equal(mustCompileRegexp("[\\s--a]").matchString("0"), true);
+  assert.equal(mustCompileRegexp("[a-b-c]").matchString("-"), true);
+  // Literal ] and } outside a class.
+  assert.equal(mustCompileRegexp("]").matchString("]"), true);
+  assert.equal(mustCompileRegexp("a}b").matchString("a}b"), true);
+  assert.equal(mustCompileRegexp("[a[b]]").matchString("a]"), true);
+  assert.equal(mustCompileRegexp("[]a]").matchString("]"), true);
+  // \b/\B are not class members; a class cannot end a range.
+  assert.throws(() => compileRegexp("[\\b]"), {
+    message: "error parsing regexp: invalid escape sequence: `\\b`",
+  });
+  assert.throws(() => compileRegexp("[\\B]"), {
+    message: "error parsing regexp: invalid escape sequence: `\\B`",
+  });
+  assert.throws(() => compileRegexp("[a-\\s]"), {
+    message: "error parsing regexp: invalid escape sequence: `\\s`",
+  });
+  assert.throws(() => compileRegexp("[a-[:alpha:]]"), {
+    message: "error parsing regexp: invalid character class range: `a-[`",
+  });
+  assert.throws(() => compileRegexp("[Z-\\x41]"), {
+    message: "error parsing regexp: invalid character class range: `Z-\\x41`",
+  });
+});
+
+test("repeat counts are capped at 1000 as in RE2", () => {
+  assert.equal(mustCompileRegexp("a{1000}").matchString("a".repeat(1000)), true);
+  assert.equal(mustCompileRegexp("a{1000,1000}").matchString("a"), false);
+  for (const pat of ["a{1001}", "a{0,1001}", "a{1001,}", "{1001}"]) {
+    assert.throws(() => compileRegexp(pat), /invalid repeat count/, pat);
+  }
+  assert.throws(() => compileRegexp("{2}"), {
+    message: "error parsing regexp: missing argument to repetition operator: `{2}`",
+  });
 });
 
 test("Go Expand replacement rules", () => {

@@ -8,12 +8,20 @@
 //
 // Translation rules that matter for parity:
 // - \d and \w are ASCII-only in RE2; they become explicit ASCII
-//   classes so the JS `u` flag (needed for rune-wise `.` and
-//   negated classes) plus `i` cannot admit U+212A/U+017F via \w.
+//   classes. Under (?i) RE2 fold-closes the class, admitting
+//   U+212A (fold of K/k) and U+017F (fold of S/s) into \w and
+//   excluding them from \W; JS `i`+`u` fold closure of the
+//   explicit A-Za-z range does exactly the same, so no special
+//   casing is wanted. \b/\B under (?i) are the exception: JS
+//   treats the fold variants as word characters there, RE2's
+//   ASCII boundary does not.
 // - RE2 \s is [\t\n\f\r ]; JS \s also matches \v and Unicode
 //   spaces, so \s becomes the explicit RE2 set.
 // - RE2 `.` excludes only \n; JS `.` also excludes \r/U+2028/
 //   U+2029, so `.` becomes [^\n] (or [\s\S] under (?s)).
+// - (?m) ^/$ are line boundaries at \n only in RE2; JS `m` also
+//   breaks at \r/U+2028/U+2029, so `m` is translated to
+//   lookarounds instead of passed through.
 // - Replacement strings use Go Expand rules ($1, ${name}, $$),
 //   not JS replace patterns.
 
@@ -48,6 +56,209 @@ function unsupported(pattern: string, what: string): PortError {
   );
 }
 
+interface ClassElement {
+  kind: "single" | "expansion";
+  out: string;
+  src: string;
+  cp: number;
+}
+
+// Parse one [...] class starting at pattern[start] === "[".
+// A "-" after a class expansion (\s, \d, \w, \p{...}, POSIX) is a
+// literal in RE2, never a range operator, so it is escaped in the
+// output: unescaped, the expansion's last character would form a
+// range with what follows ([\s-a] would become space-to-a). A "-"
+// between two single characters is a range and is validated with
+// Go's error text; a class expansion as the range end is an error
+// in RE2 ([a-\s], [a-[:alpha:]]), not a literal.
+function parseCharClass(
+  pattern: string,
+  start: number,
+): { out: string; next: number } {
+  let i = start + 1;
+  let out = "[";
+  if (pattern[i] === "^") {
+    out += "^";
+    i++;
+  }
+  let first = true;
+
+  const element = (rangeLoSrc?: string): ClassElement => {
+    const c = pattern[i];
+    if (c === "[") {
+      const posix = /^\[:(\^?)([A-Za-z]+):\]/.exec(pattern.slice(i));
+      if (posix) {
+        if (rangeLoSrc !== undefined) {
+          throw new PortError(
+            `error parsing regexp: invalid character class range: \`${rangeLoSrc}-[\``,
+          );
+        }
+        if (posix[1] === "^") throw unsupported(pattern, `[:^${posix[2]}:]`);
+        const translated = POSIX_CLASSES[posix[2]];
+        if (translated === undefined) {
+          throw new PortError(
+            `error parsing regexp: invalid character class range: \`${posix[0]}\``,
+          );
+        }
+        i += posix[0].length;
+        return { kind: "expansion", out: translated, src: posix[0], cp: -1 };
+      }
+      i++;
+      return { kind: "single", out: "\\[", src: "[", cp: 0x5b };
+    }
+    if (c === "\\") {
+      const next = pattern[i + 1];
+      if (next === undefined) {
+        throw new PortError(
+          `error parsing regexp: trailing backslash at end of expression: \`${pattern}\``,
+        );
+      }
+      const escapeError = () =>
+        new PortError(
+          `error parsing regexp: invalid escape sequence: \`\\${next}\``,
+        );
+      i += 2;
+      switch (next) {
+        case "d":
+        case "s":
+        case "w": {
+          if (rangeLoSrc !== undefined) throw escapeError();
+          const expansion =
+            next === "d" ? "0-9" : next === "s" ? "\\t\\n\\f\\r " : "0-9A-Za-z_";
+          return { kind: "expansion", out: expansion, src: "\\" + next, cp: -1 };
+        }
+        case "D":
+        case "S":
+        case "W":
+          if (rangeLoSrc !== undefined) throw escapeError();
+          throw unsupported(pattern, `\\${next} in character class`);
+        case "b":
+        case "B":
+          // Word boundary is not a class member in RE2 (and \b is
+          // not backspace there either).
+          throw escapeError();
+        case "A":
+        case "z":
+        case "C":
+        case "Q":
+          throw unsupported(pattern, `\\${next}`);
+        case "a":
+          return { kind: "single", out: "\\x07", src: "\\a", cp: 0x07 };
+        case "f":
+        case "n":
+        case "r":
+        case "t":
+        case "v": {
+          const cp = { f: 0x0c, n: 0x0a, r: 0x0d, t: 0x09, v: 0x0b }[next];
+          return { kind: "single", out: "\\" + next, src: "\\" + next, cp };
+        }
+        case "x": {
+          if (pattern[i] === "{") {
+            const close = pattern.indexOf("}", i);
+            if (close < 0) throw unsupported(pattern, "\\x{");
+            const hex = pattern.slice(i + 1, close);
+            const src = "\\x{" + hex + "}";
+            i = close + 1;
+            return {
+              kind: "single",
+              out: "\\u{" + hex + "}",
+              src,
+              cp: parseInt(hex, 16),
+            };
+          }
+          const hex = pattern.slice(i, i + 2);
+          i += 2;
+          return {
+            kind: "single",
+            out: "\\x" + hex,
+            src: "\\x" + hex,
+            cp: parseInt(hex, 16),
+          };
+        }
+        case "p":
+        case "P": {
+          if (rangeLoSrc !== undefined) throw escapeError();
+          let name: string;
+          if (pattern[i] === "{") {
+            const close = pattern.indexOf("}", i);
+            if (close < 0) throw unsupported(pattern, "\\p{");
+            name = pattern.slice(i + 1, close);
+            i = close + 1;
+          } else {
+            name = pattern[i] ?? "";
+            i += 1;
+          }
+          if (!/^[A-Za-z]{1,2}$/.test(name)) {
+            throw unsupported(pattern, `\\${next}{${name}}`);
+          }
+          return {
+            kind: "expansion",
+            out: `\\${next}{${name}}`,
+            src: `\\${next}{${name}}`,
+            cp: -1,
+          };
+        }
+        default: {
+          if (next >= "1" && next <= "9") {
+            throw unsupported(pattern, "backreference");
+          }
+          if (/[A-Za-z0-9]/.test(next)) throw unsupported(pattern, `\\${next}`);
+          return {
+            kind: "single",
+            out: "\\]\\\\^-".includes(next) ? "\\" + next : next,
+            src: "\\" + next,
+            cp: next.codePointAt(0) as number,
+          };
+        }
+      }
+    }
+    const cp = pattern.codePointAt(i) as number;
+    const ch = String.fromCodePoint(cp);
+    i += ch.length;
+    return {
+      kind: "single",
+      out: ch === "]" || ch === "-" ? "\\" + ch : ch,
+      src: ch,
+      cp,
+    };
+  };
+
+  for (;;) {
+    if (i >= pattern.length) {
+      throw new PortError(
+        `error parsing regexp: missing closing ]: \`${pattern}\``,
+      );
+    }
+    if (pattern[i] === "]" && !first) {
+      i++;
+      return { out: out + "]", next: i };
+    }
+    const el = element();
+    first = false;
+    // Range: single "-" single, where the "-" is not the literal
+    // trailing dash before "]". A literal "-" element (after an
+    // expansion, after a range, or leading) can itself be the
+    // low end of a range: [\s--a] is \s plus the range --a.
+    if (
+      el.kind === "single" &&
+      pattern[i] === "-" &&
+      i + 1 < pattern.length &&
+      pattern[i + 1] !== "]"
+    ) {
+      i++; // consume "-"
+      const hi = element(el.src);
+      if (hi.kind !== "single" || el.cp > hi.cp) {
+        throw new PortError(
+          `error parsing regexp: invalid character class range: \`${el.src}-${hi.src}\``,
+        );
+      }
+      out += el.out + "-" + hi.out;
+    } else {
+      out += el.out;
+    }
+  }
+}
+
 export function translateRe2Pattern(pattern: string): TranslatedPattern {
   let flags = "";
   let i = 0;
@@ -58,9 +269,32 @@ export function translateRe2Pattern(pattern: string): TranslatedPattern {
     i = flagGroup[0].length;
   }
   const dotAll = flags.includes("s");
+  const multiline = flags.includes("m");
+  const ignoreCase = flags.includes("i");
   let out = "";
-  let inClass = false;
-  let classFirst = false;
+  // Repetition validation with Go's error text: a quantifier needs
+  // a preceding atom, and quantifiers do not nest (a lazy "?" is
+  // part of the quantifier it follows).
+  let prevAtom = false;
+  let prevQuantifier = "";
+  const quantifier = (text: string) => {
+    if (!prevAtom) {
+      if (prevQuantifier !== "") {
+        throw new PortError(
+          `error parsing regexp: invalid nested repetition operator: \`${prevQuantifier}${text}\``,
+        );
+      }
+      throw new PortError(
+        `error parsing regexp: missing argument to repetition operator: \`${text}\``,
+      );
+    }
+    prevAtom = false;
+    prevQuantifier = text;
+  };
+  const atom = () => {
+    prevAtom = true;
+    prevQuantifier = "";
+  };
 
   while (i < pattern.length) {
     const c = pattern[i];
@@ -74,44 +308,33 @@ export function translateRe2Pattern(pattern: string): TranslatedPattern {
       i += 2;
       switch (next) {
         case "d":
-          out += inClass ? "0-9" : "[0-9]";
+          out += "[0-9]";
           break;
         case "D":
-          if (inClass) throw unsupported(pattern, "\\D in character class");
           out += "[^0-9]";
           break;
         case "w":
-          // Under i+u, JS case-folds the A-Z range closure and
-          // would admit U+212A/U+017F; RE2 \w never does.
-          if (inClass && flags.includes("i")) {
-            throw unsupported(pattern, "\\w in character class under (?i)");
-          }
-          out += inClass
-            ? "0-9A-Za-z_"
-            : flags.includes("i")
-              ? "(?![\\u212a\\u017f])[0-9A-Za-z_]"
-              : "[0-9A-Za-z_]";
+          out += "[0-9A-Za-z_]";
           break;
         case "W":
-          if (inClass) throw unsupported(pattern, "\\W in character class");
-          out += flags.includes("i")
-            ? "(?:[\\u212a\\u017f]|[^0-9A-Za-z_])"
-            : "[^0-9A-Za-z_]";
+          out += "[^0-9A-Za-z_]";
           break;
         case "s":
-          out += inClass ? "\\t\\n\\f\\r " : "[\\t\\n\\f\\r ]";
+          out += "[\\t\\n\\f\\r ]";
           break;
         case "S":
-          if (inClass) throw unsupported(pattern, "\\S in character class");
           out += "[^\\t\\n\\f\\r ]";
           break;
         case "b":
-          out += "\\b";
+        case "B": {
+          // JS \b under i treats U+212A/U+017F as word characters;
+          // RE2's ASCII boundary does not, and no i-mode class can
+          // tell the fold variants from K/k/S/s. Scope i off for
+          // the boundary assertion itself (RegExp modifiers; a
+          // runtime without them fails at compile, not silently).
+          out += ignoreCase ? `(?-i:\\${next})` : "\\" + next;
           break;
-        case "B":
-          if (inClass) throw unsupported(pattern, "\\B in character class");
-          out += "\\B";
-          break;
+        }
         case "A":
         case "z":
         case "C":
@@ -166,55 +389,16 @@ export function translateRe2Pattern(pattern: string): TranslatedPattern {
           }
           // Escaped punctuation: keep the escape only where JS
           // (u flag) requires or allows it.
-          if (inClass) {
-            out += "\\]\\\\^-".includes(next) ? "\\" + next : next;
-          } else {
-            out += "^$\\.*+?()[]{}|/".includes(next) ? "\\" + next : next;
-          }
+          out += "^$\\.*+?()[]{}|/".includes(next) ? "\\" + next : next;
       }
-      classFirst = false;
-      continue;
-    }
-    if (inClass) {
-      if (c === "[" && pattern[i + 1] === ":") {
-        const close = pattern.indexOf(":]", i + 2);
-        if (close >= 0) {
-          const name = pattern.slice(i + 2, close);
-          if (name.startsWith("^")) {
-            throw unsupported(pattern, `[:${name}:]`);
-          }
-          const translated = POSIX_CLASSES[name];
-          if (translated === undefined) {
-            throw unsupported(pattern, `[:${name}:]`);
-          }
-          out += translated;
-          i = close + 2;
-          classFirst = false;
-          continue;
-        }
-      }
-      if (c === "]" && !classFirst) {
-        inClass = false;
-        out += c;
-        i++;
-        continue;
-      }
-      if (c === "]" && classFirst) {
-        out += "\\]";
-        i++;
-        classFirst = false;
-        continue;
-      }
-      out += c;
-      i++;
-      if (!(c === "^" && classFirst)) classFirst = false;
+      atom();
       continue;
     }
     if (c === "[") {
-      inClass = true;
-      classFirst = true;
-      out += c;
-      i++;
+      const parsed = parseCharClass(pattern, i);
+      out += parsed.out;
+      i = parsed.next;
+      atom();
       continue;
     }
     if (c === "(" && pattern[i + 1] === "?") {
@@ -222,50 +406,107 @@ export function translateRe2Pattern(pattern: string): TranslatedPattern {
       if (rest.startsWith("(?:")) {
         out += "(?:";
         i += 3;
+        prevAtom = false;
+        prevQuantifier = "";
         continue;
       }
       const named = /^\(\?P?<([A-Za-z0-9_]+)>/.exec(rest);
       if (named) {
         out += `(?<${named[1]}>`;
         i += named[0].length;
+        prevAtom = false;
+        prevQuantifier = "";
         continue;
       }
       throw unsupported(pattern, rest.slice(0, 4));
     }
+    if (c === "(" || c === "|") {
+      out += c;
+      i++;
+      prevAtom = false;
+      prevQuantifier = "";
+      continue;
+    }
+    if (c === ")") {
+      out += c;
+      i++;
+      atom();
+      continue;
+    }
     if (c === ".") {
       out += dotAll ? "[\\s\\S]" : "[^\\n]";
       i++;
+      atom();
+      continue;
+    }
+    if (c === "^") {
+      out += multiline ? "(?:^|(?<=\\n))" : "^";
+      i++;
+      atom();
+      continue;
+    }
+    if (c === "$") {
+      out += multiline ? "(?:$|(?=\\n))" : "$";
+      i++;
+      atom();
+      continue;
+    }
+    if (c === "*" || c === "+" || c === "?") {
+      quantifier(c);
+      let text = c;
+      i++;
+      if (pattern[i] === "?") {
+        text += "?";
+        prevQuantifier = text;
+        i++;
+      }
+      out += text;
       continue;
     }
     if (c === "{") {
       const repeat = /^\{([0-9]+)(,([0-9]*))?\}/.exec(pattern.slice(i));
       if (repeat) {
         const min = Number(repeat[1]);
-        const max = repeat[3] === undefined || repeat[3] === ""
-          ? undefined
-          : Number(repeat[3]);
-        if (max !== undefined && max < min) {
+        const max =
+          repeat[3] === undefined || repeat[3] === ""
+            ? undefined
+            : Number(repeat[3]);
+        // RE2 caps repeat counts at 1000; the count is validated
+        // before the missing-argument check ({1001} alone reports
+        // the count, {2} alone the missing argument).
+        if (min > 1000 || (max !== undefined && (max > 1000 || max < min))) {
           throw new PortError(
             `error parsing regexp: invalid repeat count: \`${repeat[0]}\``,
           );
         }
-        out += repeat[0];
+        quantifier(repeat[0]);
+        let text = repeat[0];
         i += repeat[0].length;
+        if (pattern[i] === "?") {
+          text += "?";
+          prevQuantifier = text;
+          i++;
+        }
+        out += text;
       } else {
         out += "\\{";
         i++;
+        atom();
       }
+      continue;
+    }
+    if (c === "]" || c === "}") {
+      // Literal in RE2; JS u mode rejects both unescaped.
+      out += "\\" + c;
+      i++;
+      atom();
       continue;
     }
     out += c;
     i++;
+    atom();
   }
-  if (inClass) {
-    throw new PortError(
-      `error parsing regexp: missing closing ]: \`${pattern}\``,
-    );
-  }
-  return { source: out, flags: flags.replace("s", "") + "u" };
+  return { source: out, flags: flags.replace("s", "").replace("m", "") + "u" };
 }
 
 function expandReplacement(
@@ -347,44 +588,49 @@ export class Regexp {
     return [...match].map((group) => group ?? "");
   }
 
-  findAllString(s: string, n: number): string[] {
-    const re = new RegExp(
-      this.translated.source,
-      this.translated.flags + "g",
-    );
-    const out: string[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(s)) !== null) {
-      out.push(match[0]);
-      if (n >= 0 && out.length >= n) break;
-      if (match[0] === "") re.lastIndex++;
+  // Go's allMatches iteration, shared by FindAll and ReplaceAll:
+  // an empty match abutting the end of the previous match is
+  // discarded, and the search then advances one rune (not one
+  // UTF-16 code unit: advancing into a surrogate pair makes JS
+  // re-report the same empty match forever). n === 0 yields no
+  // matches; n < 0 yields all of them.
+  private allMatches(s: string, n: number): RegExpExecArray[] {
+    if (n === 0) return [];
+    const re = new RegExp(this.translated.source, this.translated.flags + "g");
+    const out: RegExpExecArray[] = [];
+    let pos = 0;
+    let prevMatchEnd = -1;
+    while (pos <= s.length) {
+      re.lastIndex = pos;
+      const match = re.exec(s);
+      if (!match) break;
+      const end = match.index + match[0].length;
+      if (match[0] !== "" || end !== prevMatchEnd) {
+        out.push(match);
+        if (n > 0 && out.length >= n) break;
+      }
+      prevMatchEnd = end;
+      if (match[0] === "") {
+        if (end >= s.length) break;
+        pos = end + (s.codePointAt(end)! > 0xffff ? 2 : 1);
+      } else {
+        pos = end;
+      }
     }
     return out;
   }
 
+  findAllString(s: string, n: number): string[] {
+    return this.allMatches(s, n).map((match) => match[0]);
+  }
+
   replaceAllString(src: string, repl: string): string {
-    const re = new RegExp(
-      this.translated.source,
-      this.translated.flags + "g",
-    );
     let out = "";
     let last = 0;
-    let match: RegExpExecArray | null;
-    while ((match = re.exec(src)) !== null) {
+    for (const match of this.allMatches(src, -1)) {
       out += src.slice(last, match.index);
       out += expandReplacement(repl, match);
       last = match.index + match[0].length;
-      if (match[0] === "") {
-        // Go advances one rune past an empty match, copying it.
-        if (last < src.length) {
-          const width = src.codePointAt(last)! > 0xffff ? 2 : 1;
-          out += src.slice(last, last + width);
-          last += width;
-          re.lastIndex = last;
-        } else {
-          break;
-        }
-      }
     }
     out += src.slice(last);
     return out;

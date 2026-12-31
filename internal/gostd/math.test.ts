@@ -88,6 +88,13 @@ test("Max and Min propagate NaN and distinguish signed zeros", () => {
   assert.equal(min(0, 0), 0);
   assert.equal(max(-3, 2), 2);
   assert.equal(min(-3, 2), -3);
+  // Absorbing infinity wins over NaN in Go math.Max/Min.
+  assert.equal(max(Infinity, NaN), Infinity);
+  assert.equal(max(NaN, Infinity), Infinity);
+  assert.equal(min(-Infinity, NaN), -Infinity);
+  assert.equal(min(NaN, -Infinity), -Infinity);
+  assert.equal(max(-Infinity, NaN), NaN);
+  assert.equal(min(Infinity, NaN), NaN);
 });
 
 test("Inf, IsInf, NaN and IsNaN", () => {

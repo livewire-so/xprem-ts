@@ -73,6 +73,17 @@ test("parseAddr error text is byte-identical to Go", () => {
     ["%eth0", 'ParseAddr("%eth0"): missing IPv6 address'],
     ["1:2:3:4:5:6:7:8::", 'ParseAddr("1:2:3:4:5:6:7:8::"): the :: must expand to at least one field of zeros'],
     ["1:2:3:4:5:6:7:1.2.3.4", 'ParseAddr("1:2:3:4:5:6:7:1.2.3.4"): embedded IPv4 address must replace the final 2 fields of the address (at "1.2.3.4")'],
+    // Dispatch is by first separator; IPv4 errors follow Go's
+    // scan order (leading zero / >255 before trailing garbage).
+    ["1.2.3.4:80", 'ParseAddr("1.2.3.4:80"): unexpected character (at ":80")'],
+    ["abc%zone", 'ParseAddr("abc%zone"): missing IPv6 address'],
+    ["01x.2.3.4", 'ParseAddr("01x.2.3.4"): IPv4 field has octet with leading zero'],
+    ["256x.2.3.4", 'ParseAddr("256x.2.3.4"): IPv4 field has value >255'],
+    ["1 .2.3.4", 'ParseAddr("1 .2.3.4"): unexpected character (at " .2.3.4")'],
+    ["1.2.3.4.", 'ParseAddr("1.2.3.4."): IPv4 field must have at least one digit (at ".")'],
+    ["1.", 'ParseAddr("1."): IPv4 field must have at least one digit (at ".")'],
+    ["1.2.3.4.x", 'ParseAddr("1.2.3.4.x"): IPv4 address too long'],
+    [".1.2.3", 'ParseAddr(".1.2.3"): IPv4 field must have at least one digit (at ".1.2.3")'],
   ];
   for (const [input, message] of cases) {
     assert.throws(() => parseAddr(input), { message }, input);
@@ -144,6 +155,8 @@ test("address predicates follow Go definitions", () => {
     ["127.0.0.1", false, true, false, false, false, false, false],
     ["224.0.0.1", false, false, false, true, false, true, false],
     ["224.0.1.1", false, false, false, true, false, false, false],
+    // 4-in-6 zero is neither unspecified nor global unicast.
+    ["::ffff:0.0.0.0", false, false, false, false, false, false, false],
   ];
   for (const [input, priv, loop, unspec, multi, llu, llm, global] of cases) {
     const addr = mustParseAddr(input);
@@ -202,8 +215,46 @@ test("Prefix parse, masked, contains, errors", () => {
     ["fe80::%eth0/64", 'netip.ParsePrefix("fe80::%eth0/64"): IPv6 zones cannot be present in a prefix'],
     ["bad", 'netip.ParsePrefix("bad"): no \'/\''],
     ["/8", 'netip.ParsePrefix("/8"): ParseAddr(""): unable to parse IP'],
+    // Address and zone errors precede bits errors.
+    ["bad/x", 'netip.ParsePrefix("bad/x"): ParseAddr("bad"): unable to parse IP'],
+    ["bad/33", 'netip.ParsePrefix("bad/33"): ParseAddr("bad"): unable to parse IP'],
+    ["fe80::%eth0/x", 'netip.ParsePrefix("fe80::%eth0/x"): IPv6 zones cannot be present in a prefix'],
+    ["/x", 'netip.ParsePrefix("/x"): ParseAddr(""): unable to parse IP'],
   ];
   for (const [input, message] of errors) {
     assert.throws(() => parsePrefix(input), { message }, input);
   }
+});
+
+test("Addr/Prefix invariants, As4 zero, AddrFrom length checks", () => {
+  assert.throws(() => new Addr().as4(), { message: "As4 called on IP zero value" });
+  assert.throws(() => mustParseAddr("::1").as4(), {
+    message: "As4 called on IPv6 address",
+  });
+  assert.throws(() => addrFrom4(new Uint8Array(3)), /exactly 4 bytes/);
+  assert.throws(() => addrFrom4(new Uint8Array(5)), /exactly 4 bytes/);
+  assert.throws(() => addrFrom16(new Uint8Array(15)), /exactly 16 bytes/);
+  assert.throws(() => addrFrom16(new Uint8Array(17)), /exactly 16 bytes/);
+  assert.throws(
+    () => new Addr({ kind: "4", bytes: new Uint8Array(3) }),
+    /exactly 4 bytes/,
+  );
+  // A zone on an IPv4 or invalid Addr is dropped, not carried.
+  assert.equal(
+    new Addr({ kind: "4", bytes: Uint8Array.of(1, 2, 3, 4), zone: "eth0" }).zone(),
+    "",
+  );
+  assert.equal(new Addr({ zone: "eth0" }).string(), "invalid IP");
+  // Out-of-range or fractional bits normalize to the zero Prefix.
+  for (const bits of [33, -2, 8.5]) {
+    const p = new Prefix({ addr: mustParseAddr("1.2.3.4"), bits });
+    assert.equal(p.string(), "invalid Prefix", String(bits));
+    assert.equal(p.bits(), -1, String(bits));
+    assert.equal(p.addr().string(), "invalid IP", String(bits));
+  }
+  assert.equal(new Prefix({ bits: 24 }).string(), "invalid Prefix");
+  assert.equal(
+    new Prefix({ addr: mustParseAddr("fe80::1%eth0"), bits: 64 }).string(),
+    "fe80::1/64",
+  );
 });
