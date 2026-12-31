@@ -12,7 +12,12 @@
 // a route declares is what a member gets when roles are not enforced; the
 // stub cannot prove roles are not enforced, so it does not apply the
 // fallback on its own — an injected service that knows enforcement is off
-// may. TODO(port): ee clean-room replacements (section 12, D-17).
+// may. This fail-closed stub is the final clean-room behavior for the
+// ee RBAC surface (PORTING.md section 12, freeze D-17), not a
+// placeholder: permission routes refuse, and app visibility is
+// vouched only by a CLI credential for the route's app or an
+// explicitly injected seam. A deployment with per-app membership
+// injects a real RbacService through the composition root.
 
 import { newAdminMiddleware } from "../middleware/auth_middleware.ts";
 import { renderError } from "../handlers/errors.ts";

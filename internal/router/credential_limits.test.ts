@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuthHandler } from "../handlers/dashboard/auth_handler.ts";
 import type { Handler } from "../middleware/http.ts";
 import type { OAuthHandler } from "../oauth/handler.ts";
 import { newRouter } from "./router.ts";
@@ -55,7 +56,7 @@ test("credential endpoints refuse oversized bodies", async () => {
       authHandler: {
         loginHandler: readingHandler,
         refreshTokenHandler: readingHandler,
-      },
+      } as unknown as AuthHandler,
       oauthHandler: {
         protectedResourceMetadata: readingHandler,
         authorizationServerMetadata: readingHandler,
