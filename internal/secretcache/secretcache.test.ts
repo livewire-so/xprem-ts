@@ -13,6 +13,20 @@ const errDenied = new PortError("access denied", { code: "ErrDenied" });
 
 type ReadFn = () => Promise<string>;
 
+// Cache fields are private (Go unexported); same-package Go tests
+// assign retryPause/read and inspect reading directly, so the TS
+// tests reach them through this cast - the same-package equivalent,
+// not a public seam.
+interface CacheInternals {
+  retryPause: bigint;
+  read: (name: string) => Promise<string>;
+  reading: Map<string, unknown>;
+}
+
+function internals(cache: Cache): CacheInternals {
+  return cache as unknown as CacheInternals;
+}
+
 // newTestCache reads with one function per read, the last one repeating, and
 // counts the reads. A ttl of 0 makes every known value due for a refresh.
 // Time is a FakeClock: tests advance it where Go slept or polled.
@@ -81,7 +95,7 @@ test("TestGetReadsOnceWithinTheTTL", async () => {
 
 test("TestGetReadsAgainOnlyAfterThePauseThatFollowsAFailedFirstRead", async () => {
   const { cache, clock, reads } = newTestCache(hour, failure(errDenied), answer("key"));
-  cache.retryPause = 100n * millisecond;
+  internals(cache).retryPause = 100n * millisecond;
 
   for (let i = 0; i < 5; i++) {
     await assert.rejects(cache.get(testSecret), (err: unknown) => err === errDenied);
@@ -102,7 +116,7 @@ test("TestGetReadsAgainAtOnceAfterAReadAsLongAsThePause", async () => {
     },
     answer("key"),
   );
-  cache.retryPause = 20n * millisecond;
+  internals(cache).retryPause = 20n * millisecond;
 
   await assert.rejects(cache.get(testSecret), (err: unknown) => err === errOutage);
   await assertServes(cache, "key");
@@ -144,7 +158,7 @@ test("TestGetServesTheLastValueWhileOneRefreshRuns", async () => {
 
 test("TestGetKeepsTheLastValueWhenTheRefreshGetsNoAnswer", async () => {
   const { cache, reads, logs } = newTestCache(0n, answer("old"), failure(errOutage), answer("new"));
-  cache.retryPause = hour;
+  internals(cache).retryPause = hour;
   await assertServes(cache, "old");
 
   // The pause holds the next refresh back, however many calls come in.
@@ -160,7 +174,7 @@ test("TestGetKeepsTheLastValueWhenTheRefreshGetsNoAnswer", async () => {
 
 test("TestGetRefreshesAgainAfterThePause", async () => {
   const { cache, clock } = newTestCache(0n, answer("old"), failure(errOutage), answer("new"));
-  cache.retryPause = millisecond;
+  internals(cache).retryPause = millisecond;
   await assertServes(cache, "old");
   // Go polls with real time passing; here the fake clock advances per poll.
   for (let i = 0; i < 200; i++) {
@@ -195,7 +209,7 @@ test("TestFreshReadsAgainWithinTheTTL", async () => {
 
 test("TestFreshFailsOnAnOutageAndKeepsTheLastValue", async () => {
   const { cache } = newTestCache(hour, answer("old"), failure(errOutage));
-  cache.retryPause = hour;
+  internals(cache).retryPause = hour;
   await assertServes(cache, "old");
 
   await assert.rejects(cache.fresh(testSecret), (err: unknown) => err === errOutage);
@@ -221,8 +235,8 @@ test("TestFreshWaitsForTheReadUnderWayAndMakesItsOwn", async () => {
     return "first";
   };
   const { cache, reads } = newTestCache(hour, slow, answer("second"));
-  const inner = cache.read;
-  cache.read = async (name: string) => {
+  const inner = internals(cache).read;
+  internals(cache).read = async (name: string) => {
     reading++;
     if (reading > 1) overlaps++;
     try {
@@ -287,7 +301,7 @@ test("TestTheLockOfASecretDoesNotOutliveItsReads", async () => {
     await assert.rejects(cache.get(name), (err: unknown) => err === errDenied);
     await assert.rejects(cache.fresh(name), (err: unknown) => err === errDenied);
   }
-  const reading = (cache as unknown as { reading: Map<string, unknown> }).reading;
+  const reading = internals(cache).reading;
   assert.equal(reading.size, 0);
 });
 
@@ -339,4 +353,101 @@ test("reread leaves the known value alone and ends the pause", async () => {
   assert.equal(await paused.cache.reread(testSecret), "key");
   // The pause ended and reread stored nothing, so get reads again.
   await assertServes(paused.cache, "key2");
+});
+
+test("a throwing logPrintf never masks the read error or the drop decision", async () => {
+  const clock = new FakeClock();
+  const logFailure = new Error("log sink down");
+  let reads = 0;
+  const cache = new Cache(
+    0n,
+    async () => {
+      reads++;
+      if (reads === 1) return "old";
+      throw errDenied;
+    },
+    () => false,
+    clock,
+    () => {
+      throw logFailure;
+    },
+  );
+  await assertServes(cache, "old");
+  // Refresh fails with a denial; the log line throws, but the value
+  // is still dropped and the next caller sees the read error, not
+  // the log error.
+  await assertServes(cache, "old");
+  await flush();
+  await assert.rejects(cache.get(testSecret), (err: unknown) => err === errDenied);
+
+  const unknown = new Cache(
+    hour,
+    async () => {
+      throw errDenied;
+    },
+    () => false,
+    clock,
+    () => {
+      throw logFailure;
+    },
+  );
+  await assert.rejects(unknown.get(testSecret), (err: unknown) => err === errDenied);
+});
+
+test("refresh releases its claim when settle fails before replacing the entry", async () => {
+  const clock = new FakeClock();
+  let reads = 0;
+  let transientCalls = 0;
+  const cache = new Cache(
+    hour,
+    async () => {
+      reads++;
+      if (reads === 1) return "old";
+      if (reads === 2) throw errOutage;
+      return "new";
+    },
+    () => {
+      transientCalls++;
+      if (transientCalls === 1) throw new Error("transient check down");
+      return true;
+    },
+    clock,
+    () => {},
+  );
+  await assertServes(cache, "old");
+  clock.advance(hour);
+  // This refresh dies inside settle before the entry is replaced.
+  // The stale value must not stay pinned: a later get starts another
+  // refresh and the new value lands.
+  await assertServes(cache, "old");
+  await flush();
+  await assertEventuallyServes(cache, "new");
+  assert.equal(reads, 3);
+});
+
+test("default log line carries the section 14 date/time prefix", async () => {
+  const clock = new FakeClock({
+    wallNs: BigInt(Date.UTC(2026, 0, 2, 3, 4, 5)) * 1_000_000n,
+  });
+  const cache = new Cache(
+    hour,
+    async () => {
+      throw errDenied;
+    },
+    () => false,
+    clock,
+  );
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (message: string) => lines.push(message);
+  try {
+    await assert.rejects(cache.get(testSecret), (err: unknown) => err === errDenied);
+  } finally {
+    console.log = original;
+  }
+  assert.equal(lines.length, 1);
+  assert.match(
+    lines[0],
+    /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} Failed to read secret xprem\/private-key: access denied$/,
+  );
 });

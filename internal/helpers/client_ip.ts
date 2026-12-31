@@ -1,3 +1,10 @@
+// Divergence note (sibling dependency): gostd/net_netip.ts is a
+// sibling shard that has not landed in this worktree, so this file
+// and its test cannot load yet. The assumed signature is kept as-is -
+// Addr class with unmap()/isValid()/toString(), parseAddr(string)
+// throwing on invalid input, zero Addr from `new Addr()` - and
+// loading evidence is deferred to the integration stage, where any
+// signature drift is reconciled there, not guessed here.
 import { Addr, parseAddr } from "../gostd/net_netip.ts";
 import { atoi } from "../gostd/strconv.ts";
 import { trimSpace } from "../gostd/strings.ts";
@@ -79,14 +86,18 @@ function trustedProxyDepth(getenv: (key: string) => string): number {
 
 // splitHostPort is net.SplitHostPort reduced to the host part: null where Go
 // errors (missing port, too many colons, missing brackets). The port is not
-// validated, as in Go. Candidate gostd surface (net.ts) when a second caller
-// appears; kept local until then rather than inventing the file here.
+// validated, as in Go - but it must be a single colon-led segment:
+// "[::1]:80:90" is Go's "too many colons" error, not host ::1 with
+// port "80:90", and the caller then falls back to the whole string,
+// which does not parse as an address. Candidate gostd surface
+// (net.ts) when a second caller appears; kept local until then rather
+// than inventing the file here.
 function splitHostPort(address: string): string | null {
   if (address.startsWith("[")) {
     const close = address.indexOf("]");
     if (close < 0) return null;
     const rest = address.slice(close + 1);
-    if (!rest.startsWith(":")) return null;
+    if (!rest.startsWith(":") || rest.includes(":", 1)) return null;
     return address.slice(1, close);
   }
   const colon = address.lastIndexOf(":");

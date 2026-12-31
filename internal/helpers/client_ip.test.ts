@@ -137,6 +137,29 @@ test("TestClientIP", async (t) => {
       remoteAddr: "",
       want: "",
     },
+    {
+      // Go net.SplitHostPort errors "too many colons" here; the
+      // fallback whole string does not parse, so the zero Addr -
+      // not ::1 with a malformed port silently accepted.
+      name: "bracketed IPv6 with a second colon in the port is an error",
+      remoteAddr: "[::1]:80:90",
+      want: "",
+    },
+    {
+      name: "bracketed IPv6 without a port is an error",
+      remoteAddr: "[2001:db8::9]",
+      want: "",
+    },
+    {
+      name: "bracketed IPv6 with junk after the bracket is an error",
+      remoteAddr: "[2001:db8::9]x:443",
+      want: "",
+    },
+    {
+      name: "IPv4 with a second colon is an error",
+      remoteAddr: "203.0.113.9:80:90",
+      want: "",
+    },
   ];
 
   for (const tt of tests) {

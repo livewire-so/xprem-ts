@@ -6,7 +6,13 @@
 import { sprintf } from "../gostd/fmt.ts";
 import { parseUrl, urlString } from "../gostd/net_url.ts";
 import { atoi, strconvParseInt } from "../gostd/strconv.ts";
-import { byteLength, trimRight, trimSpace, trimSuffix } from "../gostd/strings.ts";
+import {
+  assertNoLoneSurrogates,
+  byteLength,
+  trimRight,
+  trimSpace,
+  trimSuffix,
+} from "../gostd/strings.ts";
 import { isControl } from "../gostd/unicode.ts";
 import { errorsAs, PortError } from "../types/errors.ts";
 
@@ -47,6 +53,21 @@ export function isValidationError(err: unknown): boolean {
 
 function fail(field: string, format: string, ...args: unknown[]): ValidationError {
   return new ValidationError({ field, messageText: sprintf(format, ...args) });
+}
+
+// A lone surrogate has no Go counterpart: a Go string holding invalid
+// UTF-8 ranges as U+FFFD and would pass most checks here, but a JS
+// string with an unpaired surrogate cannot be encoded as UTF-8 at all
+// (section 3: rejected, never substituted). At this user-input
+// boundary the rejection is a ValidationError, so handlers answer 400
+// like every other bad value instead of a 500 from a TypeError
+// escaping byteLength. Astral pairs are valid and pass.
+function checkEncodable(field: string, value: string): void {
+  try {
+    assertNoLoneSurrogates(value);
+  } catch {
+    throw fail(field, "must be valid UTF-8");
+  }
 }
 
 // errorf builds a ValidationError, e.g. to wrap a lower-level validator's
@@ -90,6 +111,7 @@ export function namePattern(field: string, value: string): void {
 // namePatternInternal is name without the wildcard rule and with a caller-chosen
 // length cap, which is all the two differ by.
 function namePatternInternal(field: string, value: string, maxLen: number): void {
+  checkEncodable(field, value);
   if (value === "") {
     throw fail(field, "must not be empty");
   }
@@ -118,6 +140,7 @@ function namePatternInternal(field: string, value: string, maxLen: number): void
 // but still non-empty (ignoring surrounding whitespace), bounded, and free of
 // control characters (log / UI injection).
 export function displayName(field: string, value: string): void {
+  checkEncodable(field, value);
   if (trimSpace(value) === "") {
     throw fail(field, "must not be empty");
   }
@@ -136,6 +159,7 @@ export function displayName(field: string, value: string): void {
 }
 
 export function gitUrl(field: string, value: string): string {
+  checkEncodable(field, value);
   value = trimSpace(value);
   if (value === "") {
     return "";
@@ -181,6 +205,7 @@ export function gitUrl(field: string, value: string): string {
 // 1-99; 100 is also accepted and means a plain full-fleet publish, which
 // callers treat as "no rollout".
 export function rolloutPercentage(field: string, value: string): number {
+  checkEncodable(field, value);
   let n: bigint;
   try {
     n = atoi(value);
@@ -197,6 +222,7 @@ export function rolloutPercentage(field: string, value: string): number {
 // key id). Guards the string→int64 conversion the repositories do so a malformed id
 // fails with a 400 instead of a 500.
 export function numericId(field: string, value: string): void {
+  checkEncodable(field, value);
   if (value === "") {
     throw fail(field, "must not be empty");
   }

@@ -1,3 +1,11 @@
+// Divergence note (sibling dependency): config/config.ts is a sibling
+// shard that has not landed in this worktree, so this file and its
+// test cannot load yet. The assumed signature is kept as-is -
+// getEnv(key): string, "" for unset - and loading evidence is
+// deferred to the integration stage, where any signature drift is
+// reconciled there, not guessed here. The version import is read at
+// call time in every cache key below, so the composition root's
+// initVersion stamp is picked up (see internal/version).
 import { getEnv } from "../../config/config.ts";
 import { sprintf } from "../gostd/fmt.ts";
 import { version } from "../version/version.ts";

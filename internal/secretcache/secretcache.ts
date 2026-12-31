@@ -42,13 +42,17 @@ interface ReadLock {
 // logPrintf are the injected §8/§14 seams Go reaches through time.Now and
 // log.Printf. read is async (secret-manager I/O); a failed read throws,
 // so a value returned alongside an error in Go has no TS counterpart.
+// Every field is private, as Go's are unexported: ttl/retryPause/read
+// are construction-time wiring, not caller-mutable state. (Same-package
+// Go tests assign retryPause/read directly; the TS tests reach them
+// through a cast, the same-package equivalent.)
 export class Cache {
-  ttl: bigint;
-  retryPause: bigint = retryPause;
-  read: (name: string) => Promise<string>;
-  transient: (err: unknown) => boolean;
-  clock: Clock;
-  logPrintf: (message: string) => void;
+  private ttl: bigint;
+  private retryPause: bigint = retryPause;
+  private read: (name: string) => Promise<string>;
+  private transient: (err: unknown) => boolean;
+  private clock: Clock;
+  private logPrintf: (message: string) => void;
 
   private entries = new Map<string, Entry>();
   private failures = new Map<string, FailedRead>();
@@ -62,13 +66,43 @@ export class Cache {
     read: (name: string) => Promise<string>,
     transient: (err: unknown) => boolean,
     clock: Clock,
-    logPrintf: (message: string) => void = console.log,
+    logPrintf?: (message: string) => void,
   ) {
     this.ttl = ttl;
     this.read = read;
     this.transient = transient;
     this.clock = clock;
-    this.logPrintf = logPrintf;
+    // Section 14 default: Go's log.Printf shape - local date/time
+    // prefix from the injected clock's wall reading, then the message.
+    // It bypasses the composition root's IP-redaction wrapper, so
+    // production wiring injects its logPrintf; the default exists so
+    // an unwired cache still logs in the contractual shape instead of
+    // bare console.log lines.
+    this.logPrintf =
+      logPrintf ??
+      ((message: string) => {
+        const now = new Date(
+          Number(this.clock.nowWallNs() / 1_000_000n),
+        );
+        const pad = (value: number): string =>
+          String(value).padStart(2, "0");
+        const prefix =
+          `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ` +
+          `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+        console.log(`${prefix} ${message}`);
+      });
+  }
+
+  // Logging is best-effort: a throwing logPrintf (or formatter) must
+  // never mask the read error it was reporting, replace the
+  // keep-or-drop decision, or wedge a refresh. The read outcome is
+  // the contract; the log line is diagnostics.
+  private safeLog(message: string): void {
+    try {
+      this.logPrintf(message);
+    } catch {
+      // Swallowed on purpose; see above.
+    }
   }
 
   // get returns the value of a secret. It fails only when no value is known:
@@ -80,9 +114,14 @@ export class Cache {
       if (this.clock.nowMonotonicNs() >= known.refreshAt && !known.refreshing) {
         known.refreshing = true;
         // Supervised background refresh (§6): refresh absorbs the read
-        // error itself (settle already logged it), so this never floats
-        // an unhandled rejection.
-        void this.refresh(name, known);
+        // error itself (settle already logged it); the catch covers
+        // anything outside that path so the background task never
+        // floats an unhandled rejection.
+        void this.refresh(name, known).catch((err: unknown) => {
+          this.safeLog(
+            sprintf("Failed to refresh secret %s: %v", name, err),
+          );
+        });
       }
       return known.value;
     }
@@ -185,12 +224,23 @@ export class Cache {
     const unlock = await this.lockReads(name);
     try {
       if (this.entries.get(name) === due) {
-        await this.settle(name);
+        try {
+          await this.settle(name);
+        } catch {
+          // Only settle's error is absorbed here: settle already
+          // logged the failed read and applied the keep-or-drop rule;
+          // Go's refresh likewise ignores its error. Anything outside
+          // settle (the lock, the bookkeeping) still propagates to
+          // the supervised catch in get.
+        }
       }
-    } catch {
-      // settle already logged the failed read and applied the
-      // keep-or-drop rule; Go's refresh likewise ignores its error.
     } finally {
+      // Always release the refreshing claim. When settle replaced the
+      // entry this is the stale object's flag and harmless; when
+      // settle failed before replacing it (a throwing transient
+      // check, say), leaving the flag set would pin the stale value
+      // forever - no later get would ever start another refresh.
+      due.refreshing = false;
       unlock();
     }
   }
@@ -229,11 +279,11 @@ export class Cache {
       value = await this.read(name);
     } catch (err) {
       if (known === undefined) {
-        this.logPrintf(sprintf("Failed to read secret %s: %v", name, err));
+        this.safeLog(sprintf("Failed to read secret %s: %v", name, err));
       } else if (this.transient(err)) {
         // No answer says nothing about the secret: the value stays, and the
         // manager gets a pause before the next refresh.
-        this.logPrintf(sprintf("Failed to read secret %s, its last value stays in use: %v", name, err));
+        this.safeLog(sprintf("Failed to read secret %s, its last value stays in use: %v", name, err));
         this.entries.set(name, new Entry({
           value: known.value,
           refreshAt: this.clock.nowMonotonicNs() + this.retryPause,
@@ -241,7 +291,7 @@ export class Cache {
       } else {
         // The manager answered, or the failure is not a known outage: a
         // secret that may have been revoked is not served any longer.
-        this.logPrintf(sprintf("Failed to read secret %s, its last value is dropped: %v", name, err));
+        this.safeLog(sprintf("Failed to read secret %s, its last value is dropped: %v", name, err));
         this.entries.delete(name);
       }
       throw err;

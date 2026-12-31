@@ -1,3 +1,10 @@
+// Divergence note (sibling dependencies): gostd/path_filepath.ts and
+// types/types.ts are sibling shards that have not landed in this
+// worktree, so this file and its test cannot load yet. The assumed
+// signatures are kept as-is - base(path)/separator from path_filepath,
+// Auth { token: string | null, sessionSecret: string | null } from
+// types - and loading evidence is deferred to the integration stage,
+// where any signature drift is reconciled there, not guessed here.
 import { base, separator } from "../gostd/path_filepath.ts";
 import { stringFromUtf8, trimSpace, utf8Bytes } from "../gostd/strings.ts";
 import type { Auth } from "../types/types.ts";

@@ -214,3 +214,26 @@ test("errorf formats with %q", () => {
   assert.equal(err.message, 'field: must not contain "*"');
   assert.equal(errorf("", "plain").message, "plain");
 });
+
+test("lone surrogates are ValidationErrors (400), never TypeErrors (500)", () => {
+  // A lone surrogate cannot be encoded as UTF-8 and has no Go
+  // counterpart; every entry point maps it to the caller-facing
+  // validation shape. Astral pairs are valid input.
+  for (const bad of ["\ud800", "ok\udc00", "\udfff"]) {
+    for (const fn of [
+      () => name("branchName", bad),
+      () => namePattern("pattern", bad),
+      () => displayName("name", bad),
+      () => gitUrl("gitUrl", `https://github.com/acme/${bad}`),
+      () => rolloutPercentage("rolloutPercentage", bad),
+      () => numericId("apiKeyId", bad),
+    ]) {
+      const err = thrown(fn);
+      assert.ok(isValidationError(err), String(err));
+      assert.ok(err instanceof ValidationError);
+      assert.equal(err.messageText, "must be valid UTF-8");
+    }
+  }
+  name("branchName", "𝄞-branch");
+  displayName("name", "𝄞 App");
+});
