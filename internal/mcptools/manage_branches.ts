@@ -23,14 +23,14 @@ import {
 } from "./principal.ts";
 import { toolHandler, type Deps } from "./register.ts";
 
-export const branchCreateAccess = new Access({
+export const branchCreateAccess = Object.freeze(new Access({
   perm: "branch:create",
   fallback: fallbackAdminOnly,
-});
-export const branchDeleteAccess = new Access({
+}));
+export const branchDeleteAccess = Object.freeze(new Access({
   perm: "branch:delete",
   fallback: fallbackAdminOnly,
-});
+}));
 
 export class CreateBranchInput {
   appId = "";
@@ -98,13 +98,13 @@ export function createBranchHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const createBranchTool: McpTool = {
-  name: "create_branch",
-  title: "",
+  annotations: {"destructiveHint":false,"idempotentHint":false,"readOnlyHint":false,"title":"Create branch"},
   description:
     "Create a branch on an app (appId and branch required). Requires the branch:create permission.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name to create","type":"string"}},"required":["appId","branch"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"branch":{"type":"string"},"branchId":{"type":"string"}},"required":["branchId","branch"],"type":"object"},
-  annotations: {"destructiveHint":false,"idempotentHint":false,"readOnlyHint":false,"title":"Create branch"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name to create"}},"required":["appId","branch"],"additionalProperties":false},
+  name: "create_branch",
+  outputSchema: {"type":"object","properties":{"branchId":{"type":"string"},"branch":{"type":"string"}},"required":["branchId","branch"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerCreateBranch(server: McpServer, deps: Deps): void {
@@ -112,6 +112,7 @@ export function registerCreateBranch(server: McpServer, deps: Deps): void {
     createBranchTool,
     toolHandler(
       createBranchTool.inputSchema ?? {},
+      createBranchTool.outputSchema ?? {},
       decodeCreateBranchInput,
       marshalCreateBranchOutput,
       createBranchHandler(deps),
@@ -188,13 +189,13 @@ export function deleteBranchHandler(
 }
 
 const deleteBranchTool: McpTool = {
-  name: "delete_branch",
-  title: "",
+  annotations: {"destructiveHint":true,"idempotentHint":false,"readOnlyHint":false,"title":"Delete branch"},
   description:
     "Delete a branch of an app (appId and branch required), along with the update files it holds. Refused when the branch is protected, mapped to a channel, or serving an active rollout. Requires the branch:delete permission.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name to delete, as returned by get_branches","type":"string"}},"required":["appId","branch"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"branch":{"type":"string"},"deleted":{"type":"boolean"}},"required":["deleted","branch"],"type":"object"},
-  annotations: {"destructiveHint":true,"idempotentHint":false,"readOnlyHint":false,"title":"Delete branch"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name to delete, as returned by get_branches"}},"required":["appId","branch"],"additionalProperties":false},
+  name: "delete_branch",
+  outputSchema: {"type":"object","properties":{"deleted":{"type":"boolean"},"branch":{"type":"string"}},"required":["deleted","branch"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerDeleteBranch(server: McpServer, deps: Deps): void {
@@ -202,6 +203,7 @@ export function registerDeleteBranch(server: McpServer, deps: Deps): void {
     deleteBranchTool,
     toolHandler(
       deleteBranchTool.inputSchema ?? {},
+      deleteBranchTool.outputSchema ?? {},
       decodeDeleteBranchInput,
       marshalDeleteBranchOutput,
       deleteBranchHandler(deps),

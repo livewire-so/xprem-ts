@@ -17,6 +17,11 @@ import { GetUpdatesInput, getUpdatesHandler } from "./get_updates.ts";
 import { GetRuntimeVersionsInput, getRuntimeVersionsHandler } from "./get_branches.ts";
 import { errAppNotFound } from "./principal.ts";
 import {
+  validateToolArguments,
+  validateToolOutput,
+} from "./register.ts";
+import { RuntimeVersionWithStats } from "../types/types.ts";
+import {
   callToolRequestFor,
   makePrincipal,
   readDeps,
@@ -310,8 +315,218 @@ test("inputSchemaValidation", async () => {
     structuredContent: { branches: Array<{ branchName: string }> };
   };
   assert.equal(result.structuredContent.branches[0].branchName, "main");
+  // The SDK's applySchema map round-trip: keys alphabetical at every
+  // level in both the structured content and its text twin.
+  assert.deepEqual(Object.keys(result.structuredContent.branches[0]), [
+    "branchId",
+    "branchName",
+    "createdAt",
+    "protected",
+    "releaseChannel",
+  ]);
   assert.equal(
     result.content[0].text,
-    '{"branches":[{"branchName":"main","branchId":"branch-id-1","releaseChannel":null,"createdAt":null,"protected":false},{"branchName":"staging","branchId":"branch-id-2","releaseChannel":null,"createdAt":null,"protected":false}]}',
+    '{"branches":[{"branchId":"branch-id-1","branchName":"main","createdAt":null,"protected":false,"releaseChannel":null},{"branchId":"branch-id-2","branchName":"staging","createdAt":null,"protected":false,"releaseChannel":null}]}',
+  );
+});
+
+// Validation order is properties type, then additional, then required;
+// multi-name errors render as Go's %q slice (["a" "b"]), type errors render
+// the value as Go's %v, and prototype names are ordinary additional
+// properties.
+test("validationOrderAndRendering", async () => {
+  const deps = readDeps();
+  deps.canUseSomewhere = async () => true;
+  const server = await registeredTools(deps, makePrincipal());
+  const errorText = async (
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<string> => {
+    const entry = server.tools.get(name);
+    assert.ok(entry, name);
+    const result = (await entry.handler(
+      new AbortController().signal,
+      callToolRequestFor(makePrincipal(), args, name),
+    )) as { content: Array<{ text: string }>; isError?: boolean };
+    assert.equal(result.isError, true, name);
+    return result.content[0].text;
+  };
+
+  // Type beats additional; additional beats required.
+  assert.match(
+    await errorText("get_branches", { appId: 42, bogus: 1 }),
+    /type: 42 has type "integer", want "string"$/,
+  );
+  assert.equal(
+    await errorText("get_branches", { bogus: 1, also: 2 }),
+    'validating "arguments": validating root: unexpected additional properties ["also" "bogus"]',
+  );
+  assert.equal(
+    await errorText("create_branch", {}),
+    'validating "arguments": validating root: required: missing properties: ["appId" "branch"]',
+  );
+  // Prototype names do not satisfy or bypass the schema.
+  assert.match(
+    await errorText("get_branches", { appId: "app-1", constructor: 1 }),
+    /unexpected additional properties \["constructor"\]$/,
+  );
+  assert.match(
+    await errorText("get_branches", { toString: "app-1" }),
+    /unexpected additional properties \["toString"\]$/,
+  );
+  // Go %v rendering of the offending value.
+  assert.match(
+    await errorText("get_branches", { appId: { b: 1, a: "x" } }),
+    /type: map\[a:x b:1\] has type "object", want "string"$/,
+  );
+  assert.match(
+    await errorText("get_branches", { appId: [1, "a", null] }),
+    /type: \[1 a <nil>\] has type "array", want "string"$/,
+  );
+  assert.match(
+    await errorText("get_branches", { appId: null }),
+    /type: <nil> has type "null", want "string"$/,
+  );
+  // Additional-property reflection is capped at 8 keys.
+  const many: Record<string, unknown> = { appId: "app-1" };
+  for (let i = 0; i < 10; i++) many["k" + i] = i;
+  assert.match(
+    await errorText("get_branches", many),
+    /unexpected additional properties \["k0" "k1" "k2" "k3" "k4" "k5" "k6" "k7" …\]$/,
+  );
+});
+
+// A type array (["null","string"]) admits any listed type; the error
+// names them the way jsonschema-go does. Output-schema failure is a
+// masked internal error, not a PortError.
+test("typeArrayAndOutputValidation", () => {
+  const schema = {
+    type: "object",
+    properties: { branchId: { type: ["null", "string"] } },
+    required: ["branchId"],
+    additionalProperties: false,
+  };
+  validateToolArguments(schema, { branchId: null });
+  validateToolArguments(schema, { branchId: "b-1" });
+  assert.throws(
+    () => validateToolArguments(schema, { branchId: 42 }),
+    (err: Error) =>
+      err instanceof PortError &&
+      err.message.endsWith(
+        'type: 42 has type "integer", want one of "null, string"',
+      ),
+  );
+  validateToolOutput(schema, { branchId: null });
+  assert.throws(
+    () => validateToolOutput(schema, { branchId: 42 }),
+    (err: Error) =>
+      !(err instanceof PortError) &&
+      err.message.startsWith("tool output does not match its output schema:"),
+  );
+});
+
+// Descriptor bytes keep Go's Tool marshal order and the schema's
+// MarshalJSON order (type, properties in field order, required,
+// additionalProperties).
+test("descriptorByteOrder", async () => {
+  const deps = readDeps();
+  deps.canUseSomewhere = async () => true;
+  const server = await registeredTools(deps, makePrincipal());
+  const entry = server.tools.get("get_branches");
+  assert.ok(entry);
+  assert.deepEqual(Object.keys(entry.tool), [
+    "annotations",
+    "description",
+    "inputSchema",
+    "name",
+    "outputSchema",
+    "title",
+  ]);
+  assert.equal(
+    JSON.stringify(entry.tool.inputSchema),
+    '{"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"name":{"type":"string","description":"exact branch name, to fetch a single branch"}},"required":["appId"],"additionalProperties":false}',
+  );
+});
+
+// An int64 beyond 2^53 round-trips through float64 identically in the
+// structured content and the text twin.
+test("int64RoundTrip", async () => {
+  const deps = readDeps();
+  deps.branches = {
+    async getBranches() {
+      return [];
+    },
+    async getRuntimeVersionsWithUpdateStats() {
+      return [
+        new RuntimeVersionWithStats({
+          runtimeVersion: "1.0.0",
+          numberOfUpdates: 9007199254740993n,
+        }),
+      ];
+    },
+  };
+  const server = await registeredTools(deps, makePrincipal());
+  const entry = server.tools.get("get_runtime_versions");
+  assert.ok(entry);
+  const result = (await entry.handler(
+    new AbortController().signal,
+    callToolRequestFor(
+      makePrincipal(),
+      { appId: "app-1", branch: "main" },
+      "get_runtime_versions",
+    ),
+  )) as {
+    content: Array<{ text: string }>;
+    structuredContent: {
+      runtimeVersions: Array<{ numberOfUpdates: number }>;
+    };
+    isError?: boolean;
+  };
+  assert.equal(result.isError, undefined);
+  assert.equal(
+    result.structuredContent.runtimeVersions[0].numberOfUpdates,
+    9007199254740992,
+  );
+  assert.match(result.content[0].text, /"numberOfUpdates":9007199254740992/);
+});
+
+// A malformed principal registers no tools at all: empty userId/email or
+// a NaN sessionVersion fails closed at session build.
+test("configuratorRejectsMalformedPrincipal", async () => {
+  const deps = readDeps();
+  deps.canUseSomewhere = async () => true;
+  for (const principal of [
+    null,
+    makePrincipal({ userId: "" }),
+    makePrincipal({ email: "" }),
+    makePrincipal({ sessionVersion: Number.NaN }),
+    makePrincipal({ sessionVersion: Number.POSITIVE_INFINITY }),
+  ]) {
+    const server = await registeredTools(deps, principal);
+    assert.equal(server.tools.size, 0, JSON.stringify(principal));
+  }
+  const server = await registeredTools(deps, makePrincipal());
+  assert.ok(server.tools.size > 0);
+});
+
+// A value the schema admits but Go's decoder rejects (int64 overflow)
+// surfaces the decoder's Go unmarshal message, capped.
+test("decodeFailureMessage", async () => {
+  const deps = readDeps();
+  const server = await registeredTools(deps, makePrincipal());
+  const entry = server.tools.get("get_updates");
+  assert.ok(entry);
+  const result = (await entry.handler(
+    new AbortController().signal,
+    callToolRequestFor(
+      makePrincipal(),
+      { appId: "app-1", limit: 1e30 },
+      "get_updates",
+    ),
+  )) as { content: Array<{ text: string }>; isError?: boolean };
+  assert.equal(result.isError, true);
+  assert.match(
+    result.content[0].text,
+    /^json: cannot unmarshal number 1e\+30 into Go struct field GetUpdatesInput\.limit of type int$/,
   );
 });

@@ -93,13 +93,13 @@ export function getUpdateRolloutHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getUpdateRolloutTool: McpTool = {
-  name: "get_update_rollout",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Update rollout state"},
   description:
     "The progressive rollout state of the latest update on one branch and runtime version (appId, branch and runtimeVersion required): the rolled-out percentage per platform, or active=false when no rollout is in progress.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name, as returned by get_branches","type":"string"},"runtimeVersion":{"description":"the runtime version, as returned by get_runtime_versions","type":"string"}},"required":["appId","branch","runtimeVersion"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"active":{"description":"false when no progressive rollout is in progress on this branch and runtime version","type":"boolean"},"updates":{"description":"the rolled-out percentage per platform for the latest update","items":{"additionalProperties":false,"properties":{"controlUpdateId":{"type":["null","string"]},"createdAt":{"type":"string"},"percentage":{"type":"integer"},"platform":{"type":"string"},"updateId":{"type":"string"}},"required":["updateId","platform","percentage","createdAt"],"type":"object"},"type":["null","array"]}},"required":["active","updates"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Update rollout state"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name, as returned by get_branches"},"runtimeVersion":{"type":"string","description":"the runtime version, as returned by get_runtime_versions"}},"required":["appId","branch","runtimeVersion"],"additionalProperties":false},
+  name: "get_update_rollout",
+  outputSchema: {"type":"object","properties":{"active":{"type":"boolean","description":"false when no progressive rollout is in progress on this branch and runtime version"},"updates":{"type":["null","array"],"items":{"type":"object","properties":{"updateId":{"type":"string"},"platform":{"type":"string"},"percentage":{"type":"integer"},"controlUpdateId":{"type":["null","string"]},"createdAt":{"type":"string"}},"required":["updateId","platform","percentage","createdAt"],"additionalProperties":false},"description":"the rolled-out percentage per platform for the latest update"}},"required":["active","updates"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetUpdateRollout(server: McpServer, deps: Deps): void {
@@ -107,6 +107,7 @@ export function registerGetUpdateRollout(server: McpServer, deps: Deps): void {
     getUpdateRolloutTool,
     toolHandler(
       getUpdateRolloutTool.inputSchema ?? {},
+      getUpdateRolloutTool.outputSchema ?? {},
       decodeGetUpdateRolloutInput,
       marshalGetUpdateRolloutOutput,
       getUpdateRolloutHandler(deps),

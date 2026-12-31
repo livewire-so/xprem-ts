@@ -92,13 +92,13 @@ export function getChannelsHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getChannelsTool: McpTool = {
-  name: "get_channels",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List channels"},
   description:
     "The release channels of an app (appId required, from get_apps), with their linked branch, current updates, and the active progressive rollout if any. Pass name or id to fetch a single channel.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"id":{"description":"exact channel id, to fetch a single channel","type":"string"},"name":{"description":"exact channel name, to fetch a single channel","type":"string"}},"required":["appId"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"channels":{"items":{"additionalProperties":false,"properties":{"branchCurrentUpdate":{"additionalProperties":false,"properties":{"commitHash":{"type":"string"},"createdAt":{"type":"string"},"rolloutPercentage":{"type":["null","integer"]},"runtimeVersion":{"type":"string"}},"required":["runtimeVersion","commitHash","createdAt"],"type":["null","object"]},"branchId":{"type":["null","string"]},"branchName":{"type":["null","string"]},"branchSurfing":{"additionalProperties":false,"properties":{"enabled":{"type":"boolean"},"pattern":{"type":"string"}},"required":["enabled","pattern"],"type":["null","object"]},"createdAt":{"type":["null","string"]},"releaseChannelId":{"type":"string"},"releaseChannelName":{"type":"string"},"rollout":{"additionalProperties":false,"properties":{"channelName":{"type":"string"},"createdAt":{"type":"string"},"defaultBranchName":{"type":"string"},"id":{"type":"string"},"percentage":{"type":"integer"},"rolloutBranchName":{"type":"string"},"updatedAt":{"type":"string"}},"required":["id","channelName","defaultBranchName","rolloutBranchName","percentage","createdAt","updatedAt"],"type":["null","object"]},"rolloutBranchCurrentUpdate":{"additionalProperties":false,"properties":{"commitHash":{"type":"string"},"createdAt":{"type":"string"},"rolloutPercentage":{"type":["null","integer"]},"runtimeVersion":{"type":"string"}},"required":["runtimeVersion","commitHash","createdAt"],"type":["null","object"]}},"required":["releaseChannelName","releaseChannelId","branchName","branchId","createdAt"],"type":"object"},"type":["null","array"]}},"required":["channels"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List channels"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"name":{"type":"string","description":"exact channel name, to fetch a single channel"},"id":{"type":"string","description":"exact channel id, to fetch a single channel"}},"required":["appId"],"additionalProperties":false},
+  name: "get_channels",
+  outputSchema: {"type":"object","properties":{"channels":{"type":["null","array"],"items":{"type":"object","properties":{"releaseChannelName":{"type":"string"},"releaseChannelId":{"type":"string"},"branchName":{"type":["null","string"]},"branchId":{"type":["null","string"]},"createdAt":{"type":["null","string"]},"branchCurrentUpdate":{"type":["null","object"],"properties":{"runtimeVersion":{"type":"string"},"commitHash":{"type":"string"},"createdAt":{"type":"string"},"rolloutPercentage":{"type":["null","integer"]}},"required":["runtimeVersion","commitHash","createdAt"],"additionalProperties":false},"rolloutBranchCurrentUpdate":{"type":["null","object"],"properties":{"runtimeVersion":{"type":"string"},"commitHash":{"type":"string"},"createdAt":{"type":"string"},"rolloutPercentage":{"type":["null","integer"]}},"required":["runtimeVersion","commitHash","createdAt"],"additionalProperties":false},"rollout":{"type":["null","object"],"properties":{"id":{"type":"string"},"channelName":{"type":"string"},"defaultBranchName":{"type":"string"},"rolloutBranchName":{"type":"string"},"percentage":{"type":"integer"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}},"required":["id","channelName","defaultBranchName","rolloutBranchName","percentage","createdAt","updatedAt"],"additionalProperties":false},"branchSurfing":{"type":["null","object"],"properties":{"enabled":{"type":"boolean"},"pattern":{"type":"string"}},"required":["enabled","pattern"],"additionalProperties":false}},"required":["releaseChannelName","releaseChannelId","branchName","branchId","createdAt"],"additionalProperties":false}}},"required":["channels"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetChannels(server: McpServer, deps: Deps): void {
@@ -106,6 +106,7 @@ export function registerGetChannels(server: McpServer, deps: Deps): void {
     getChannelsTool,
     toolHandler(
       getChannelsTool.inputSchema ?? {},
+      getChannelsTool.outputSchema ?? {},
       decodeGetChannelsInput,
       marshalGetChannelsOutput,
       getChannelsHandler(deps),
@@ -179,13 +180,13 @@ export function getChannelRolloutsHandler(
 }
 
 const getChannelRolloutsTool: McpTool = {
-  name: "get_channel_rollouts",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Channel rollouts"},
   description:
     "The active progressive rollouts between branches on the channels of an app (appId required). An empty list means no channel rollout is in progress. Pass name or id to check a single channel.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"id":{"description":"exact channel id, to fetch a single channel","type":"string"},"name":{"description":"exact channel name, to fetch a single channel","type":"string"}},"required":["appId"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"rollouts":{"items":{"additionalProperties":false,"properties":{"channelName":{"type":"string"},"rollout":{"additionalProperties":false,"properties":{"channelName":{"type":"string"},"createdAt":{"type":"string"},"defaultBranchName":{"type":"string"},"id":{"type":"string"},"percentage":{"type":"integer"},"rolloutBranchName":{"type":"string"},"updatedAt":{"type":"string"}},"required":["id","channelName","defaultBranchName","rolloutBranchName","percentage","createdAt","updatedAt"],"type":"object"}},"required":["channelName","rollout"],"type":"object"},"type":["null","array"]}},"required":["rollouts"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Channel rollouts"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"name":{"type":"string","description":"exact channel name, to fetch a single channel"},"id":{"type":"string","description":"exact channel id, to fetch a single channel"}},"required":["appId"],"additionalProperties":false},
+  name: "get_channel_rollouts",
+  outputSchema: {"type":"object","properties":{"rollouts":{"type":["null","array"],"items":{"type":"object","properties":{"channelName":{"type":"string"},"rollout":{"type":"object","properties":{"id":{"type":"string"},"channelName":{"type":"string"},"defaultBranchName":{"type":"string"},"rolloutBranchName":{"type":"string"},"percentage":{"type":"integer"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}},"required":["id","channelName","defaultBranchName","rolloutBranchName","percentage","createdAt","updatedAt"],"additionalProperties":false}},"required":["channelName","rollout"],"additionalProperties":false}}},"required":["rollouts"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetChannelRollouts(
@@ -196,6 +197,7 @@ export function registerGetChannelRollouts(
     getChannelRolloutsTool,
     toolHandler(
       getChannelRolloutsTool.inputSchema ?? {},
+      getChannelRolloutsTool.outputSchema ?? {},
       decodeGetChannelsInput,
       marshalGetChannelRolloutsOutput,
       getChannelRolloutsHandler(deps),

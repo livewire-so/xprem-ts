@@ -74,13 +74,13 @@ export function getAppsHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getAppsTool: McpTool = {
-  name: "get_apps",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List apps"},
   description:
     "The apps this account can see, with their id and name. Apps not listed are not visible to this account. Use the id as the appId argument of the other tools.",
-    inputSchema: {"additionalProperties":false,"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"apps":{"items":{"additionalProperties":false,"properties":{"id":{"type":"string"},"name":{"type":"string"}},"required":["id"],"type":"object"},"type":["null","array"]}},"required":["apps"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List apps"},
+  inputSchema: {"type":"object","additionalProperties":false},
+  name: "get_apps",
+  outputSchema: {"type":"object","properties":{"apps":{"type":["null","array"],"items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},"required":["id"],"additionalProperties":false}}},"required":["apps"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetApps(server: McpServer, deps: Deps): void {
@@ -88,6 +88,7 @@ export function registerGetApps(server: McpServer, deps: Deps): void {
     getAppsTool,
     noInputToolHandler(
       getAppsTool.inputSchema ?? {},
+      getAppsTool.outputSchema ?? {},
       marshalGetAppsOutput,
       getAppsHandler(deps),
     ),

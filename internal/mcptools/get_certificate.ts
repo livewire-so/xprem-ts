@@ -21,10 +21,10 @@ import { toolHandler, type Deps } from "./register.ts";
 
 // certificateAccess also gates the tool's visibility in the registration
 // table; keep both in sync with the route twin (PermCertificateRead).
-export const certificateAccess = new Access({
+export const certificateAccess = Object.freeze(new Access({
   perm: "certificate:read",
   fallback: fallbackAdminOnly,
-});
+}));
 
 export class GetCertificateInput {
   appId = "";
@@ -90,13 +90,13 @@ export function getCertificateHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getCertificateTool: McpTool = {
-  name: "get_certificate",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"App certificate"},
   description:
     "The public code-signing certificate of an app (appId required), PEM-encoded. Requires the certificate:read permission on the app; the download is recorded in the audit log.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"keyId":{"description":"the signing key id, defaults to main","type":"string"}},"required":["appId"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"certificatePem":{"type":"string"}},"required":["certificatePem"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"App certificate"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"keyId":{"type":"string","description":"the signing key id, defaults to main"}},"required":["appId"],"additionalProperties":false},
+  name: "get_certificate",
+  outputSchema: {"type":"object","properties":{"certificatePem":{"type":"string"}},"required":["certificatePem"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetCertificate(server: McpServer, deps: Deps): void {
@@ -104,6 +104,7 @@ export function registerGetCertificate(server: McpServer, deps: Deps): void {
     getCertificateTool,
     toolHandler(
       getCertificateTool.inputSchema ?? {},
+      getCertificateTool.outputSchema ?? {},
       decodeGetCertificateInput,
       marshalGetCertificateOutput,
       getCertificateHandler(deps),

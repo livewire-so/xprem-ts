@@ -38,8 +38,8 @@ export function makePrincipal(
   init?: Partial<DashboardPrincipal>,
 ): DashboardPrincipal {
   return {
-    userId: "",
-    email: "",
+    userId: "user-1",
+    email: "user@example.com",
     isAdmin: false,
     sessionVersion: 0,
     ...init,

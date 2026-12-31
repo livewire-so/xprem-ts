@@ -69,13 +69,13 @@ export function whoamiHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const whoamiTool: McpTool = {
-  name: "whoami",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Current account"},
   description:
     "The account this MCP connection acts as, with its full permission picture: role, and for each app the account can see, every permission granted or denied. Apps not listed are not visible to this account. Every other tool runs with these permissions.",
-    inputSchema: {"additionalProperties":false,"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"email":{"type":"string"},"permissions":{"additionalProperties":false,"properties":{"apps":{"description":"one entry per app this account can see; apps not listed are invisible to it","items":{"additionalProperties":false,"properties":{"appId":{"type":"string"},"denied":{"items":{"type":"string"},"type":["null","array"]},"granted":{"items":{"type":"string"},"type":["null","array"]}},"required":["appId","granted","denied"],"type":"object"},"type":["null","array"]},"role":{"description":"admin or member; admins hold every permission on every app","type":"string"},"rolesEnforced":{"description":"whether per-app roles are enforced; when false, the community defaults decide","type":"boolean"}},"required":["role","rolesEnforced","apps"],"type":"object"},"userId":{"type":"string"}},"required":["userId","email","permissions"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Current account"},
+  inputSchema: {"type":"object","additionalProperties":false},
+  name: "whoami",
+  outputSchema: {"type":"object","properties":{"userId":{"type":"string"},"email":{"type":"string"},"permissions":{"type":"object","properties":{"role":{"type":"string","description":"admin or member; admins hold every permission on every app"},"rolesEnforced":{"type":"boolean","description":"whether per-app roles are enforced; when false, the community defaults decide"},"apps":{"type":["null","array"],"items":{"type":"object","properties":{"appId":{"type":"string"},"granted":{"type":["null","array"],"items":{"type":"string"}},"denied":{"type":["null","array"],"items":{"type":"string"}}},"required":["appId","granted","denied"],"additionalProperties":false},"description":"one entry per app this account can see; apps not listed are invisible to it"}},"required":["role","rolesEnforced","apps"],"additionalProperties":false}},"required":["userId","email","permissions"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerWhoami(server: McpServer, deps: Deps): void {
@@ -83,6 +83,7 @@ export function registerWhoami(server: McpServer, deps: Deps): void {
     whoamiTool,
     noInputToolHandler(
       whoamiTool.inputSchema ?? {},
+      whoamiTool.outputSchema ?? {},
       marshalWhoamiOutput,
       whoamiHandler(deps),
     ),

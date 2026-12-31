@@ -88,13 +88,13 @@ export function getBranchesHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getBranchesTool: McpTool = {
-  name: "get_branches",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List branches"},
   description:
     "The branches of an app (appId required, from get_apps), with their release channel, protection flag and current update. Pass name to fetch a single branch.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"name":{"description":"exact branch name, to fetch a single branch","type":"string"}},"required":["appId"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"branches":{"items":{"additionalProperties":false,"properties":{"branchId":{"type":["null","string"]},"branchName":{"type":"string"},"createdAt":{"type":["null","string"]},"currentUpdate":{"additionalProperties":false,"properties":{"commitHash":{"type":"string"},"createdAt":{"type":"string"},"rolloutPercentage":{"type":["null","integer"]},"runtimeVersion":{"type":"string"}},"required":["runtimeVersion","commitHash","createdAt"],"type":["null","object"]},"protected":{"type":"boolean"},"releaseChannel":{"type":["null","string"]}},"required":["branchName","branchId","releaseChannel","createdAt","protected"],"type":"object"},"type":["null","array"]}},"required":["branches"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List branches"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"name":{"type":"string","description":"exact branch name, to fetch a single branch"}},"required":["appId"],"additionalProperties":false},
+  name: "get_branches",
+  outputSchema: {"type":"object","properties":{"branches":{"type":["null","array"],"items":{"type":"object","properties":{"branchName":{"type":"string"},"branchId":{"type":["null","string"]},"releaseChannel":{"type":["null","string"]},"createdAt":{"type":["null","string"]},"protected":{"type":"boolean"},"currentUpdate":{"type":["null","object"],"properties":{"runtimeVersion":{"type":"string"},"commitHash":{"type":"string"},"createdAt":{"type":"string"},"rolloutPercentage":{"type":["null","integer"]}},"required":["runtimeVersion","commitHash","createdAt"],"additionalProperties":false}},"required":["branchName","branchId","releaseChannel","createdAt","protected"],"additionalProperties":false}}},"required":["branches"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetBranches(server: McpServer, deps: Deps): void {
@@ -102,6 +102,7 @@ export function registerGetBranches(server: McpServer, deps: Deps): void {
     getBranchesTool,
     toolHandler(
       getBranchesTool.inputSchema ?? {},
+      getBranchesTool.outputSchema ?? {},
       decodeGetBranchesInput,
       marshalGetBranchesOutput,
       getBranchesHandler(deps),
@@ -170,13 +171,13 @@ export function getRuntimeVersionsHandler(
 }
 
 const getRuntimeVersionsTool: McpTool = {
-  name: "get_runtime_versions",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List runtime versions"},
   description:
     "The runtime versions published on a branch (appId and branch name required, from get_branches), with update counts, last publication date and active rollout state.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name, as returned by get_branches","type":"string"}},"required":["appId","branch"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"runtimeVersions":{"items":{"additionalProperties":false,"properties":{"activeRollout":{"type":"boolean"},"createdAt":{"type":"string"},"lastUpdatedAt":{"type":"string"},"numberOfUpdates":{"type":"integer"},"rolloutPercentage":{"type":["null","integer"]},"runtimeVersion":{"type":"string"}},"required":["runtimeVersion","lastUpdatedAt","createdAt","numberOfUpdates"],"type":"object"},"type":["null","array"]}},"required":["runtimeVersions"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"List runtime versions"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name, as returned by get_branches"}},"required":["appId","branch"],"additionalProperties":false},
+  name: "get_runtime_versions",
+  outputSchema: {"type":"object","properties":{"runtimeVersions":{"type":["null","array"],"items":{"type":"object","properties":{"runtimeVersion":{"type":"string"},"lastUpdatedAt":{"type":"string"},"createdAt":{"type":"string"},"numberOfUpdates":{"type":"integer"},"activeRollout":{"type":"boolean"},"rolloutPercentage":{"type":["null","integer"]}},"required":["runtimeVersion","lastUpdatedAt","createdAt","numberOfUpdates"],"additionalProperties":false}}},"required":["runtimeVersions"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetRuntimeVersions(
@@ -187,6 +188,7 @@ export function registerGetRuntimeVersions(
     getRuntimeVersionsTool,
     toolHandler(
       getRuntimeVersionsTool.inputSchema ?? {},
+      getRuntimeVersionsTool.outputSchema ?? {},
       decodeGetRuntimeVersionsInput,
       marshalGetRuntimeVersionsOutput,
       getRuntimeVersionsHandler(deps),

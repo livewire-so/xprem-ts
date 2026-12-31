@@ -11,6 +11,7 @@ import { GetCertificateInput, getCertificateHandler } from "./get_certificate.ts
 import {
   CreateBranchInput,
   DeleteBranchInput,
+  branchCreateAccess,
   createBranchHandler,
   deleteBranchHandler,
 } from "./manage_branches.ts";
@@ -24,6 +25,8 @@ import { Access, fallbackAdminOnly } from "./principal.ts";
 import {
   RepublishInput,
   RollbackInput,
+  publishAccess,
+  publishedUpdate,
   republishHandler,
   rollbackHandler,
 } from "./publish_updates.ts";
@@ -550,5 +553,54 @@ test("writeToolAnnotations", async () => {
     const annotations = server.tools.get(name)?.tool.annotations;
     assert.ok(annotations, `${name} is not registered`);
     assert.equal(annotations["readOnlyHint"], true, name);
+  }
+});
+
+// writeError returns only the actionable node's message: a wrapper whose
+// message embeds internal context must not be echoed whole.
+test("writeErrorExtractsActionableMessage", async () => {
+  const [deps, fake] = writeDeps();
+  fake.deleteBranchErr = new PortError(
+    "delete branch: dial tcp 10.0.0.1:5432: branch is protected",
+    { causes: [new ErrBranchProtected({ branchName: "main" })] },
+  );
+  await assert.rejects(
+    deleteBranchHandler(deps)(
+      testCtx,
+      callToolRequestFor(writePrincipal),
+      new DeleteBranchInput({ appId: "app-1", branch: "main" }),
+    ),
+    (err: Error) =>
+      err instanceof PortError &&
+      err.message ===
+        'cannot delete branch "main" because it is protected. Remove its protection first.',
+  );
+});
+
+// A negative createdAt floors into the previous second, as Go's
+// time.Unix(0, nanos).Format(time.RFC3339) does.
+test("publishedUpdateNegativeCreatedAt", () => {
+  assert.equal(
+    publishedUpdate(new Update({ createdAt: -1n }), "ios").createdAt,
+    "1969-12-31T23:59:59Z",
+  );
+  assert.equal(
+    publishedUpdate(new Update({ createdAt: -1000000000n }), "ios").createdAt,
+    "1969-12-31T23:59:59Z",
+  );
+  assert.equal(
+    publishedUpdate(new Update({ createdAt: -1000000001n }), "ios").createdAt,
+    "1969-12-31T23:59:58Z",
+  );
+});
+
+// The shared Access instances are frozen: no session or decision function
+// can rewrite a gate for the others.
+test("sharedAccessFrozen", () => {
+  for (const access of [branchCreateAccess, publishAccess]) {
+    assert.equal(Object.isFrozen(access), true);
+    assert.throws(() => {
+      (access as { perm: string }).perm = "branch:delete";
+    }, TypeError);
   }
 });

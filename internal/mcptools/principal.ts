@@ -51,7 +51,10 @@ export const fallbackAnyMember: Fallback = 2n;
 // Access declares who may see and call a gated tool: the rbac permission once
 // roles are enforced, the fallback until then. An empty Perm means no grant
 // can ever carry it, so the fallback alone decides: {Fallback:
-// FallbackAdminOnly} reads as an admin-only tool.
+// FallbackAdminOnly} reads as an admin-only tool. The shared per-tool
+// instances are frozen at their definition sites: one mutable Access handed
+// to every session and decision function would let any of them rewrite the
+// gate for all the others.
 export class Access {
   perm = "";
   fallback: Fallback = 0n;
@@ -70,16 +73,33 @@ export class Access {
 export function principalFromRequest(
   req: McpToolRequest | null | undefined,
 ): DashboardPrincipal | null {
-  const principal: unknown = req?.principal ?? null;
+  return wellFormedPrincipal(req?.principal ?? null);
+}
+
+// wellFormedPrincipal is the shape gate every principal crossing the seam
+// must pass, at session build (configurator) and at execution
+// (principalFromRequest): a non-empty userId and email, a boolean isAdmin,
+// and a finite integer sessionVersion (NaN and Infinity are not versions
+// a verifier stamps). This is a shape check, not authentication: the
+// transport/verifier must authenticate the caller and stamp only the
+// identity it verified. A well-formed stamp from an unauthenticated source
+// is still unauthenticated — nothing here can tell the difference, so the
+// seam contract puts authentication entirely on the stamping side.
+export function wellFormedPrincipal(
+  principal: unknown,
+): DashboardPrincipal | null {
   if (typeof principal !== "object" || principal === null) {
     return null;
   }
   const candidate = principal as Record<string, unknown>;
   if (
     typeof candidate["userId"] !== "string" ||
+    candidate["userId"] === "" ||
     typeof candidate["email"] !== "string" ||
+    candidate["email"] === "" ||
     typeof candidate["isAdmin"] !== "boolean" ||
-    typeof candidate["sessionVersion"] !== "number"
+    typeof candidate["sessionVersion"] !== "number" ||
+    !Number.isInteger(candidate["sessionVersion"])
   ) {
     return null;
   }
@@ -88,9 +108,13 @@ export function principalFromRequest(
 
 // errAppNotFound reads like a 404 on purpose, mirroring the rbac semantics: a
 // member without access must not learn the app exists.
-export const errAppNotFound = new PortError("app not found", {
-  code: "ErrAppNotFound",
-});
+// Frozen: one shared instance is thrown to every caller, so no handler or
+// seam implementation may rewrite its message for the next one.
+export const errAppNotFound = Object.freeze(
+  new PortError("app not found", {
+    code: "ErrAppNotFound",
+  }),
+);
 
 // boolPtr is for the SDK's optional tool hints. The TS descriptor carries the
 // hint values directly, so this is the identity the register functions keep
@@ -139,7 +163,10 @@ export async function requireAppPermission(
   } catch (err) {
     if (err instanceof PortError) {
       // The decision function's own refusal: its message is the
-      // client-facing answer, as in Go.
+      // client-facing answer, as in Go. Seam contract (register.ts): the
+      // decision must throw a PortError whose message is exactly that
+      // refusal, never a wrapper embedding an internal cause — it is
+      // returned verbatim.
       throw err;
     }
     // Anything else is infrastructure failure inside the decision, not a
@@ -157,7 +184,11 @@ export async function requireAppPermission(
 
 // writeError keeps a write failure readable: the service and store messages
 // are actionable (protected branch, active rollout, unknown update), so they
-// reach the caller as-is, while unexpected failures are logged and masked.
+// reach the caller, while unexpected failures are logged and masked. Only
+// the actionable node's own message is returned, never the whole wrapper:
+// a service error wrapped as "create branch: <store detail>: branch is
+// protected" must not echo the wrapper's internal context to the caller,
+// so the message is extracted from the matched node and re-thrown bare.
 export function writeError(
   err: unknown,
   action: string,
@@ -165,8 +196,9 @@ export function writeError(
   principal: DashboardPrincipal,
   appId: string,
 ): PortError {
-  if (isActionableWriteError(err)) {
-    return err as PortError;
+  const actionable = actionableWriteMessage(err);
+  if (actionable !== null) {
+    return new PortError(actionable);
   }
   configLogger().printf(
     "%s failed for user %s on app %s: %v",
@@ -247,31 +279,45 @@ export async function requireBranchRuntimeVersion(
 }
 
 // isActionableWriteError reports whether a write failure tells the caller
-// something it can act on, in which case its message is safe and useful to
-// return verbatim. Everything else is infrastructure and gets masked.
+// something it can act on. Everything else is infrastructure and gets
+// masked.
 export function isActionableWriteError(err: unknown): boolean {
-  if (
-    errorsAs(err, ValidationError) !== null ||
-    errorsAs(err, ErrResourceNotFound) !== null ||
-    errorsAs(err, ErrResourceAlreadyExists) !== null ||
-    errorsAs(err, ErrBranchProtected) !== null ||
-    errorsAs(err, ErrBranchHasActiveChannels) !== null ||
-    errorsAs(err, ErrBranchInActiveRollout) !== null ||
-    errorsAs(err, ErrChannelHasActiveRollout) !== null ||
-    errorsAs(err, RepublishError) !== null
-  ) {
-    return true;
+  return actionableWriteMessage(err) !== null;
+}
+
+// actionableWriteMessage extracts the client-facing message of the
+// actionable node inside a write failure — the matched typed error's or
+// sentinel's own message, without any wrapper text around it — or null
+// when the failure is not actionable.
+function actionableWriteMessage(err: unknown): string | null {
+  const actionableClasses: Array<new (...args: never[]) => Error> = [
+    ValidationError,
+    ErrResourceNotFound,
+    ErrResourceAlreadyExists,
+    ErrBranchProtected,
+    ErrBranchHasActiveChannels,
+    ErrBranchInActiveRollout,
+    ErrChannelHasActiveRollout,
+    RepublishError,
+  ];
+  for (const errorClass of actionableClasses) {
+    const matched = errorsAs(err, errorClass);
+    if (matched !== null) {
+      return matched.message;
+    }
   }
-  if (
-    errorsIs(err, errActiveRolloutBlocksPublish) ||
-    errorsIs(err, errRolloutSuperseded) ||
-    errorsIs(err, errPublishGroupNotFound) ||
-    errorsIs(err, errNoChangesDetected) ||
-    errorsIs(err, errNotSupportedInStatelessMode)
-  ) {
-    return true;
+  for (const sentinel of [
+    errActiveRolloutBlocksPublish,
+    errRolloutSuperseded,
+    errPublishGroupNotFound,
+    errNoChangesDetected,
+    errNotSupportedInStatelessMode,
+  ]) {
+    if (errorsIs(err, sentinel)) {
+      return sentinel.message;
+    }
   }
-  return false;
+  return null;
 }
 
 export async function requireAppVisible(

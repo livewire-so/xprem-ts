@@ -108,13 +108,13 @@ export function getServerConfigHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getServerConfigTool: McpTool = {
-  name: "get_server_config",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Server configuration"},
   description:
     "This deployment's configuration, as the dashboard settings page shows it: base URL, server version, control plane, cache/redis, storage and buckets, CDN (resolved type and base URL), Prometheus, SSO. Key-like values are masked. Use get_apps for the app list.",
-    inputSchema: {"additionalProperties":false,"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"awsAccessKeyId":{"type":"string"},"awsBaseEndpoint":{"type":"string"},"awsRegion":{"type":"string"},"awsS3ForcePathStyle":{"type":"string"},"awssmCloudfrontPrivateKeySecretId":{"type":"string"},"azureBlobContainerName":{"type":"string"},"azureStorageAccountName":{"type":"string"},"baseUrl":{"type":"string"},"cacheMode":{"type":"string"},"cdnBaseUrl":{"type":"string"},"cdnType":{"type":"string"},"cloudfrontDomain":{"type":"string"},"cloudfrontKeyPairId":{"type":"string"},"controlPlaneEnabled":{"type":"boolean"},"gcsBucketName":{"type":"string"},"localBucketBasePath":{"type":"string"},"privateCloudfrontKeyB64":{"type":"string"},"privateCloudfrontKeyPath":{"type":"string"},"prometheusEnabled":{"type":"string"},"redisHost":{"type":"string"},"redisPort":{"type":"string"},"redisSentinelAddrs":{"type":"string"},"redisSentinelMasterName":{"type":"string"},"s3BucketName":{"type":"string"},"serverVersion":{"type":"string"},"ssoEnabled":{"type":"boolean"},"storageMode":{"type":"string"}},"required":["baseUrl","serverVersion","controlPlaneEnabled","storageMode","ssoEnabled"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Server configuration"},
+  inputSchema: {"type":"object","additionalProperties":false},
+  name: "get_server_config",
+  outputSchema: {"type":"object","properties":{"baseUrl":{"type":"string"},"serverVersion":{"type":"string"},"controlPlaneEnabled":{"type":"boolean"},"cacheMode":{"type":"string"},"redisHost":{"type":"string"},"redisPort":{"type":"string"},"redisSentinelAddrs":{"type":"string"},"redisSentinelMasterName":{"type":"string"},"storageMode":{"type":"string"},"s3BucketName":{"type":"string"},"gcsBucketName":{"type":"string"},"azureBlobContainerName":{"type":"string"},"azureStorageAccountName":{"type":"string"},"localBucketBasePath":{"type":"string"},"awsRegion":{"type":"string"},"awsBaseEndpoint":{"type":"string"},"awsS3ForcePathStyle":{"type":"string"},"awsAccessKeyId":{"type":"string"},"cloudfrontDomain":{"type":"string"},"cloudfrontKeyPairId":{"type":"string"},"privateCloudfrontKeyB64":{"type":"string"},"awssmCloudfrontPrivateKeySecretId":{"type":"string"},"privateCloudfrontKeyPath":{"type":"string"},"prometheusEnabled":{"type":"string"},"cdnType":{"type":"string"},"cdnBaseUrl":{"type":"string"},"ssoEnabled":{"type":"boolean"}},"required":["baseUrl","serverVersion","controlPlaneEnabled","storageMode","ssoEnabled"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetServerConfig(server: McpServer, deps: Deps): void {
@@ -122,6 +122,7 @@ export function registerGetServerConfig(server: McpServer, deps: Deps): void {
     getServerConfigTool,
     noInputToolHandler(
       getServerConfigTool.inputSchema ?? {},
+      getServerConfigTool.outputSchema ?? {},
       marshalGetServerConfigOutput,
       getServerConfigHandler(deps),
     ),

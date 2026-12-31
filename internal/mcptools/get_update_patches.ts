@@ -91,13 +91,13 @@ export function getUpdatePatchesHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const getUpdatePatchesTool: McpTool = {
-  name: "get_update_patches",
-  title: "",
+  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Update bundle patches"},
   description:
     "The bsdiff bundle patches planned toward one update (appId, branch and updateId required): per earlier update of the same platform, whether a patch was stored, skipped, failed or is still computing, and how much smaller than the full bundle download it is. Only when bundle diffing is enabled on the server.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name, as returned by get_branches","type":"string"},"updateId":{"description":"the update id, as returned by get_updates","type":"string"}},"required":["appId","branch","updateId"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"patches":{"description":"one row per earlier update a bsdiff patch toward this update was planned from: its status (pending, running, stored, skipped, failed, cancelled), the reason when no patch was stored, and the patch size against the full download size","items":{"additionalProperties":false,"properties":{"attempts":{"type":"integer"},"fullDownloadSize":{"type":["null","integer"]},"patchSize":{"type":["null","integer"]},"reason":{"type":"string"},"sourceCommitHash":{"type":"string"},"sourceCreatedAt":{"type":"string"},"sourceMessage":{"type":"string"},"sourceUpdateId":{"type":"string"},"sourceUpdateUUID":{"type":"string"},"status":{"type":"string"},"targetUpdateId":{"type":"string"},"targetUpdateUUID":{"type":"string"},"updatedAt":{"type":"string"}},"required":["targetUpdateId","targetUpdateUUID","sourceUpdateId","sourceUpdateUUID","sourceCommitHash","sourceCreatedAt","status","attempts","updatedAt"],"type":"object"},"type":["null","array"]}},"required":["patches"],"type":"object"},
-  annotations: {"idempotentHint":false,"readOnlyHint":true,"title":"Update bundle patches"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name, as returned by get_branches"},"updateId":{"type":"string","description":"the update id, as returned by get_updates"}},"required":["appId","branch","updateId"],"additionalProperties":false},
+  name: "get_update_patches",
+  outputSchema: {"type":"object","properties":{"patches":{"type":["null","array"],"items":{"type":"object","properties":{"targetUpdateId":{"type":"string"},"targetUpdateUUID":{"type":"string"},"sourceUpdateId":{"type":"string"},"sourceUpdateUUID":{"type":"string"},"sourceCommitHash":{"type":"string"},"sourceMessage":{"type":"string"},"sourceCreatedAt":{"type":"string"},"status":{"type":"string"},"reason":{"type":"string"},"patchSize":{"type":["null","integer"]},"fullDownloadSize":{"type":["null","integer"]},"attempts":{"type":"integer"},"updatedAt":{"type":"string"}},"required":["targetUpdateId","targetUpdateUUID","sourceUpdateId","sourceUpdateUUID","sourceCommitHash","sourceCreatedAt","status","attempts","updatedAt"],"additionalProperties":false},"description":"one row per earlier update a bsdiff patch toward this update was planned from: its status (pending, running, stored, skipped, failed, cancelled), the reason when no patch was stored, and the patch size against the full download size"}},"required":["patches"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerGetUpdatePatches(server: McpServer, deps: Deps): void {
@@ -105,6 +105,7 @@ export function registerGetUpdatePatches(server: McpServer, deps: Deps): void {
     getUpdatePatchesTool,
     toolHandler(
       getUpdatePatchesTool.inputSchema ?? {},
+      getUpdatePatchesTool.outputSchema ?? {},
       decodeGetUpdatePatchesInput,
       marshalGetUpdatePatchesOutput,
       getUpdatePatchesHandler(deps),

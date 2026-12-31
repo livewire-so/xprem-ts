@@ -14,6 +14,8 @@
 import type { AppDescriptor } from "../../config/apps.ts";
 import { configLogger } from "../../config/config.ts";
 import { jsonEncodeAny, jsonUnmarshal } from "../gostd/encoding_json.ts";
+import { formatValue } from "../gostd/fmt.ts";
+import { quote } from "../gostd/strconv.ts";
 import { utf8Bytes } from "../gostd/strings.ts";
 import type {
   ConfigureServer,
@@ -57,7 +59,7 @@ import {
   registerCreateChannel,
   registerDeleteChannel,
 } from "./manage_channels.ts";
-import { Access } from "./principal.ts";
+import { Access, wellFormedPrincipal } from "./principal.ts";
 import {
   publishAccess,
   registerRepublish,
@@ -214,6 +216,16 @@ export interface DeploymentWriter {
 // nil interface/func: the gates treat a missing decision as a denial and the
 // handlers mask a missing data service like any other internal failure, so
 // an unwired seam fails closed instead of panicking or allowing.
+//
+// Seam error contract (the whole package relies on it): a PortError thrown
+// across this seam is returned to the caller verbatim as the isError text,
+// so its message must be exactly the client-facing refusal — never a
+// wrapper whose message embeds an internal cause ("query failed: pq: ...").
+// Internal detail belongs in the log or in PortError causes, not the
+// message. Anything that is not a PortError is treated as an unexpected
+// internal failure: logged, masked behind a generic message, and still a
+// denial wherever it gates. Decision and data implementations must not
+// throw a PortError they would not want read back by the caller.
 export class Deps {
   // Apps is the app store; visibility is decided by VisibleApps, never here.
   apps: AppLister | null = null;
@@ -242,9 +254,9 @@ export class Deps {
       ) => boolean | Promise<boolean>)
     | null = null;
   // Authorize gates one tool execution on one app, with the same semantics
-  // as a route guard. Its refusal must be a PortError carrying the
-  // client-facing message; any other throw is masked as an internal
-  // failure (and still denies).
+  // as a route guard. Its refusal must be a PortError whose message is
+  // exactly the client-facing refusal (seam contract above); any other
+  // throw is masked as an internal failure (and still denies).
   authorize:
     | ((
         ctx: ServiceContext,
@@ -318,23 +330,31 @@ export function declaredPermissions(): string[] {
 // still re-checks the specific app through Deps.Authorize.
 //
 // Fail-closed divergences from Go, where the SDK session is built for an
-// already-authenticated caller and the handlers re-check: a null principal
-// registers no tools at all (Go lists the ungated ones and refuses at call
-// time), and a missing or throwing CanUseSomewhere hides the gated tools
-// instead of crashing the session build. The observable contract for an
-// authenticated principal is unchanged.
+// already-authenticated caller and the handlers re-check: a null or
+// malformed principal registers no tools at all (Go lists the ungated ones
+// and refuses at call time), and a missing or throwing CanUseSomewhere
+// hides the gated tools instead of crashing the session build. The
+// observable contract for an authenticated principal is unchanged.
+//
+// Seam contract: the shape check (wellFormedPrincipal) is not
+// authentication. The transport/verifier must authenticate the caller and
+// stamp the principal it verified; this package only refuses a stamp that
+// cannot be one (empty userId/email, non-finite sessionVersion). A
+// deployment whose authenticated principal carries no userId/email must
+// stamp a real identity before this seam, or every tool fails closed.
 export function configurator(deps: Deps): ConfigureServer {
   return async (ctx, principal, server) => {
-    if (principal === null) {
+    const checked = wellFormedPrincipal(principal);
+    if (checked === null) {
       return;
     }
-    const serviceCtx: ServiceContext = { signal: ctx, principal };
+    const serviceCtx: ServiceContext = { signal: ctx, principal: checked };
     const canUse = memoizeVisibility(deps.canUseSomewhere);
     for (const registration of registrations()) {
       if (registration.access !== null) {
         let allowed = false;
         try {
-          allowed = await canUse(serviceCtx, principal, registration.access);
+          allowed = await canUse(serviceCtx, checked, registration.access);
         } catch {
           allowed = false;
         }
@@ -391,9 +411,18 @@ export function memoizeVisibility(
 // failures themselves, so the message is client-safe by construction and
 // actionable refusals (protected branch, partial rollback, app not found)
 // reach the caller. Anything that is not a PortError is an unexpected
-// internal failure: it is logged and masked, never echoed. Returning the
-// isError result instead of throwing also keeps the transport's generic
-// throw-masking from flattening the Go error contract.
+// internal failure: it is logged and masked, never echoed (seam contract
+// on Deps). Returning the isError result instead of throwing also keeps
+// the transport's generic throw-masking from flattening the Go contract.
+//
+// Descriptor byte order: the tool literals keep Go's Tool marshal order
+// (annotations, description, inputSchema, name, outputSchema, title) and
+// each schema keeps jsonschema.Schema.MarshalJSON order (type, properties
+// in struct field order, items, description, required,
+// additionalProperties), so a plain JSON rendering of a descriptor matches
+// Go's tools/list bytes. title stays "" because the seam's McpTool class
+// requires the field; Go omits an empty title (omitempty) and the
+// transport's tool entry does the same, so the wire bytes agree.
 
 export type ToolHandler<In, Out> = (
   ctx: ServiceContext,
@@ -403,6 +432,7 @@ export type ToolHandler<In, Out> = (
 
 export function toolHandler<In, Out>(
   inputSchema: Record<string, unknown>,
+  outputSchema: Record<string, unknown>,
   decodeInput: (bytes: Uint8Array) => In,
   marshalOutput: (output: Out) => string,
   handler: ToolHandler<In, Out>,
@@ -414,20 +444,24 @@ export function toolHandler<In, Out>(
       let input: In;
       try {
         input = decodeInput(utf8Bytes(jsonEncodeAny(args)));
-      } catch {
-        // The schema check above already refused wrong-typed arguments with
-        // the client-facing message; a decode failure here is a value the
-        // schema admits but Go's decoder rejects (for example a number out
-        // of int64 range). Name it as invalid arguments, never echo the
-        // decoder's internals.
-        throw new PortError("invalid tool arguments");
+      } catch (err) {
+        // The schema check above already refused wrong-typed arguments
+        // with the client-facing message; a decode failure here is a value
+        // the schema admits but Go's decoder rejects (for example a number
+        // out of int64 range). Go returns the unmarshal error as the
+        // handler error, and the generated decoder's PortError message is
+        // that Go text, so it is surfaced verbatim — capped, because the
+        // message can reflect a caller-supplied number token of unbounded
+        // length (deliberate divergence, like the type-error cap below).
+        // A non-PortError decode throw is a bug, not a caller error: it
+        // propagates to the masking path.
+        if (err instanceof PortError) {
+          throw new PortError(capReflected(err.message, 256));
+        }
+        throw err;
       }
       const output = await handler({ signal: ctx }, req, input);
-      const text = marshalOutput(output);
-      return {
-        content: [{ type: "text", text }],
-        structuredContent: jsonUnmarshal(utf8Bytes(text)),
-      };
+      return toolSuccessResult(outputSchema, marshalOutput(output));
     } catch (err) {
       return toolErrorResult(req.params.name, err);
     }
@@ -437,6 +471,7 @@ export function toolHandler<In, Out>(
 // noInputToolHandler is toolHandler for Go's struct{} inputs.
 export function noInputToolHandler<Out>(
   inputSchema: Record<string, unknown>,
+  outputSchema: Record<string, unknown>,
   marshalOutput: (output: Out) => string,
   handler: (ctx: ServiceContext, req: McpToolRequest) => Promise<Out>,
 ): McpToolHandler {
@@ -444,21 +479,57 @@ export function noInputToolHandler<Out>(
     try {
       validateToolArguments(inputSchema, req.params.arguments ?? {});
       const output = await handler({ signal: ctx }, req);
-      const text = marshalOutput(output);
-      return {
-        content: [{ type: "text", text }],
-        structuredContent: jsonUnmarshal(utf8Bytes(text)),
-      };
+      return toolSuccessResult(outputSchema, marshalOutput(output));
     } catch (err) {
       return toolErrorResult(req.params.name, err);
     }
   };
 }
 
+// toolSuccessResult is the SDK's applySchema round-trip: the output struct
+// is marshaled, unmarshaled into a generic map (numbers become float64),
+// validated against the output schema, and answered as structuredContent
+// plus its JSON text twin. Both twins therefore carry map key order —
+// alphabetical at every level — and float64 number formatting, not the
+// struct's field order or exact int64 digits: an int64 beyond 2^53 reads
+// back rounded, identically in structuredContent and in the text.
+function toolSuccessResult(
+  outputSchema: Record<string, unknown>,
+  marshaled: string,
+): McpToolResult {
+  const structuredContent = sortMapKeys(
+    jsonUnmarshal(utf8Bytes(marshaled)),
+  );
+  validateToolOutput(outputSchema, structuredContent);
+  return {
+    content: [{ type: "text", text: jsonEncodeAny(structuredContent) }],
+    structuredContent,
+  };
+}
+
+// sortMapKeys rebuilds a generic JSON value with object keys in Go map
+// marshal order (bytewise), so the structuredContent object itself — not
+// only its text twin — is alphabetical at every level.
+function sortMapKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortMapKeys);
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const name of Object.keys(record).sort()) {
+      sorted[name] = sortMapKeys(record[name]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 // toolErrorResult renders a handler/validation failure the way Go's SDK
-// does: an isError result whose text is the error message. PortErrors are
-// client-safe by construction (handlers mask internal failures); anything
-// else is logged and masked.
+// does: an isError result whose text is the error message. A PortError is
+// returned verbatim under the seam contract on Deps — its message is the
+// client-facing refusal by construction, never a wrapper embedding an
+// internal cause; anything else is logged and masked.
 function toolErrorResult(name: string, err: unknown): McpToolResult {
   if (err instanceof PortError) {
     return {
@@ -474,52 +545,138 @@ function toolErrorResult(name: string, err: unknown): McpToolResult {
 }
 
 // validateToolArguments is the SDK's input-schema validation for the schema
-// shapes this package declares: a flat object of string/integer properties,
-// required fields, and no additional properties. Message text and check
-// order mirror the Go SDK's validator (golden-captured from
-// modelcontextprotocol/go-sdk v1.7.0): additional properties first, then
-// missing required, then per-property types. The one deliberate divergence:
-// the SDK echoes the offending value in type errors; here a long value is
-// truncated, so a caller cannot make the server reflect an unbounded string
-// back through logs and clients.
+// shapes this package declares. Message text and check order mirror the Go
+// SDK's validator (jsonschema-go Resolved.Validate, golden-captured from
+// modelcontextprotocol/go-sdk v1.7.0): the node's own type first, then
+// per-property validation, then unexpected additional properties, then
+// missing required. Deliberate divergences, all reflection caps so a
+// caller cannot make the server echo unbounded input back through logs
+// and clients: a long offending value in a type error is truncated, and
+// the additional-properties list reflects at most 8 keys of at most 64
+// characters each. Property iteration follows schema (struct field)
+// order; Go ranges over a map, so its first-reported property among
+// several invalid ones is nondeterministic and cannot be matched.
 export function validateToolArguments(
   schema: Record<string, unknown>,
   args: Record<string, unknown>,
 ): void {
-  const properties = (schema["properties"] ?? {}) as Record<
-    string,
-    Record<string, unknown>
-  >;
-  const required = (schema["required"] ?? []) as string[];
-  if (schema["additionalProperties"] === false) {
-    const additional = Object.keys(args)
-      .filter((name) => !(name in properties))
-      .sort();
-    if (additional.length > 0) {
-      throw new PortError(
-        `validating "arguments": validating root: unexpected additional properties ${jsonEncodeAny(additional)}`,
-      );
-    }
-  }
-  const missing = required.filter((name) => !(name in args));
-  if (missing.length > 0) {
-    throw new PortError(
-      `validating "arguments": validating root: required: missing properties: ${jsonEncodeAny(missing)}`,
+  validateAgainstSchema(schema, args, "root", 'validating "arguments": ');
+}
+
+// validateToolOutput is applySchema's output half: the round-tripped
+// structured content must satisfy the declared output schema. A failure
+// is a server bug (the handler built a value its own schema refuses), not
+// a caller error, so it throws a plain Error and the caller sees the
+// masked internal-failure text while the detail is logged — divergence
+// from Go, where the SDK surfaces its validation error; the observable
+// difference only appears on a path that indicates a broken handler.
+export function validateToolOutput(
+  schema: Record<string, unknown>,
+  structuredContent: unknown,
+): void {
+  try {
+    validateAgainstSchema(
+      schema,
+      structuredContent,
+      "root",
+      'validating "structuredContent": ',
+    );
+  } catch (err) {
+    throw new Error(
+      "tool output does not match its output schema: " +
+        (err instanceof Error ? err.message : String(err)),
     );
   }
-  for (const name of Object.keys(properties).sort()) {
-    if (!(name in args)) {
-      continue;
+}
+
+function validateAgainstSchema(
+  schema: Record<string, unknown>,
+  value: unknown,
+  path: string,
+  prefix: string,
+): void {
+  const fail = (detail: string): never => {
+    throw new PortError(`${prefix}validating ${path}: ${detail}`);
+  };
+  const want = schema["type"];
+  const got = jsonTypeOf(value);
+  if (typeof want === "string") {
+    if (!typeMatches(got, want)) {
+      fail(
+        `type: ${renderArgumentValue(value)} has type ${quote(got)}, want ${quote(want)}`,
+      );
     }
-    const value = args[name];
-    const want = properties[name]["type"];
-    const got = jsonTypeOf(value);
-    if (typeof want === "string" && got !== want) {
-      throw new PortError(
-        `validating "arguments": validating root: validating /properties/${name}: type: ${renderArgumentValue(value)} has type "${got}", want "${want}"`,
+  } else if (Array.isArray(want)) {
+    const wants = want.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
+    if (!wants.some((entry) => typeMatches(got, entry))) {
+      fail(
+        `type: ${renderArgumentValue(value)} has type ${quote(got)}, want one of ${quote(wants.join(", "))}`,
       );
     }
   }
+  if (Array.isArray(value)) {
+    const items = schema["items"];
+    if (items !== null && typeof items === "object") {
+      for (const item of value) {
+        validateAgainstSchema(
+          items as Record<string, unknown>,
+          item,
+          path === "root" ? "/items" : path + "/items",
+          prefix + `validating ${path}: `,
+        );
+      }
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  const properties = (
+    schema["properties"] !== null && typeof schema["properties"] === "object"
+      ? schema["properties"]
+      : {}
+  ) as Record<string, Record<string, unknown>>;
+  // Own-property checks only: "constructor" or "toString" in the
+  // arguments is an additional property (or a missing required field),
+  // never a match through Object.prototype.
+  for (const name of Object.keys(properties)) {
+    if (!Object.hasOwn(record, name)) {
+      continue;
+    }
+    validateAgainstSchema(
+      properties[name],
+      record[name],
+      (path === "root" ? "" : path) + "/properties/" + name,
+      prefix + `validating ${path}: `,
+    );
+  }
+  if (schema["additionalProperties"] === false) {
+    const additional = Object.keys(record)
+      .filter((name) => !Object.hasOwn(properties, name))
+      .sort();
+    if (additional.length > 0) {
+      fail(
+        `unexpected additional properties ${renderQuotedNames(additional, 8)}`,
+      );
+    }
+  }
+  const required = Array.isArray(schema["required"])
+    ? schema["required"].filter(
+        (entry): entry is string => typeof entry === "string",
+      )
+    : [];
+  const missing = required.filter((name) => !Object.hasOwn(record, name));
+  if (missing.length > 0) {
+    fail(`required: missing properties: ${renderQuotedNames(missing, 0)}`);
+  }
+}
+
+// typeMatches mirrors the validator: "number" subsumes integers.
+function typeMatches(got: string, want: string): boolean {
+  return got === want || (got === "integer" && want === "number");
 }
 
 function jsonTypeOf(value: unknown): string {
@@ -537,8 +694,26 @@ function jsonTypeOf(value: unknown): string {
   }
 }
 
+// renderArgumentValue is Go's %v of the offending JSON value
+// (map[k:v], [a b], <nil>, a bare string), truncated at 64 characters.
 function renderArgumentValue(value: unknown): string {
-  const rendered =
-    typeof value === "string" ? value : jsonEncodeAny(value ?? null);
-  return rendered.length > 64 ? rendered.slice(0, 64) + "…" : rendered;
+  return capReflected(formatValue(value), 64);
+}
+
+// renderQuotedNames is Go's %q of a []string (["a" "b"]). A positive cap
+// reflects at most that many names, each truncated to 64 characters,
+// with a trailing … when names were dropped.
+function renderQuotedNames(names: string[], cap: number): string {
+  const shown = cap > 0 ? names.slice(0, cap) : names;
+  const parts = shown.map((name) =>
+    quote(cap > 0 ? capReflected(name, 64) : name),
+  );
+  if (shown.length < names.length) {
+    parts.push("…");
+  }
+  return "[" + parts.join(" ") + "]";
+}
+
+function capReflected(text: string, max: number): string {
+  return text.length > max ? text.slice(0, max) + "…" : text;
 }

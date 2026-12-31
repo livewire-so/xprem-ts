@@ -23,14 +23,14 @@ import {
 } from "./principal.ts";
 import { toolHandler, type Deps } from "./register.ts";
 
-export const channelCreateAccess = new Access({
+export const channelCreateAccess = Object.freeze(new Access({
   perm: "channel:create",
   fallback: fallbackAdminOnly,
-});
-export const channelDeleteAccess = new Access({
+}));
+export const channelDeleteAccess = Object.freeze(new Access({
   perm: "channel:delete",
   fallback: fallbackAdminOnly,
-});
+}));
 
 export class CreateChannelInput {
   appId = "";
@@ -106,13 +106,13 @@ export function createChannelHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const createChannelTool: McpTool = {
-  name: "create_channel",
-  title: "",
+  annotations: {"destructiveHint":false,"idempotentHint":false,"readOnlyHint":false,"title":"Create channel"},
   description:
     "Create a release channel on an app (appId and channel required), optionally pointing it at a branch. Requires the channel:create permission.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"optional branch name to point the channel at, as returned by get_branches; the channel is created unmapped when omitted","type":"string"},"channel":{"description":"the release channel name to create","type":"string"}},"required":["appId","channel"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"branch":{"type":"string"},"channel":{"type":"string"},"channelId":{"type":"string"}},"required":["channelId","channel"],"type":"object"},
-  annotations: {"destructiveHint":false,"idempotentHint":false,"readOnlyHint":false,"title":"Create channel"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"channel":{"type":"string","description":"the release channel name to create"},"branch":{"type":"string","description":"optional branch name to point the channel at, as returned by get_branches; the channel is created unmapped when omitted"}},"required":["appId","channel"],"additionalProperties":false},
+  name: "create_channel",
+  outputSchema: {"type":"object","properties":{"channelId":{"type":"string"},"channel":{"type":"string"},"branch":{"type":"string"}},"required":["channelId","channel"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerCreateChannel(server: McpServer, deps: Deps): void {
@@ -120,6 +120,7 @@ export function registerCreateChannel(server: McpServer, deps: Deps): void {
     createChannelTool,
     toolHandler(
       createChannelTool.inputSchema ?? {},
+      createChannelTool.outputSchema ?? {},
       decodeCreateChannelInput,
       marshalCreateChannelOutput,
       createChannelHandler(deps),
@@ -194,13 +195,13 @@ export function deleteChannelHandler(
 }
 
 const deleteChannelTool: McpTool = {
-  name: "delete_channel",
-  title: "",
+  annotations: {"destructiveHint":true,"idempotentHint":false,"readOnlyHint":false,"title":"Delete channel"},
   description:
     "Delete a release channel of an app (appId and channel required). Devices still pointing at this channel stop receiving updates. Requires the channel:delete permission.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"channel":{"description":"the release channel name to delete, as returned by get_channels","type":"string"}},"required":["appId","channel"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"channel":{"type":"string"},"deleted":{"type":"boolean"}},"required":["deleted","channel"],"type":"object"},
-  annotations: {"destructiveHint":true,"idempotentHint":false,"readOnlyHint":false,"title":"Delete channel"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"channel":{"type":"string","description":"the release channel name to delete, as returned by get_channels"}},"required":["appId","channel"],"additionalProperties":false},
+  name: "delete_channel",
+  outputSchema: {"type":"object","properties":{"deleted":{"type":"boolean"},"channel":{"type":"string"}},"required":["deleted","channel"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerDeleteChannel(server: McpServer, deps: Deps): void {
@@ -208,6 +209,7 @@ export function registerDeleteChannel(server: McpServer, deps: Deps): void {
     deleteChannelTool,
     toolHandler(
       deleteChannelTool.inputSchema ?? {},
+      deleteChannelTool.outputSchema ?? {},
       decodeDeleteChannelInput,
       marshalDeleteChannelOutput,
       deleteChannelHandler(deps),

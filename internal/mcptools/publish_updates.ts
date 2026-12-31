@@ -34,10 +34,10 @@ import { toolHandler, type Deps } from "./register.ts";
 
 // publishAccess gates both write tools below, like the route twin: rolling
 // back and republishing are the same permission.
-export const publishAccess = new Access({
+export const publishAccess = Object.freeze(new Access({
   perm: "update:publish",
   fallback: fallbackAdminOnly,
-});
+}));
 
 export class RollbackInput {
   appId = "";
@@ -72,8 +72,15 @@ export function publishedUpdate(
   platform: Platform,
 ): PublishedUpdate {
   // Go: time.Unix(0, int64(update.CreatedAt)).UTC().Format(time.RFC3339) —
-  // second precision, the fraction truncated by the layout.
-  const seconds = update.createdAt / 1000000000n;
+  // second precision, the fraction truncated by the layout. The division
+  // floors, not truncates: a negative nanosecond count belongs to the
+  // second before the epoch (time.Unix(0, -1) is 1969-12-31T23:59:59Z at
+  // second precision), where bigint division would round it up to 0.
+  const nanos = update.createdAt;
+  const seconds =
+    nanos >= 0n
+      ? nanos / 1000000000n
+      : -((-nanos + 999999999n) / 1000000000n);
   return new PublishedUpdate({
     updateId: update.updateId,
     branch: update.branch,
@@ -204,13 +211,13 @@ export function rollbackHandler(
 // The descriptor is what Go's SDK infers from the handler's struct types
 // (schemas, annotations); captured from the Go original, not hand-derived.
 const rollbackTool: McpTool = {
-  name: "rollback_branch",
-  title: "",
+  annotations: {"destructiveHint":true,"idempotentHint":false,"readOnlyHint":false,"title":"Roll back to the embedded bundle"},
   description:
     "Roll a branch and runtime version back to the bundle embedded in the app binary (appId, branch, runtimeVersion and message required). Devices stop receiving the OTA update on their next check. Refused while a progressive rollout is active. Requires the update:publish permission.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name to roll back, as returned by get_branches","type":"string"},"message":{"description":"why this rollback happens; recorded on the update and in the audit log","type":"string"},"platform":{"description":"limit the rollback to ios or android; both platforms when omitted","type":"string"},"runtimeVersion":{"description":"the runtime version to roll back, as returned by get_runtime_versions","type":"string"}},"required":["appId","branch","runtimeVersion","message"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"publishGroup":{"description":"the new publish group, set only when republishing a group","type":"string"},"updates":{"description":"the updates this action created, one per platform it acted on","items":{"additionalProperties":false,"properties":{"branch":{"type":"string"},"createdAt":{"description":"RFC3339 timestamp","type":"string"},"platform":{"type":"string"},"runtimeVersion":{"type":"string"},"updateId":{"type":"string"}},"required":["updateId","branch","runtimeVersion","createdAt"],"type":"object"},"type":["null","array"]}},"required":["updates"],"type":"object"},
-  annotations: {"destructiveHint":true,"idempotentHint":false,"readOnlyHint":false,"title":"Roll back to the embedded bundle"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name to roll back, as returned by get_branches"},"runtimeVersion":{"type":"string","description":"the runtime version to roll back, as returned by get_runtime_versions"},"message":{"type":"string","description":"why this rollback happens; recorded on the update and in the audit log"},"platform":{"type":"string","description":"limit the rollback to ios or android; both platforms when omitted"}},"required":["appId","branch","runtimeVersion","message"],"additionalProperties":false},
+  name: "rollback_branch",
+  outputSchema: {"type":"object","properties":{"updates":{"type":["null","array"],"items":{"type":"object","properties":{"updateId":{"type":"string"},"branch":{"type":"string"},"runtimeVersion":{"type":"string"},"platform":{"type":"string"},"createdAt":{"type":"string","description":"RFC3339 timestamp"}},"required":["updateId","branch","runtimeVersion","createdAt"],"additionalProperties":false},"description":"the updates this action created, one per platform it acted on"},"publishGroup":{"type":"string","description":"the new publish group, set only when republishing a group"}},"required":["updates"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerRollback(server: McpServer, deps: Deps): void {
@@ -218,6 +225,7 @@ export function registerRollback(server: McpServer, deps: Deps): void {
     rollbackTool,
     toolHandler(
       rollbackTool.inputSchema ?? {},
+      rollbackTool.outputSchema ?? {},
       decodeRollbackInput,
       marshalPublishOutput,
       rollbackHandler(deps),
@@ -369,13 +377,13 @@ export function isUuidParseable(value: string): boolean {
 }
 
 const republishTool: McpTool = {
-  name: "republish_update",
-  title: "",
+  annotations: {"destructiveHint":false,"idempotentHint":false,"readOnlyHint":false,"title":"Republish a past update"},
   description:
     "Republish a past update, or every platform of a publish group, as the newest update of its branch and runtime version (appId, branch, runtimeVersion, and either updateId or publishGroup). Devices receive it on their next check. Refused while a progressive rollout is active. Requires the update:publish permission.",
-    inputSchema: {"additionalProperties":false,"properties":{"appId":{"description":"the app id, as returned by get_apps","type":"string"},"branch":{"description":"the branch name, as returned by get_branches","type":"string"},"publishGroup":{"description":"republish every platform of this publish group (a UUID from get_updates); provide either updateId or publishGroup, not both","type":"string"},"runtimeVersion":{"description":"the runtime version, as returned by get_runtime_versions","type":"string"},"updateId":{"description":"republish this single update; provide either updateId or publishGroup, not both","type":"string"}},"required":["appId","branch","runtimeVersion"],"type":"object"},
-  outputSchema: {"additionalProperties":false,"properties":{"publishGroup":{"description":"the new publish group, set only when republishing a group","type":"string"},"updates":{"description":"the updates this action created, one per platform it acted on","items":{"additionalProperties":false,"properties":{"branch":{"type":"string"},"createdAt":{"description":"RFC3339 timestamp","type":"string"},"platform":{"type":"string"},"runtimeVersion":{"type":"string"},"updateId":{"type":"string"}},"required":["updateId","branch","runtimeVersion","createdAt"],"type":"object"},"type":["null","array"]}},"required":["updates"],"type":"object"},
-  annotations: {"destructiveHint":false,"idempotentHint":false,"readOnlyHint":false,"title":"Republish a past update"},
+  inputSchema: {"type":"object","properties":{"appId":{"type":"string","description":"the app id, as returned by get_apps"},"branch":{"type":"string","description":"the branch name, as returned by get_branches"},"runtimeVersion":{"type":"string","description":"the runtime version, as returned by get_runtime_versions"},"updateId":{"type":"string","description":"republish this single update; provide either updateId or publishGroup, not both"},"publishGroup":{"type":"string","description":"republish every platform of this publish group (a UUID from get_updates); provide either updateId or publishGroup, not both"}},"required":["appId","branch","runtimeVersion"],"additionalProperties":false},
+  name: "republish_update",
+  outputSchema: {"type":"object","properties":{"updates":{"type":["null","array"],"items":{"type":"object","properties":{"updateId":{"type":"string"},"branch":{"type":"string"},"runtimeVersion":{"type":"string"},"platform":{"type":"string"},"createdAt":{"type":"string","description":"RFC3339 timestamp"}},"required":["updateId","branch","runtimeVersion","createdAt"],"additionalProperties":false},"description":"the updates this action created, one per platform it acted on"},"publishGroup":{"type":"string","description":"the new publish group, set only when republishing a group"}},"required":["updates"],"additionalProperties":false},
+  title: "",
 };
 
 export function registerRepublish(server: McpServer, deps: Deps): void {
@@ -383,6 +391,7 @@ export function registerRepublish(server: McpServer, deps: Deps): void {
     republishTool,
     toolHandler(
       republishTool.inputSchema ?? {},
+      republishTool.outputSchema ?? {},
       decodeRepublishInput,
       marshalPublishOutput,
       republishHandler(deps),
