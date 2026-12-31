@@ -11,12 +11,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -236,6 +237,7 @@ function generateOnly(t, goSource, extraFiles = {}) {
   const goFile = join(dir, "fixture.go");
   writeFileSync(goFile, goSource);
   for (const [name, content] of Object.entries(extraFiles)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), content);
   }
   return { dir, goFile, generate: () => generateForFile(goFile) };
@@ -563,7 +565,6 @@ type ZeroMatrix struct {
 	Raw json.RawMessage \`json:"raw,omitzero"\`
 	By  []byte          \`json:"by,omitzero"\`
 	Arr [2]int          \`json:"arr,omitzero"\`
-	Any any             \`json:"any,omitzero"\`
 }
 `;
   const ts = `
@@ -575,20 +576,20 @@ export class Inner {
 export class ZeroMatrix {
   b = false; i = 0n; s = ""; f = 0; p = null; sl = null; m = null;
   st = new Inner(); when = zeroTime; raw = null; by = null;
-  arr = [0n, 0n]; any = null;
+  arr = [0n, 0n];
   constructor(init) { Object.assign(this, init); }
 }
 `;
   const { mod, classes } = await buildFixture(t, go, ts);
   assert.equal(mod.marshalZeroMatrix(new classes.ZeroMatrix()), "{}");
   // Empty-but-non-nil slice/map/bytes are not zero and stay; a
-  // pointer to zero stays; any holding 0 stays.
+  // pointer to zero stays.
   assert.equal(
     mod.marshalZeroMatrix(new classes.ZeroMatrix({
-      p: 0n, sl: [], m: new Map(), by: new Uint8Array(0), any: 0,
+      p: 0n, sl: [], m: new Map(), by: new Uint8Array(0),
       raw: utf8Bytes("null"),
     })),
-    '{"p":0,"sl":[],"m":{},"raw":null,"by":"","any":0}',
+    '{"p":0,"sl":[],"m":{},"raw":null,"by":""}',
   );
   assert.equal(
     mod.marshalZeroMatrix(new classes.ZeroMatrix({
@@ -988,12 +989,324 @@ test("unregistered struct files in a registered package are detected", (t) => {
     {
       "extra.go": "package fixture\n\ntype Extra struct {\n\tY int `json:\"y\"`\n}\n",
       "plain.go": "package fixture\n\ntype Name string\n",
+      // A defined type over a struct gets its own pair beside
+      // its declaration; an alias to an anonymous struct is a
+      // struct declaration with no pair at all.
+      "derived.go": "package fixture\n\ntype Derived S\n",
+      "aliasanon.go": "package fixture\n\ntype Anon = struct {\n\tY int `json:\"y\"`\n}\n",
+      // Aliases to named structs need no pair of their own: the
+      // pair lives beside S (registered) and Derived (reported
+      // as derived.go, not as the alias file).
+      "alias.go": "package fixture\n\ntype Alias = S\n",
+      "aliasderived.go": "package fixture\n\ntype AliasDerived = Derived\n",
+      // A //go:build ignore generator script is not part of the
+      // package: no false positive, and its duplicate S does not
+      // pollute the package type set.
+      "gen.go": "//go:build ignore\n\npackage main\n\ntype S struct {\n\tZ int\n}\n",
+      "gen2.go": "// +build ignore\n\npackage main\n\ntype Gen2 struct {\n\tZ int\n}\n",
+      // linux || ignore still builds on linux, so it counts.
+      "linuxignore.go": "//go:build linux || ignore\n\npackage fixture\n\ntype LinuxOnly struct {\n\tY int `json:\"y\"`\n}\n",
     },
   );
   const unregistered = findUnregisteredStructFiles([goFile]);
-  assert.deepEqual(unregistered, [join(dir, "extra.go")]);
+  assert.deepEqual(unregistered, [
+    join(dir, "aliasanon.go"),
+    join(dir, "derived.go"),
+    join(dir, "extra.go"),
+    join(dir, "linuxignore.go"),
+  ]);
   assert.deepEqual(
-    findUnregisteredStructFiles([goFile, join(dir, "extra.go")]),
+    findUnregisteredStructFiles([
+      goFile,
+      join(dir, "aliasanon.go"),
+      join(dir, "derived.go"),
+      join(dir, "extra.go"),
+      join(dir, "linuxignore.go"),
+    ]),
     [],
+  );
+});
+
+test("referenced other-package structs must be registered targets", (t) => {
+  const dir = mkdtempSync(join(scriptDir, ".fixture-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (name, content) => {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), content);
+  };
+  const base = `xprem/scripts/porting/${basename(dir)}`;
+  write("deep/deep.go", "package deep\n\ntype Deep struct {\n\tV int `json:\"v\"`\n}\n");
+  write(
+    "other/other.go",
+    `package other\n\nimport "${base}/deep"\n\ntype Inner struct {\n\tD deep.Deep \`json:"d"\`\n}\n`,
+  );
+  write("other/derived.go", "package other\n\ntype Derived Inner\n");
+  write("other/alias.go", "package other\n\ntype Alias = Inner\n");
+  const goFile = join(dir, "fixture.go");
+  write(
+    "fixture.go",
+    `package fixture\n\nimport "${base}/other"\n\ntype S struct {\n\tA other.Inner \`json:"a"\`\n\tB other.Alias \`json:"b"\`\n\tC other.Derived \`json:"c"\`\n\tD []other.Inner \`json:"d"\`\n}\n`,
+  );
+  // Inner (direct and via Alias), Derived (its own pair file),
+  // and Deep (transitively through Inner) are all missing.
+  assert.deepEqual(findUnregisteredStructFiles([goFile]), [
+    join(dir, "deep/deep.go"),
+    join(dir, "other/derived.go"),
+    join(dir, "other/other.go"),
+  ]);
+  // The alias file itself needs no registration.
+  assert.deepEqual(
+    findUnregisteredStructFiles([
+      goFile,
+      join(dir, "deep/deep.go"),
+      join(dir, "other/derived.go"),
+      join(dir, "other/other.go"),
+    ]),
+    [],
+  );
+  // --check fails on the missing registration, not just on
+  // stale generated bytes.
+  const cli = join(scriptDir, "generate-marshal.mjs");
+  const check = spawnSync(process.execPath, [cli, "--check", goFile], {
+    encoding: "utf8",
+  });
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /other\/other\.go .*not registered/);
+});
+
+test("omitzero IsZero detection: pointer and interface fields", (t) => {
+  const reject = [
+    // *P: value- and pointer-receiver IsZero both apply.
+    `package fixture
+type P struct { X int }
+func (p P) IsZero() bool { return p.X == 0 }
+type S struct { F *P \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type P struct { X int }
+func (p *P) IsZero() bool { return p == nil || p.X == 0 }
+type S struct { F *P \`json:"f,omitzero"\` }
+`,
+    // Alias spellings of the pointer and of bool.
+    `package fixture
+type Bool = bool
+type P struct { X int }
+func (p P) IsZero() Bool { return p.X == 0 }
+type Alias = P
+type S struct { F *Alias \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type P struct { X int }
+func (p *P) IsZero() bool { return p == nil }
+type Ptr = *P
+type S struct { F Ptr \`json:"f,omitzero"\` }
+`,
+    // *time.Time: encoding/json calls time.Time.IsZero.
+    `package fixture
+import "time"
+type S struct { F *time.Time \`json:"f,omitzero"\` }
+`,
+    // Interface fields: the dynamic value may implement IsZero.
+    `package fixture
+type S struct { F any \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type S struct { F interface{} \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type Z interface { IsZero() bool }
+type S struct { F Z \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type I interface { M() }
+type S struct { F I \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type S struct { F error \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type A = any
+type S struct { F A \`json:"f,omitzero"\` }
+`,
+    // External named/pointer types cannot be verified.
+    `package fixture
+import "sync"
+type S struct { F sync.Mutex \`json:"f,omitzero"\` }
+`,
+    `package fixture
+import "sync"
+type S struct { F *sync.Mutex \`json:"f,omitzero"\` }
+`,
+  ];
+  for (const go of reject) {
+    assert.throws(
+      () => generateOnly(t, go).generate(),
+      /IsZero|interface field|external type/,
+      go,
+    );
+  }
+  const accept = [
+    // **P and *any have no IsZero in their method set: nil only.
+    `package fixture
+type P struct { X int }
+func (p P) IsZero() bool { return p.X == 0 }
+type S struct { F **P \`json:"f,omitzero"\` }
+`,
+    `package fixture
+type S struct { F *any \`json:"f,omitzero"\` }
+`,
+    // A defined pointer type does not inherit P's methods.
+    `package fixture
+type P struct { X int }
+func (p P) IsZero() bool { return p.X == 0 }
+type Q *P
+type S struct { F Q \`json:"f,omitzero"\` }
+`,
+    // No omitzero, no IsZero consultation.
+    `package fixture
+type P struct { X int }
+func (p P) IsZero() bool { return p.X == 0 }
+type S struct { F *P \`json:"f,omitempty"\` }
+`,
+    `package fixture
+type S struct { F *int \`json:"f,omitzero"\` }
+`,
+  ];
+  for (const go of accept) {
+    assert.match(generateOnly(t, go).generate(), /marshalS/, go);
+  }
+});
+
+test("custom marshaler alias signatures are detected", (t) => {
+  const reject = [
+    `package fixture
+type Bytes = []byte
+type Err = error
+type S struct { X int \`json:"x"\` }
+func (s S) MarshalJSON() (Bytes, Err) { return nil, nil }
+`,
+    `package fixture
+type Byte = byte
+type Err = error
+type Stamp int64
+func (s *Stamp) UnmarshalJSON(data []Byte) Err { return nil }
+type S struct { At Stamp \`json:"at"\` }
+`,
+    `package fixture
+type Bytes = []uint8
+type Key string
+func (k Key) MarshalText() (b Bytes, err error) { return nil, nil }
+type S struct { M map[Key]int \`json:"m"\` }
+`,
+    // Alias chain and alias receiver.
+    `package fixture
+type B1 = []byte
+type Bytes = B1
+type S struct { X int \`json:"x"\` }
+type Alias = S
+func (s Alias) MarshalJSON() (Bytes, error) { return nil, nil }
+`,
+  ];
+  for (const go of reject) {
+    assert.throws(
+      () => generateOnly(t, go).generate(),
+      /custom (MarshalJSON|UnmarshalJSON|MarshalText)/,
+      go,
+    );
+  }
+  // Defined (non-alias) Bytes/Err do not implement the interface.
+  const defined = `package fixture
+type Bytes []byte
+type Err error
+type S struct { X int \`json:"x"\` }
+func (s S) MarshalJSON() (Bytes, Err) { return nil, nil }
+`;
+  assert.match(generateOnly(t, defined).generate(), /marshalS/);
+});
+
+test("struct tag Go escapes are interpreted before splitting", async (t) => {
+  const bt = "`";
+  const go = [
+    "package fixture",
+    "",
+    "type Escaped struct {",
+    `\tAngle string ${bt}json:"a\\x3cb"${bt}`,
+    `\tOctal string ${bt}json:"o\\074p"${bt}`,
+    `\tComma string ${bt}json:"c\\x2comitempty"${bt}`,
+    `\tQuote string ${bt}json:"q\\"r"${bt}`,
+    `\tUtf8 string ${bt}json:"\\xc3\\xa9"${bt}`,
+    `\tBad string ${bt}json:"bad\\xzz"${bt}`,
+    "}",
+    "",
+  ].join("\n");
+  const ts = `
+export class Escaped {
+  angle = ""; octal = ""; comma = ""; quote = ""; utf8 = ""; bad = "";
+  constructor(init) { Object.assign(this, init); }
+}
+`;
+  const { mod, classes } = await buildFixture(t, go, ts);
+  assert.equal(
+    mod.marshalEscaped(new classes.Escaped({
+      angle: "1", octal: "2", quote: "3", utf8: "4", bad: "5",
+    })),
+    '{"a\\u003cb":"1","o\\u003cp":"2","Quote":"3","é":"4","Bad":"5"}',
+  );
+  // \x2c became the option separator: c is the name, omitempty
+  // applies, and decoding reads it back.
+  assert.equal(
+    mod.marshalEscaped(new classes.Escaped({ comma: "x" })),
+    '{"a\\u003cb":"","o\\u003cp":"","c":"x","Quote":"","é":"","Bad":""}',
+  );
+  // q\"r unquotes to a name with a quote, which isValidTag
+  // rejects: the field name Quote is used instead.
+  const decoded = mod.decodeEscaped(
+    utf8Bytes('{"a<b":"1","c":"x","Bad":"5"}'),
+  );
+  assert.equal(decoded.angle, "1");
+  assert.equal(decoded.comma, "x");
+  assert.equal(decoded.bad, "5");
+});
+
+test("generated marshal boundary checks: bool, fixed array, duplicates", async (t) => {
+  const { mod, classes } = await buildFixture(t);
+  const { Matrix, Quoted, Scalars } = classes;
+  // Non-bool values throw instead of encoding by truthiness,
+  // including under omitempty (0 is not false) and ,string.
+  assert.throws(() => mod.marshalMatrix(new Matrix({ b: 1 })), /is not a bool value/);
+  assert.throws(() => mod.marshalMatrix(new Matrix({ b: 0 })), /is not a bool value/);
+  assert.throws(() => mod.marshalQuoted(new Quoted({ b: "true" })), /is not a bool value/);
+  // Fixed arrays hold exactly N elements.
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ arr: [1n, 2n] })),
+    /is not a \[3\]int value/,
+  );
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ arr: [1n, 2n, 3n, 4n] })),
+    /is not a \[3\]int value/,
+  );
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ arr: "abc" })),
+    /is not a \[3\]int value/,
+  );
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({ arr: undefined })),
+    /is not a \[3\]int value/,
+  );
+  // Duplicate rendered map keys and Float32Array in an any field.
+  assert.throws(
+    () => mod.marshalScalars(new Scalars({
+      any: new Map([[1, "x"], [1n, "y"]]),
+    })),
+    /duplicate map key "1"/,
+  );
+  assert.match(
+    mod.marshalScalars(new Scalars({ any: new Float32Array([0.1]) })),
+    /"any":\[0\.1\]/,
+  );
+  // undefined bytes/raw are nil, as the gostd comments state.
+  assert.match(
+    mod.marshalScalars(new Scalars({ data: undefined, raw: undefined })),
+    /"raw":null,"data":null/,
   );
 });

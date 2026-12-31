@@ -15,7 +15,9 @@
 // Usage:
 //   node scripts/porting/generate-marshal.mjs [--check] [file.go ...]
 // With no files, the registered targets below are regenerated.
-// --check exits 1 listing files whose committed output differs.
+// --check exits 1 listing files whose committed output differs,
+// and when a struct file that declares or is referenced for a
+// generated pair is missing from the registered targets.
 // Hand-editing generated output is forbidden; fix this generator or
 // the type table and regenerate everywhere.
 //
@@ -31,12 +33,18 @@
 // generic types, defined types over time.Time (Go marshals the
 // empty struct {}, which the TS shape cannot represent), and any
 // type with a custom MarshalJSON/UnmarshalJSON/MarshalText/
-// UnmarshalText method (the generated pair would silently diverge
-// from Go). Defined types otherwise follow Go: a defined type over
-// json.RawMessage is a []byte (base64), a defined type over a struct
-// gets its own generated pair from the underlying fields, and an
-// alias is the identical type. ,omitzero is supported with Go
-// IsZero semantics (empty-but-non-nil slices/maps are kept).
+// UnmarshalText method, including alias spellings of the
+// signature (type Bytes = []byte, type Err = error), because the
+// generated pair would silently diverge from Go. Defined types
+// otherwise follow Go: a defined type over json.RawMessage is a
+// []byte (base64), a defined type over a struct gets its own
+// generated pair from the underlying fields, and an alias is the
+// identical type. ,omitzero is supported with Go IsZero
+// semantics (empty-but-non-nil slices/maps are kept), except
+// where encoding/json would call a custom IsZero method the
+// generated check cannot reproduce: a field whose type (or, for
+// *P, whose pointee) has one, an interface field, and an
+// external type whose shape cannot be verified.
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -422,6 +430,67 @@ function parseStructField(text, tag, where) {
   return { names: [], embedded: true, type: parseTypeExpr(text, where), tag };
 }
 
+// strconv.Unquote for a struct-tag value: Go escapes are
+// interpreted before the json tag is split, so json:"a\x3cb" is
+// the name a<b and json:"x\x2comitempty" carries the omitempty
+// option. \x and octal escapes are bytes (a UTF-8 sequence split
+// across them decodes as one rune; an invalid byte becomes
+// U+FFFD, which isValidTagName then rejects, as Go's rune scan
+// rejects the invalid byte). An invalid escape is a malformed
+// tag: null, which StructTag.Get reports as "".
+function unquoteGoString(quoted) {
+  const bytes = [];
+  const encoder = new TextEncoder();
+  const pushRune = (cp) => {
+    for (const b of encoder.encode(String.fromCodePoint(cp))) bytes.push(b);
+  };
+  const hex = (text) => (/^[0-9a-fA-F]+$/.test(text)
+    ? parseInt(text, 16)
+    : null);
+  let i = 1;
+  const end = quoted.length - 1;
+  while (i < end) {
+    const c = quoted[i];
+    if (c !== "\\") {
+      if (c === '"' || c === "\n") return null;
+      const cp = quoted.codePointAt(i);
+      pushRune(cp);
+      i += cp > 0xffff ? 2 : 1;
+      continue;
+    }
+    const esc = quoted[i + 1];
+    const simple = {
+      a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11,
+      "\\": 92, '"': 34,
+    }[esc];
+    if (simple !== undefined) {
+      bytes.push(simple);
+      i += 2;
+    } else if (esc === "x") {
+      const v = hex(quoted.slice(i + 2, i + 4));
+      if (v === null || i + 4 > end) return null;
+      bytes.push(v);
+      i += 4;
+    } else if (esc >= "0" && esc <= "7") {
+      const text = quoted.slice(i + 1, i + 4);
+      if (!/^[0-7]{3}$/.test(text)) return null;
+      const v = parseInt(text, 8);
+      if (v > 255) return null;
+      bytes.push(v);
+      i += 4;
+    } else if (esc === "u" || esc === "U") {
+      const width = esc === "u" ? 4 : 8;
+      const v = hex(quoted.slice(i + 2, i + 2 + width));
+      if (v === null || i + 2 + width > end || v > 0x10ffff) return null;
+      pushRune(v >= 0xd800 && v <= 0xdfff ? 0xfffd : v);
+      i += 2 + width;
+    } else {
+      return null;
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
 // reflect.StructTag.Get: a malformed tag yields "" (no json tag),
 // and a json:"..." inside another key's value is not a json tag.
 function structTagValue(tag, key) {
@@ -449,11 +518,7 @@ function structTagValue(tag, key) {
     const quoted = rest.slice(0, i + 1);
     rest = rest.slice(i + 1);
     if (key === name) {
-      try {
-        return JSON.parse(quoted);
-      } catch {
-        return null;
-      }
+      return unquoteGoString(quoted);
     }
   }
   return null;
@@ -480,6 +545,102 @@ function jsonTag(tag) {
   const [rawName, ...options] = value.split(",");
   const name = isValidTagName(rawName) ? rawName : "";
   return { name, options: new Set(options), skip: false };
+}
+
+// Whether a build constraint definitely excludes the file from a
+// normal build because it requires the ignore tag (the
+// //go:build ignore generator-script convention). Evaluated
+// three-valued with ignore=false and every other tag unknown:
+// only an expression false under all other-tag assignments
+// counts, so //go:build linux || ignore still builds on linux
+// and //go:build !ignore is not excluded. Constraints count only
+// in the leading comment block, separated from the package
+// clause by a blank line, as the go tool requires.
+export function hasBuildIgnore(src) {
+  const lines = src.split("\n");
+  const pkgIndex = lines.findIndex((l) => /^\s*package\s+\w+/.test(l));
+  if (pkgIndex < 0) return false;
+  const leading = lines.slice(0, pkgIndex);
+  const goBuild = [];
+  const plusBuild = [];
+  let constraintIndex = -1;
+  leading.forEach((line, index) => {
+    const go = /^\s*\/\/go:build\s+(.+?)\s*$/.exec(line);
+    const plus = /^\s*\/\/\s*\+build\s+(.+?)\s*$/.exec(line);
+    if (go) {
+      goBuild.push(go[1]);
+      constraintIndex = index;
+    } else if (plus) {
+      plusBuild.push(plus[1]);
+      constraintIndex = index;
+    }
+  });
+  if (constraintIndex < 0) return false;
+  if (!leading.slice(constraintIndex + 1).some((l) => l.trim() === "")) {
+    return false;
+  }
+  const tagValue = (tag) => (tag === "ignore" ? false : null);
+  const not = (v) => (v === null ? null : !v);
+  const and = (a, b) =>
+    a === false || b === false ? false : a === true && b === true ? true : null;
+  const or = (a, b) =>
+    a === true || b === true ? true : a === false && b === false ? false : null;
+  if (goBuild.length) {
+    // Multiple //go:build lines are invalid Go; AND them anyway.
+    let overall = true;
+    for (const expr of goBuild) {
+      const tokens = expr.match(/&&|\|\||!|\(|\)|[A-Za-z0-9_.]+/g) ?? [];
+      let pos = 0;
+      const parseOr = () => {
+        let v = parseAnd();
+        while (tokens[pos] === "||") {
+          pos++;
+          v = or(v, parseAnd());
+        }
+        return v;
+      };
+      const parseAnd = () => {
+        let v = parseUnary();
+        while (tokens[pos] === "&&") {
+          pos++;
+          v = and(v, parseUnary());
+        }
+        return v;
+      };
+      const parseUnary = () => {
+        if (tokens[pos] === "!") {
+          pos++;
+          return not(parseUnary());
+        }
+        if (tokens[pos] === "(") {
+          pos++;
+          const v = parseOr();
+          if (tokens[pos] === ")") pos++;
+          return v;
+        }
+        return tagValue(tokens[pos++]);
+      };
+      overall = and(overall, parseOr());
+    }
+    return overall === false;
+  }
+  // // +build: lines AND, space-separated groups OR, commas AND.
+  let overall = true;
+  for (const line of plusBuild) {
+    let lineValue = false;
+    for (const group of line.split(/\s+/)) {
+      let groupValue = true;
+      for (const term of group.split(",")) {
+        const v = term.startsWith("!")
+          ? not(tagValue(term.slice(1)))
+          : tagValue(term);
+        groupValue = and(groupValue, v);
+      }
+      lineValue = or(lineValue, groupValue);
+    }
+    overall = and(overall, lineValue);
+  }
+  return overall === false;
 }
 
 // Parse one Go file into {pkg, imports, dotImports, decls, methods}
@@ -545,36 +706,174 @@ export function parseGoFile(src, file) {
         `generate-marshal: ${file}: duplicate method declaration ${receiver}.${method}`,
       );
     }
-    byName.set(method, { file, signature: clean.slice(m.index + m[0].length - 1, m.index + m[0].length + 200) });
+    byName.set(method, { file, signature: clean.slice(m.index + m[0].length - 1, m.index + m[0].length + 1000) });
   }
   const { imports, dotImports } = parseImports(clean);
   return { pkg: pkgMatch[1], imports, dotImports, decls, methods };
 }
 
+// Canonical form of a named type for signature comparison: an
+// alias is the identical type, so type Bytes = []byte and
+// type Err = error in a MarshalJSON signature implement
+// encoding/json.Marshaler exactly as []byte/error do, while a
+// defined type Bytes []byte does not. Alias chains are followed
+// across packages; unresolved external names stay distinct.
+function canonicalNamedType(pkg, name, env, seen = new Set()) {
+  if (!env) return pkg ? `${pkg}.${name}` : name === "byte" ? "uint8" : name;
+  const resolved = resolveDecl({ kind: "named", pkg, name }, env);
+  if (resolved) {
+    const { decl, ctx: declCtx } = resolved;
+    const key = `${declCtx.dir}:${decl.name}`;
+    if (seen.has(key)) return `${declCtx.pkg}.${decl.name}`;
+    if (decl.alias) {
+      return canonicalTypeAst(
+        decl.ast, declEnv(env, decl, declCtx), new Set([...seen, key]),
+      );
+    }
+    return `${declCtx.pkg}.${decl.name}`;
+  }
+  if (pkg) return `${packageNameOf(env, pkg)}.${name}`;
+  return name === "byte" ? "uint8" : name;
+}
+
+function canonicalTypeAst(ast, env, seen = new Set()) {
+  switch (ast.kind) {
+    case "named":
+      return canonicalNamedType(ast.pkg, ast.name, env, seen);
+    case "slice":
+      return `[]${canonicalTypeAst(ast.elem, env, seen)}`;
+    case "array":
+      return `[${ast.len}]${canonicalTypeAst(ast.elem, env, seen)}`;
+    case "ptr":
+      return `*${canonicalTypeAst(ast.elem, env, seen)}`;
+    case "map":
+      return `map[${canonicalTypeAst(ast.key, env, seen)}]${canonicalTypeAst(ast.value, env, seen)}`;
+    default:
+      return ast.kind;
+  }
+}
+
+function canonicalTypeText(text, env) {
+  let rest = text.trim();
+  if (rest.startsWith("(") && matchParen(rest, 0) === rest.length - 1) {
+    rest = rest.slice(1, -1).trim();
+  }
+  if (rest.startsWith("[]")) {
+    return `[]${canonicalTypeText(rest.slice(2), env)}`;
+  }
+  if (rest.startsWith("*")) {
+    return `*${canonicalTypeText(rest.slice(1), env)}`;
+  }
+  const named = /^([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z_][A-Za-z0-9_]*))?$/.exec(rest);
+  if (named) {
+    return named[2]
+      ? canonicalNamedType(named[1], named[2], env)
+      : canonicalNamedType(null, named[1], env);
+  }
+  return rest.replace(/\s+/g, " ");
+}
+
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === "`") {
+      i++;
+      while (i < text.length && text[i] !== c) {
+        if (c !== "`" && text[i] === "\\") i++;
+        i++;
+      }
+      continue;
+    }
+    if (c === "{" || c === "[" || c === "(") depth++;
+    else if (c === "}" || c === "]" || c === ")") depth--;
+    else if (c === "," && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+// One parameter/result entry ("data Bytes", "[]byte", "err Err")
+// to its canonical type. A leading name is stripped unless it is
+// a type keyword (chan []byte is a channel type, not a name).
+function signatureEntryType(entry, env) {
+  const text = entry.trim();
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)\s+([\s\S]+)$/.exec(text);
+  if (m && !/^(map|chan|func|struct|interface)$/.test(m[1])) {
+    return canonicalTypeText(m[2], env);
+  }
+  return canonicalTypeText(text, env);
+}
+
+function parseMethodSignature(sig, env) {
+  if (!sig.startsWith("(")) return null;
+  const close = matchParen(sig, 0);
+  if (close < 0) return null;
+  const paramsText = sig.slice(1, close).trim();
+  const params = paramsText
+    ? splitTopLevelCommas(paramsText).map((e) => signatureEntryType(e, env))
+    : [];
+  const rest = sig.slice(close + 1).trim();
+  let results;
+  if (rest.startsWith("(")) {
+    const resultsClose = matchParen(rest, 0);
+    if (resultsClose < 0) return null;
+    const resultsText = rest.slice(1, resultsClose).trim();
+    results = resultsText
+      ? splitTopLevelCommas(resultsText).map((e) => signatureEntryType(e, env))
+      : [];
+  } else {
+    const m = /^(\[\]\s*[A-Za-z_][A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)/.exec(rest);
+    results = m ? [canonicalTypeText(m[1], env)] : [];
+  }
+  return { params, results };
+}
+
 // Whether a recorded method has the exact encoding/json interface
 // signature (a same-named method with another signature does not
-// implement the interface and does not affect encoding).
-function hasJsonMethod(methods, receiver, method) {
-  const entry = methods?.get(receiver)?.get(method);
+// implement the interface and does not affect encoding). Alias
+// spellings of []byte/error/bool count; a method declared on an
+// alias receiver is a method of the aliased type.
+function hasJsonMethod(methods, receiver, method, env, ctx) {
+  let entry = methods?.get(receiver)?.get(method);
+  if (!entry && ctx) {
+    for (const decl of ctx.decls.values()) {
+      if (!decl.alias || decl.ast.kind !== "named" || decl.ast.pkg) continue;
+      let target = decl.ast.name;
+      const seen = new Set([decl.name]);
+      while (ctx.decls.get(target)?.alias &&
+             ctx.decls.get(target).ast.kind === "named" &&
+             !ctx.decls.get(target).ast.pkg &&
+             !seen.has(target)) {
+        seen.add(target);
+        target = ctx.decls.get(target).ast.name;
+      }
+      if (target === receiver) {
+        entry = methods?.get(decl.name)?.get(method);
+        if (entry) break;
+      }
+    }
+  }
   if (!entry) return false;
-  const sig = entry.signature;
-  const byteSlice = String.raw`\[\](?:byte|uint8)`;
-  const patterns = {
-    MarshalJSON: new RegExp(
-      String.raw`^\(\s*\)\s*\(\s*(?:\w+\s+)?${byteSlice}\s*,\s*(?:\w+\s+)?error\s*\)`,
-    ),
-    MarshalText: new RegExp(
-      String.raw`^\(\s*\)\s*\(\s*(?:\w+\s+)?${byteSlice}\s*,\s*(?:\w+\s+)?error\s*\)`,
-    ),
-    UnmarshalJSON: new RegExp(
-      String.raw`^\(\s*(?:\w+\s+)?${byteSlice}\s*\)\s*(?:\(\s*(?:\w+\s+)?error\s*\)|error)\b`,
-    ),
-    UnmarshalText: new RegExp(
-      String.raw`^\(\s*(?:\w+\s+)?${byteSlice}\s*\)\s*(?:\(\s*(?:\w+\s+)?error\s*\)|error)\b`,
-    ),
-    IsZero: /^\(\s*\)\s*(?:\(\s*(?:\w+\s+)?bool\s*\)|bool)\b/,
-  };
-  return patterns[method]?.test(sig) ?? false;
+  const methodEnv = env && ctx
+    ? { ...env, ctx, fromParsed: ctx.files.get(entry.file) ?? env.fromParsed }
+    : env;
+  const parsed = parseMethodSignature(entry.signature, methodEnv);
+  if (!parsed) return false;
+  const expected = {
+    MarshalJSON: { params: [], results: ["[]uint8", "error"] },
+    MarshalText: { params: [], results: ["[]uint8", "error"] },
+    UnmarshalJSON: { params: ["[]uint8"], results: ["error"] },
+    UnmarshalText: { params: ["[]uint8"], results: ["error"] },
+    IsZero: { params: [], results: ["bool"] },
+  }[method];
+  if (!expected) return false;
+  return JSON.stringify(parsed) === JSON.stringify(expected);
 }
 
 const JSON_METHODS = [
@@ -670,7 +969,13 @@ function loadPackage(dir, pkgName) {
   for (const entry of readdirSync(dir).sort()) {
     if (!entry.endsWith(".go") || entry.endsWith("_test.go")) continue;
     const file = join(dir, entry);
-    const parsed = parseGoFile(readFileSync(file, "utf8"), file);
+    const src = readFileSync(file, "utf8");
+    // A //go:build ignore file (generator script, often package
+    // main in the same directory) is not part of the package
+    // build: its types and methods must not pollute or duplicate
+    // the package type set.
+    if (hasBuildIgnore(src)) continue;
+    const parsed = parseGoFile(src, file);
     if (parsed.pkg !== pkgName) continue;
     files.set(file, parsed);
     for (const [name, decl] of parsed.decls) {
@@ -854,14 +1159,20 @@ function resolveDecl(ast, env) {
     return null;
   }
   // The package name is whatever its files declare; probe with the
-  // alias first, then any package found in the directory.
+  // alias first, then every package found in the directory
+  // (build-ignored files declare no package types).
   let pkgCtx = loadPackage(dir, ast.pkg);
   if (!pkgCtx.decls.has(ast.name)) {
+    const probed = new Set([ast.pkg]);
     for (const entry of readdirSync(dir).sort()) {
       if (!entry.endsWith(".go") || entry.endsWith("_test.go")) continue;
-      const parsed = parseGoFile(readFileSync(join(dir, entry), "utf8"), entry);
+      const src = readFileSync(join(dir, entry), "utf8");
+      if (hasBuildIgnore(src)) continue;
+      const parsed = parseGoFile(src, entry);
+      if (probed.has(parsed.pkg)) continue;
+      probed.add(parsed.pkg);
       pkgCtx = loadPackage(dir, parsed.pkg);
-      break;
+      if (pkgCtx.decls.has(ast.name)) break;
     }
   }
   const decl = pkgCtx.decls.get(ast.name);
@@ -1013,7 +1324,7 @@ function checkCustomMethods(ast, env, where, seen = new Set()) {
       if (!resolved) return;
       const { decl, ctx: declCtx } = resolved;
       for (const method of JSON_METHODS) {
-        if (hasJsonMethod(declCtx.methods, decl.name, method)) {
+        if (hasJsonMethod(declCtx.methods, decl.name, method, env, declCtx)) {
           throw new Error(
             `generate-marshal: ${where}: ${declCtx.pkg}.${decl.name} has a custom ${method} method; the generated pair would diverge from Go encoding/json - hand-write the pair`,
           );
@@ -1037,27 +1348,94 @@ function checkCustomMethods(ast, env, where, seen = new Set()) {
   }
 }
 
-// A custom IsZero() bool method changes ,omitzero semantics; the
-// generated zero check follows reflect IsZero, so reject instead
-// of diverging (time.Time is handled by its zeroTime comparison).
-function checkIsZeroMethod(ast, env, where) {
-  const named = ast.kind === "named" ? ast : null;
-  if (!named) return;
-  if (named.pkg) {
-    const path = env.fromParsed.imports.get(named.pkg);
-    if (path === "time" && named.name === "Time") return;
+// A custom IsZero() bool method changes ,omitzero semantics:
+// encoding/json calls it on the field value, while the generated
+// zero check follows reflect IsZero, so reject instead of
+// diverging. That covers a pointer field *P (the method set of
+// *P includes both value- and pointer-receiver IsZero methods
+// of P, and *time.Time), an interface field (any, a named or
+// defined interface, error: the dynamic value may implement
+// IsZero), and an external named/pointer type whose IsZero and
+// interface shape cannot be verified. time.Time itself is
+// handled by its zeroTime comparison. A defined type's
+// underlying methods are not inherited, and **P / *interface
+// have no IsZero in their method set, so those stay nil checks.
+function checkIsZeroMethod(ast, env, where, seen = new Set()) {
+  const interfaceError = () => new Error(
+    `generate-marshal: ${where}: ,omitzero on an interface field is not supported (the dynamic value may implement IsZero() bool); the generated zero check would diverge from Go`,
+  );
+  const customError = (goType) => new Error(
+    `generate-marshal: ${where}: ${goType} has a custom IsZero method; ,omitzero generation would diverge from Go`,
+  );
+  const externalError = (goType) => new Error(
+    `generate-marshal: ${where}: cannot verify the IsZero/interface shape of external type ${goType}; ,omitzero generation would diverge from Go`,
+  );
+  if (ast.kind === "interface") throw interfaceError();
+  if (ast.kind === "ptr") {
+    const elem = ast.elem;
+    if (elem.kind !== "named") return;
+    if (elem.pkg) {
+      const path = env.fromParsed.imports.get(elem.pkg);
+      if (!path) return; // classify reports the undefined alias
+      if (path === "time" && elem.name === "Time") {
+        throw customError("time.Time");
+      }
+      if (
+        (path === "time" && elem.name === "Duration") ||
+        (path === "encoding/json" && elem.name === "RawMessage")
+      ) return;
+    }
+    const resolved = resolveDecl(elem, env);
+    if (!resolved) {
+      if (!elem.pkg) return; // builtin or undefined: classify decides
+      throw externalError(goTypeOf(elem, env));
+    }
+    const { decl, ctx: declCtx } = resolved;
+    const key = `ptr:${declCtx.dir}:${decl.name}`;
+    if (seen.has(key)) return;
+    if (decl.alias) {
+      checkIsZeroMethod(
+        { kind: "ptr", elem: decl.ast },
+        declEnv(env, decl, declCtx), where, new Set([...seen, key]),
+      );
+      return;
+    }
+    if (hasJsonMethod(declCtx.methods, decl.name, "IsZero", env, declCtx)) {
+      throw customError(`${declCtx.pkg}.${decl.name}`);
+    }
+    return;
   }
-  const resolved = resolveDecl(named, env);
-  if (!resolved) return;
+  if (ast.kind !== "named") return;
+  if (ast.pkg) {
+    const path = env.fromParsed.imports.get(ast.pkg);
+    if (!path) return;
+    if (
+      (path === "time" && (ast.name === "Time" || ast.name === "Duration")) ||
+      (path === "encoding/json" && ast.name === "RawMessage")
+    ) return;
+  }
+  const resolved = resolveDecl(ast, env);
+  if (!resolved) {
+    if (!ast.pkg && (ast.name === "any" || ast.name === "error")) {
+      throw interfaceError();
+    }
+    if (!ast.pkg) return; // builtin or undefined: classify decides
+    throw externalError(goTypeOf(ast, env));
+  }
   const { decl, ctx: declCtx } = resolved;
-  if (hasJsonMethod(declCtx.methods, decl.name, "IsZero")) {
-    throw new Error(
-      `generate-marshal: ${where}: ${declCtx.pkg}.${decl.name} has a custom IsZero method; ,omitzero generation would diverge from Go`,
+  const key = `${declCtx.dir}:${decl.name}`;
+  if (seen.has(key)) return;
+  if (decl.alias) {
+    checkIsZeroMethod(
+      decl.ast, declEnv(env, decl, declCtx), where,
+      new Set([...seen, key]),
     );
+    return;
   }
-  if (decl.alias && decl.ast.kind === "named") {
-    checkIsZeroMethod(decl.ast, declEnv(env, decl, declCtx), where);
+  if (hasJsonMethod(declCtx.methods, decl.name, "IsZero", env, declCtx)) {
+    throw customError(`${declCtx.pkg}.${decl.name}`);
   }
+  if (decl.ast.kind === "interface") throw interfaceError();
 }
 
 // The underlying struct declaration of a declared type, following
@@ -1328,7 +1706,7 @@ class Emitter {
   emptyCond(type, expr) {
     switch (type.form) {
       case "string": return `${expr} === ""`;
-      case "bool": return `!${expr}`;
+      case "bool": return `${expr} === false`;
       case "bigint": return `${expr} === 0n`;
       case "number": case "float": return `${expr} === 0`;
       case "ptr": case "any":
@@ -1341,7 +1719,10 @@ class Emitter {
         return `${expr} == null || ${expr}.length === 0`;
       case "map":
         return `${expr} == null || ${expr}.size === 0`;
-      case "array": return type.len === 0 ? "true" : "false";
+      case "array":
+        return type.len === 0
+          ? `${this.gostd("jsonCheckFixedArray")}(${expr}, 0, ${JSON.stringify(type.goType)}).length === 0`
+          : "false";
       default: return "false"; // struct, time
     }
   }
@@ -1353,7 +1734,7 @@ class Emitter {
   zeroCond(type, expr, depth = 0) {
     switch (type.form) {
       case "string": return `${expr} === ""`;
-      case "bool": return `!${expr}`;
+      case "bool": return `${expr} === false`;
       case "bigint": return `${expr} === 0n`;
       case "number": case "float": return `${expr} === 0`;
       case "time": return `${expr} === ${this.gostdTime("zeroTime")}`;
@@ -1367,14 +1748,23 @@ class Emitter {
         return `${ref.isZero}(${expr})`;
       }
       case "array": {
-        if (type.len === 0) return "true";
         const v = `z${depth}`;
-        return `${expr}.every((${v}) => ${this.zeroCond(type.elem, v, depth + 1)})`;
+        const checked = `${this.gostd("jsonCheckFixedArray")}(${expr}, ${type.len}, ${JSON.stringify(type.goType)})`;
+        if (type.len === 0) return `${checked}.length === 0`;
+        return `${checked}.every((${v}) => ${this.zeroCond(type.elem, v, depth + 1)})`;
       }
       default:
         // ptr, slice, map, bytes, raw, any, unsupported: nil only.
         return `${expr} == null`;
     }
+  }
+
+  // Bool encoding goes through the gostd boundary check: a
+  // truthy non-bool must not silently encode as true.
+  boolExpr(type, expr) {
+    return type.goType === "bool"
+      ? `${this.gostd("jsonEncodeBool")}(${expr})`
+      : `${this.gostd("jsonEncodeBool")}(${expr}, ${JSON.stringify(type.goType)})`;
   }
 
   marshalExpr(type, expr, depth = 0) {
@@ -1383,7 +1773,7 @@ class Emitter {
       case "string":
         return `${this.gostd("jsonQuote")}(${expr})`;
       case "bool":
-        return `(${expr} ? "true" : "false")`;
+        return this.boolExpr(type, expr);
       case "bigint": {
         const fn = type.signed ? "jsonEncodeInt64" : "jsonEncodeUint64";
         const def = type.signed ? "int64" : "uint64";
@@ -1408,7 +1798,7 @@ class Emitter {
       case "slice":
         return `(${expr} == null ? "null" : "[" + ${expr}.map((${v}) => ${this.marshalExpr(type.elem, v, depth + 1)}).join(",") + "]")`;
       case "array":
-        return `"[" + ${expr}.map((${v}) => ${this.marshalExpr(type.elem, v, depth + 1)}).join(",") + "]"`;
+        return `"[" + ${this.gostd("jsonCheckFixedArray")}(${expr}, ${type.len}, ${JSON.stringify(type.goType)}).map((${v}) => ${this.marshalExpr(type.elem, v, depth + 1)}).join(",") + "]"`;
       case "map": {
         const key = type.key;
         if (key.form === "string") {
@@ -1444,7 +1834,7 @@ class Emitter {
   quotedLiteral(type, expr) {
     switch (type.form) {
       case "string": return `${this.gostd("jsonQuote")}(${expr})`;
-      case "bool": return `${expr} ? "true" : "false"`;
+      case "bool": return this.boolExpr(type, expr);
       case "bigint": {
         const fn = type.signed ? "jsonEncodeInt64" : "jsonEncodeUint64";
         const def = type.signed ? "int64" : "uint64";
@@ -1645,7 +2035,7 @@ export function generateForFile(goFile) {
   const body = [];
   for (const { decl, underlying } of targets) {
     for (const method of JSON_METHODS) {
-      if (hasJsonMethod(ctx.methods, decl.name, method)) {
+      if (hasJsonMethod(ctx.methods, decl.name, method, env, ctx)) {
         throw new Error(
           `generate-marshal: ${parsed.pkg}.${decl.name} has a custom ${method} method; the generated pair would diverge from Go encoding/json - hand-write the pair`,
         );
@@ -1758,35 +2148,120 @@ export function generateForFile(goFile) {
   return [...header, ...importLines, ...body].join("\n");
 }
 
-// Registered-target completeness: once a package directory has a
-// registered target, every non-test .go file in it that declares a
-// struct (or a defined type over a struct) must be registered, or
-// its pair would silently not exist. Returns the unregistered
-// files; --check (and generation) fail listing them.
+// Registered-target completeness. Two ways a struct pair can
+// silently not exist:
+//   1. A non-test .go file in a registered package directory
+//      declares a struct, a defined type over a struct (Derived),
+//      or an alias to an anonymous struct, but is not registered.
+//      An alias to a named struct needs no pair of its own; the
+//      pair lives beside the aliased (or defined) declaration,
+//      so that file is the one reported when unregistered.
+//      //go:build ignore files are not part of the package and
+//      never count.
+//   2. A registered struct's fields (dominant fields plus the
+//      IsZero entries generated code addresses) reference a
+//      struct type from another package, directly, through an
+//      alias, or as a defined type over a struct, whose
+//      declaring file is not registered: the generated code
+//      imports marshal<Name> from a pair that does not exist.
+//      References are followed transitively through referenced
+//      structs. Map keys are not followed: generated code never
+//      imports a pair for a key type.
+// Returns the unregistered files; --check (and target-list
+// generation) fail listing them.
 export function findUnregisteredStructFiles(targetFiles) {
   const registered = new Set(targetFiles.map((f) => resolve(f)));
+  const unregistered = new Set();
+  const add = (file) => {
+    if (!registered.has(resolve(file))) unregistered.add(resolve(file));
+  };
   const dirs = [...new Set(targetFiles.map((f) => dirname(resolve(f))))];
-  const unregistered = [];
   for (const dir of dirs) {
     const root = findRepoRoot(dir);
     const module = moduleName(root);
     for (const entry of readdirSync(dir).sort()) {
       if (!entry.endsWith(".go") || entry.endsWith("_test.go")) continue;
       const file = join(dir, entry);
-      if (registered.has(resolve(file))) continue;
-      const parsed = parseGoFile(readFileSync(file, "utf8"), file);
+      const src = readFileSync(file, "utf8");
+      if (hasBuildIgnore(src)) continue;
+      const parsed = parseGoFile(src, file);
       const ctx = loadPackage(dir, parsed.pkg);
       const env = { root, module, ctx, fromParsed: parsed };
       for (const decl of parsed.decls.values()) {
-        if (decl.alias) continue;
-        if (underlyingStructDecl(decl, ctx, env)) {
-          unregistered.push(file);
-          break;
+        if (decl.alias) {
+          if (decl.ast.kind === "struct") {
+            add(file);
+            continue;
+          }
+          if (underlyingStructDecl(decl, ctx, env)) {
+            const type = classify(
+              { kind: "named", pkg: null, name: decl.name }, env,
+            );
+            if (type.form === "struct") {
+              add((type.definedDecl ?? type.decl).file);
+            }
+          }
+          continue;
         }
+        if (underlyingStructDecl(decl, ctx, env)) add(file);
       }
     }
   }
-  return unregistered;
+  const visited = new Set();
+  const queue = [];
+  const walkType = (type) => {
+    switch (type.form) {
+      case "struct": {
+        add((type.definedDecl ?? type.decl).file);
+        const key = `${(type.definedCtx ?? type.declCtx).dir}:${type.name}`;
+        if (!visited.has(key)) {
+          visited.add(key);
+          queue.push(type);
+        }
+        return;
+      }
+      case "ptr": case "slice": case "array":
+        walkType(type.elem);
+        return;
+      case "map":
+        walkType(type.value);
+        return;
+      default:
+        return;
+    }
+  };
+  const walkStructFields = (decl, declCtx, env) => {
+    const candidates = [];
+    const zeroEntries = [];
+    collectFields(decl, declEnv(env, decl, declCtx), 0, [], candidates, zeroEntries);
+    for (const field of dominantFields(candidates, decl.name)) {
+      walkType(field.type);
+    }
+    for (const entry of zeroEntries) walkType(entry.type);
+  };
+  for (const targetFile of targetFiles) {
+    const absGo = resolve(targetFile);
+    const root = findRepoRoot(dirname(absGo));
+    const module = moduleName(root);
+    const parsed = parseGoFile(readFileSync(absGo, "utf8"), absGo);
+    const ctx = loadPackage(dirname(absGo), parsed.pkg);
+    const env = { root, module, ctx, fromParsed: parsed };
+    for (const decl of parsed.decls.values()) {
+      if (decl.alias) continue;
+      const underlying = underlyingStructDecl(decl, ctx, env);
+      if (underlying) walkStructFields(underlying.decl, underlying.ctx, env);
+    }
+  }
+  while (queue.length) {
+    const type = queue.shift();
+    const root = findRepoRoot(dirname(type.decl.file));
+    const env = {
+      root, module: moduleName(root), ctx: type.declCtx,
+      fromParsed: type.declCtx.files.get(type.decl.file),
+    };
+    walkStructFields(type.decl, type.declCtx, env);
+  }
+  return [...unregistered].sort();
 }
 
 function main(argv) {
@@ -1798,10 +2273,10 @@ function main(argv) {
     ? files.map((f) => resolve(f))
     : MARSHAL_TARGETS.map((f) => join(root, f));
   let failed = false;
-  if (!files.length) {
+  if (check || !files.length) {
     for (const file of findUnregisteredStructFiles(targets)) {
       console.error(
-        `generate-marshal: ${relative(root, file)} declares structs but is not registered in MARSHAL_TARGETS`,
+        `generate-marshal: ${relative(root, file)} declares or is referenced for structs but is not registered in MARSHAL_TARGETS`,
       );
       failed = true;
     }

@@ -13,7 +13,8 @@
 //
 // Marshal side: jsonQuote, jsonCompactRaw, the map encoders, and
 // the scalar/container primitives at the end of this file
-// (jsonEncodeFloat, jsonEncodeBytes, jsonEncodeRaw, jsonEncodeTime,
+// (jsonEncodeFloat, jsonEncodeBool, jsonCheckFixedArray,
+// jsonEncodeBytes, jsonEncodeRaw, jsonEncodeTime,
 // jsonEncodeQuoted, jsonEncodeIntKeyMap, jsonEncodeAny,
 // jsonUnsupportedMarshal). Generated marshal<Name> functions compose
 // them per field; do not hand-roll equivalents at call sites.
@@ -2639,12 +2640,22 @@ export function jsonField(
 export function jsonEncodeStringMap(
   entries: ReadonlyArray<readonly [string, string]>,
 ): string {
+  const seen = new Set<string>();
   for (const [k, v] of entries) {
     if (typeof k !== "string" || typeof v !== "string") {
       throw new PortError(
         "json: unsupported value: map entry is not a string key and encoded value",
       );
     }
+    // A Go map cannot hold a key twice; duplicate rendered keys
+    // (direct entries, or 1 and 1n in an integer-key map) have no
+    // Go counterpart and must not emit duplicate JSON keys.
+    if (seen.has(k)) {
+      throw new PortError(
+        `json: unsupported value: duplicate map key ${JSON.stringify(k)}`,
+      );
+    }
+    seen.add(k);
   }
   const sorted = [...entries].sort((a, b) => stringCompare(a[0], b[0]));
   const parts = sorted.map(([k, v]) => `${jsonQuote(k)}:${v}`);
@@ -2666,10 +2677,21 @@ export function jsonEncodeStringMap(
 //
 // Shortest-digit selection follows Go's Ryu: among the shortest
 // decimals that round-trip, the closest to the exact binary value
-// wins, and an exact tie goes to the even last digit
-// (-1.31640625 -> -1.3164062). JS toExponential picks the larger
-// digit on a tie, so the neighbours of its candidate are checked
-// with exact BigInt distance arithmetic.
+// wins. An exact distance tie is not plain round-to-even: it is
+// decided by the candidates' margins to the rounding interval
+// (the midpoints to the neighbouring binary-grid values). When
+// the mantissa is a power of two above the smallest normal, the
+// grid gap below is half the gap above, so the interval is
+// asymmetric and the lower candidate sits closer to the lower
+// bound; Go takes the candidate farther from the bounds, the
+// upper one (float32 2^-12 = 0.000244140625, candidates
+// 0.00024414062/63 at equal distance 5e-12, lower bound only
+// 2^-37 below the value against 2^-36 above, prints
+// 0.00024414063). With a symmetric interval the margins tie too
+// and the even last digit wins (-1.31640625 -> -1.3164062). JS
+// toExponential picks the larger digit on a tie, so the
+// neighbours of its candidate are checked with exact BigInt
+// distance and margin arithmetic.
 export function jsonEncodeFloat(value: number, bitSize: 32 | 64): string {
   if (typeof value !== "number" || Number.isNaN(value)) {
     throw new PortError("json: unsupported value: NaN");
@@ -2721,15 +2743,28 @@ function shortestDecimal(
     const scale = Number(expPart) - prec + 1;
     let best: bigint | null = null;
     let bestDist: bigint | null = null;
+    let bestMargin: bigint | null = null;
     for (const d of [center - 1n, center, center + 1n]) {
       if (d <= 0n || !roundTrips(d, scale)) continue;
       const dist = decimalDistance(abs, d, scale);
-      if (
-        best === null || dist < bestDist! ||
-        (dist === bestDist && d % 2n === 0n && best % 2n !== 0n)
-      ) {
+      if (best === null || dist < bestDist!) {
         best = d;
         bestDist = dist;
+        bestMargin = null;
+        continue;
+      }
+      if (dist !== bestDist) continue;
+      // Exact distance tie: the candidate with the larger margin
+      // to the nearer rounding-interval bound wins (see the
+      // jsonEncodeFloat comment); equal margins go to even.
+      const margin = decimalMargin(abs, bitSize, d, scale);
+      bestMargin ??= decimalMargin(abs, bitSize, best, scale);
+      if (
+        margin > bestMargin ||
+        (margin === bestMargin && d % 2n === 0n && best % 2n !== 0n)
+      ) {
+        best = d;
+        bestMargin = margin;
       }
     }
     if (best !== null) {
@@ -2765,6 +2800,55 @@ function decimalDistance(abs: number, d: bigint, scale: number): bigint {
   const binary = mantissa * 2n ** BigInt(binExp + binShift) *
     10n ** BigInt(decShift);
   return decimal > binary ? decimal - binary : binary - decimal;
+}
+
+// Exact margin of a decimal candidate inside the rounding
+// interval of abs at the given bit size: the smaller of its
+// distances to the two interval bounds (midpoints to the
+// neighbouring grid values), as a BigInt scaled by a common
+// positive factor. The lower bound is half as far when abs is a
+// power of two above the smallest normal, because the grid gap
+// below it is half the gap above; subnormals and the smallest
+// normal have equal gaps on both sides.
+function decimalMargin(
+  abs: number,
+  bitSize: 32 | 64,
+  d: bigint,
+  scale: number,
+): bigint {
+  const view = new DataView(new ArrayBuffer(8));
+  let mantissa: bigint;
+  let binExp: number;
+  let lowerHalf: boolean;
+  if (bitSize === 32) {
+    view.setFloat32(0, abs);
+    const bits = view.getUint32(0);
+    const expField = (bits >> 23) & 0xff;
+    const fraction = bits & 0x7fffff;
+    mantissa = BigInt(expField === 0 ? fraction : fraction | 0x800000);
+    binExp = expField === 0 ? -149 : expField - 150;
+    lowerHalf = expField > 1 && fraction === 0;
+  } else {
+    view.setFloat64(0, abs);
+    const bits = view.getBigUint64(0);
+    const expField = Number((bits >> 52n) & 0x7ffn);
+    const fraction = bits & ((1n << 52n) - 1n);
+    mantissa = expField === 0 ? fraction : fraction | (1n << 52n);
+    binExp = expField === 0 ? -1074 : expField - 1075;
+    lowerHalf = expField > 1 && fraction === 0;
+  }
+  const decShift = Math.max(-scale, 0);
+  const binShift = Math.max(2 - binExp, 0);
+  const decFactor = 10n ** BigInt(decShift);
+  const candidate = d * 10n ** BigInt(scale + decShift) *
+    2n ** BigInt(binShift);
+  const value = mantissa * 2n ** BigInt(binExp + binShift) * decFactor;
+  const lowerOffset = 2n ** BigInt(binExp - (lowerHalf ? 2 : 1) + binShift) *
+    decFactor;
+  const upperOffset = 2n ** BigInt(binExp - 1 + binShift) * decFactor;
+  const toLower = candidate - (value - lowerOffset);
+  const toUpper = value + upperOffset - candidate;
+  return toLower < toUpper ? toLower : toUpper;
 }
 
 // Marshal boundary checks for integer fields. A TS value outside
@@ -2816,6 +2900,35 @@ export function jsonEncodeInt(
   return String(value);
 }
 
+// Bool marshal with the same boundary check as the integer
+// encoders: a truthy non-bool (1, "true", an object) has no Go
+// bool counterpart and must not silently encode as true.
+export function jsonEncodeBool(value: boolean, goType = "bool"): string {
+  if (typeof value !== "boolean") {
+    throw new PortError(
+      `json: unsupported value: ${String(value)} is not a ${goType} value`,
+    );
+  }
+  return value ? "true" : "false";
+}
+
+// Fixed-array boundary check: a Go [N]T field holds exactly N
+// elements, so a TS array of another length (or a non-array) has
+// no Go counterpart. Returns the value for element encoding and
+// zero checks in generated code.
+export function jsonCheckFixedArray<T>(
+  value: readonly T[],
+  length: number,
+  goType: string,
+): readonly T[] {
+  if (!Array.isArray(value) || value.length !== length) {
+    throw new PortError(
+      `json: unsupported value: ${String(value)} is not a ${goType} value`,
+    );
+  }
+  return value;
+}
+
 // []byte marshal: standard base64 with padding, quoted; nil is
 // null, empty non-nil is "". undefined is treated as nil: a plain
 // object built against a generated shape may leave a nullable
@@ -2823,7 +2936,7 @@ export function jsonEncodeInt(
 export function jsonEncodeBytes(
   value: Uint8Array | null | undefined,
 ): string {
-  if (value === null) return "null";
+  if (value == null) return "null";
   if (!(value instanceof Uint8Array)) {
     throw new PortError("json: unsupported value: not a []byte value");
   }
@@ -2836,7 +2949,7 @@ export function jsonEncodeBytes(
 export function jsonEncodeRaw(
   value: Uint8Array | null | undefined,
 ): string {
-  if (value === null) return "null";
+  if (value == null) return "null";
   if (!(value instanceof Uint8Array)) {
     throw new PortError(
       "json: unsupported value: not a json.RawMessage value",
@@ -2847,8 +2960,15 @@ export function jsonEncodeRaw(
 
 // time.Time marshal: quoted RFC3339Nano. A year outside [0, 9999]
 // is Go's MarshalJSON error, wrapped the way encoding/json wraps
-// it.
+// it. A non-bigint has no time.Time counterpart and is a
+// PortError boundary check, never a raw TypeError from the
+// formatter.
 export function jsonEncodeTime(unixNanos: bigint): string {
+  if (typeof unixNanos !== "bigint") {
+    throw new PortError(
+      `json: unsupported value: ${String(unixNanos)} is not a time.Time value`,
+    );
+  }
   try {
     return jsonQuote(formatRFC3339Nano(unixNanos));
   } catch (err) {
@@ -2996,6 +3116,13 @@ function encodeAny(value: unknown, seen: Set<object>): string {
         return jsonUnsupportedMarshal("interface {}");
       }
       const items: string[] = [];
+      if (value instanceof Float32Array) {
+        // A Go []float32: elements print with float32 shortest
+        // digits (0.1), not the float64 expansion of the widened
+        // value (0.10000000149011612).
+        for (const item of value) items.push(jsonEncodeFloat(item, 32));
+        return "[" + items.join(",") + "]";
+      }
       for (const item of value as unknown as Iterable<number | bigint>) {
         items.push(encodeAny(item, seen));
       }
