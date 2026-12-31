@@ -1,6 +1,4 @@
 // Port of internal/repository/blob_bucket.go.
-// TODO(port): internal/bucket/blobs.ts is the bucket shard, not yet
-// merged into this base; the import path is the Go signature's path.
 
 import type { BlobStore } from "../bucket/blobs.ts";
 

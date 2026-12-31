@@ -1,10 +1,4 @@
 // Port of internal/repository/channel_postgres.go.
-// TODO(port): internal/database/database.ts, the generated
-// internal/database/postgres/pgdb layer (database shard) and
-// internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the database shard contract.
-// errNoRows is pgx.ErrNoRows' identity, owned by the database shard.
-// Import paths are the Go signatures' paths.
 
 import {
   errNoRows,

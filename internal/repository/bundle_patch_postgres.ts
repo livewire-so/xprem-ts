@@ -1,9 +1,4 @@
 // Port of internal/repository/bundle_patch_postgres.go.
-// TODO(port): internal/database/database.ts, the generated
-// internal/database/postgres/pgdb layer (database shard) and
-// internal/types/types.ts (types shard) are not yet merged into this
-// base; see blob_postgres.ts for the database shard contract.
-// Import paths are the Go signatures' paths.
 
 import type { Engine } from "../database/database.ts";
 import { errorf } from "../gostd/fmt.ts";

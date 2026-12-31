@@ -1,6 +1,4 @@
 // Port of internal/repository/auth_bucket.go.
-// TODO(port): internal/types/types.ts is the types shard, not yet
-// merged into this base; the import path is the Go signature's path.
 
 import { errorf } from "../gostd/fmt.ts";
 import { validateAuth } from "../providers/expo/expo.ts";

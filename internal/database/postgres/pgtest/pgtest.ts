@@ -16,8 +16,8 @@
 // open for the whole run, releasing at transaction end. The
 // connection comes from the injected factory seam; without it,
 // runSerialized fails closed rather than running unserialized
-// against a shared database. TODO(port): platform driver adapter
-// behind PgtestDeps.connect (gap: platform ports not yet landed)
+// against a shared database. platform/node/pgtest.ts initNodePgtest provides
+// the wiring.
 
 import { configLogger, getenv } from "../../../../config/config.ts";
 import { PortError } from "../../../types/errors.ts";
@@ -94,7 +94,7 @@ export async function runSerialized(
   if (deps === null) {
     configLogger().fatalf(
       "pgtest: failed to open connection for the package lock: %v",
-      "no Postgres driver is wired (TODO(port): platform driver adapter, D-4)",
+      "no Postgres driver is wired",
     );
     throw new PortError("unreachable"); // fatalf never returns
   }

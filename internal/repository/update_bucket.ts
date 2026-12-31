@@ -1,8 +1,4 @@
 // Port of internal/repository/update_bucket.go.
-// TODO(port): internal/bucket/updates.ts + bucket.ts (bucket shard),
-// internal/types/types.ts + types.marshal.ts (types shard) and
-// internal/update/updates.ts (bucket shard) are not yet merged into
-// this base; the import paths are the Go signatures' paths.
 
 import {
   bytesReader,
@@ -758,7 +754,7 @@ export class UpdateMetadataFile extends UpdateStoredMetadata {
   }
 }
 
-// TODO(port): the D-21 generator cannot flatten an embedded struct
+// The D-21 generator cannot flatten an embedded struct
 // from another package, so updateMetadataFile has no generated pair;
 // marshal/decode compose the generated UpdateStoredMetadata and
 // UpdateAssetMapping pairs and field specs instead of hand-writing

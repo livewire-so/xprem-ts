@@ -3,19 +3,16 @@
 // exported migrateInfraToDbMigration unit; the composition root
 // collects it in filename order instead of Go's init().
 //
-// The bucket repositories, keyStore and update check-status reads
-// are seams: those packages are not ported yet, and a migration
-// that silently skipped the import would record itself applied
-// and strand the legacy data. Unwired, it fails closed before any
-// write. TODO(port): bucket/repository/keyStore/update ports
-// behind MigrateInfraDeps (gap: those packages not yet ported)
+// The composition root injects bucket repositories, keyStore and
+// update check-status reads. defaultMigrateInfraDeps supplies the
+// real implementations. An unwired import fails before writing.
 //
 // Transaction shape: the import runs in the goose transaction it
 // is handed, not a second engine transaction. Go opens its own
 // engine transaction inside the goose one; under the D-5 runner
 // the goose transaction already holds the migration lock on one
 // pooled connection, so a second checkout deadlocks a pool of one
-// and, at any pool size, splits the import from the version row
+// and, regardless of pool size, splits the import from the version row
 // that records it. Reusing the goose transaction makes import and
 // bookkeeping atomic and needs no injected engine.
 
@@ -29,6 +26,7 @@ import {
   readAppsFromFlatEnv,
 } from "../../../../config/apps.ts";
 import { configLogger, getenv } from "../../../../config/config.ts";
+import { requireBucket, requireUpdateStore } from "../../../bucket/bucket.ts";
 import { sealAESGCM, type RandomBytes } from "../../../crypto/crypto.ts";
 import { sprintf } from "../../../gostd/fmt.ts";
 import { strconvParseInt } from "../../../gostd/strconv.ts";
@@ -36,8 +34,27 @@ import { trimSpace, utf8Bytes } from "../../../gostd/strings.ts";
 import { parseRFC3339Nano, zeroTime } from "../../../gostd/time.ts";
 import { normalizeTimestamp } from "../../../helpers/time.ts";
 import { stringOrNil } from "../../../helpers/string.ts";
+import {
+  appKeyAad,
+  mainPrivateKey,
+  mainPublicKey,
+  readDbKeysMasterKey,
+} from "../../../keyStore/keyStore.ts";
+import { newBucketBranchRepository } from "../../../repository/branch_bucket.ts";
+import { newBucketChannelRepository } from "../../../repository/channel_bucket.ts";
+import { newBucketUpdateRepository } from "../../../repository/update_bucket.ts";
 import { systemClock, type Clock } from "../../../types/clock.ts";
 import { PortError } from "../../../types/errors.ts";
+import {
+  type BranchMapping,
+  type ChannelMapping,
+  type RuntimeVersionWithStats,
+  Update,
+  type UpdateItem,
+  type UpdatesPage,
+  type UpdateType,
+} from "../../../types/types.ts";
+import { getUpdateCheckStatus } from "../../../update/updates.ts";
 import type { MigrationUnit } from "../migrations.ts";
 import { Queries } from "../pgdb/db.ts";
 import {
@@ -53,89 +70,74 @@ import {
   type Executor,
 } from "../pgdb/runtime.ts";
 
-// Seam shapes mirroring the types.* values the bucket repositories
-// return, reduced to the fields this migration reads.
-// TODO(port): move to internal/types/types.ts when that file
-// ports (gap: types.go not yet ported)
-export interface LegacyBranchMapping {
-  branchName: string;
-}
-
-export interface LegacyRuntimeVersionWithStats {
-  runtimeVersion: string;
-  createdAt: string;
-  lastUpdatedAt: string;
-}
-
-export interface LegacyChannelMapping {
-  releaseChannelName: string;
-  branchName: string | null;
-}
-
-export interface LegacyUpdateItem {
-  updateUUID: string;
-  updateId: string;
-  createdAt: string;
-  commitHash: string;
-  platform: string;
-  message: string;
-}
-
-export interface LegacyUpdatesPage {
-  items: LegacyUpdateItem[];
-  nextCursor: string | null;
-}
-
-export interface LegacyUpdateRef {
-  appId: string;
-  branch: string;
-  runtimeVersion: string;
-  updateId: string;
-}
-
 export interface MigrateInfraDeps {
   // keyStore reads. mainPublicKey/mainPrivateKey return "" when
   // the key is not configured or cannot be read, as Go does.
-  mainPublicKey: (app: AppConfig) => string;
-  mainPrivateKey: (app: AppConfig) => string;
+  mainPublicKey: (app: AppConfig) => Promise<string>;
+  mainPrivateKey: (app: AppConfig) => Promise<string>;
   // The raw 32-byte master key (Go's binary string).
-  readDbKeysMasterKey: () => Uint8Array;
+  readDbKeysMasterKey: () => Promise<Uint8Array>;
   appKeyAad: (appId: string, publicKey: boolean) => Uint8Array;
   // Bucket repositories.
   getBranches: (
     ctx: AbortSignal,
     appId: string,
-  ) => Promise<LegacyBranchMapping[]>;
+  ) => Promise<BranchMapping[] | null>;
   getRuntimeVersionsWithUpdateStats: (
     ctx: AbortSignal,
     appId: string,
     branchName: string,
-  ) => Promise<LegacyRuntimeVersionWithStats[]>;
+  ) => Promise<RuntimeVersionWithStats[] | null>;
   getChannels: (
     ctx: AbortSignal,
     appId: string,
-  ) => Promise<LegacyChannelMapping[]>;
+  ) => Promise<ChannelMapping[] | null>;
   getUpdatesByRunTimeVersionAndBranchName: (
     ctx: AbortSignal,
     appId: string,
     runtimeVersion: string,
     branchName: string,
     cursor: bigint | null,
-    limit: number,
-  ) => Promise<LegacyUpdatesPage>;
-  // types.UpdateType as its int value.
-  getUpdateType: (
-    ctx: AbortSignal,
-    update: LegacyUpdateRef,
-  ) => Promise<number>;
+    limit: bigint,
+  ) => Promise<UpdatesPage>;
+  getUpdateType: (ctx: AbortSignal, update: Update) => Promise<UpdateType>;
   // update.GetUpdateCheckStatus: bigint nanoseconds, zeroTime
   // when the update was never checked.
   getUpdateCheckStatus: (
     ctx: AbortSignal,
-    update: LegacyUpdateRef,
+    update: Update,
   ) => Promise<bigint>;
   clock?: Clock;
   randomBytes?: RandomBytes;
+}
+
+function createBucketRepositories() {
+  const store = requireUpdateStore(requireBucket());
+  return {
+    branches: newBucketBranchRepository(store),
+    channels: newBucketChannelRepository(),
+    updates: newBucketUpdateRepository(store),
+  };
+}
+
+export function defaultMigrateInfraDeps(): MigrateInfraDeps {
+  // A fresh install without EXPO_APP_ID never needs the bucket.
+  let cached: ReturnType<typeof createBucketRepositories> | undefined;
+  const repositories = () => (cached ??= createBucketRepositories());
+  return {
+    mainPublicKey,
+    mainPrivateKey,
+    readDbKeysMasterKey,
+    appKeyAad,
+    getBranches: async (...args) => repositories().branches.getBranches(...args),
+    getRuntimeVersionsWithUpdateStats: async (...args) =>
+      repositories().branches.getRuntimeVersionsWithUpdateStats(...args),
+    getChannels: async (...args) => repositories().channels.getChannels(...args),
+    getUpdatesByRunTimeVersionAndBranchName: async (...args) =>
+      repositories().updates.getUpdatesByRunTimeVersionAndBranchName(...args),
+    getUpdateType: async (...args) => repositories().updates.getUpdateType(...args),
+    getUpdateCheckStatus,
+  };
 }
 
 let deps: MigrateInfraDeps | null = null;
@@ -148,15 +150,12 @@ export function initMigrateInfraToDbMigration(
 
 function requireDeps(): MigrateInfraDeps {
   if (deps === null) {
-    throw new PortError(
-      "migrate infra to db: bucket/keyStore seams are not wired " +
-        "(TODO(port): bucket/repository/keyStore/update ports)",
-    );
+    throw new PortError("migrate infra to db: bucket/keyStore seams are not wired");
   }
   return deps;
 }
 
-// toTimestamptz maps the zero time to SQL NULL, any other instant
+// toTimestamptz maps the zero time to SQL NULL, every other instant
 // to itself (bigint nanoseconds, D-13).
 export function toTimestamptz(unixNanos: bigint): bigint | null {
   if (unixNanos === zeroTime) {
@@ -243,11 +242,11 @@ export async function sealLegacyKeysIntoDB(
 
   // Read through keyStore so each legacy mode is resolved the same
   // way the v1 server resolved it (file read, or b64 decode). Both
-  // return "" on any failure, which must abort: sealing an empty
+  // return "" for unreadable keys, which must abort: sealing an empty
   // string would migrate cleanly and then break manifest signing
   // at runtime.
-  const publicKey = wired.mainPublicKey(app);
-  const privateKey = wired.mainPrivateKey(app);
+  const publicKey = await wired.mainPublicKey(app);
+  const privateKey = await wired.mainPrivateKey(app);
   if (publicKey === "" || privateKey === "") {
     throw new PortError(
       sprintf(
@@ -259,7 +258,7 @@ export async function sealLegacyKeysIntoDB(
     );
   }
 
-  const masterKey = wired.readDbKeysMasterKey();
+  const masterKey = await wired.readDbKeysMasterKey();
   if (masterKey.length !== 32) {
     throw new PortError(
       sprintf(
@@ -435,7 +434,7 @@ export async function upMigrateEnvJson(
     }
 
     // Fetch branches for the app
-    let branches: LegacyBranchMapping[];
+    let branches: BranchMapping[] | null;
     try {
       branches = await wired.getBranches(ctx, app.id);
     } catch (err) {
@@ -450,7 +449,7 @@ export async function upMigrateEnvJson(
     const branchNameToBranchId = new Map<string, bigint>();
     const insertedRuntimeVersions = new Set<string>();
 
-    for (const branch of branches) {
+    for (const branch of branches ?? []) {
       let branchId: bigint;
       try {
         branchId = await qtx.migrateLegacyBranch(
@@ -474,7 +473,7 @@ export async function upMigrateEnvJson(
 
       // Fetch runtime versions associated *specifically* with
       // this branch context
-      let runtimeVersionsForBranch: LegacyRuntimeVersionWithStats[];
+      let runtimeVersionsForBranch: RuntimeVersionWithStats[] | null;
       try {
         runtimeVersionsForBranch =
           await wired.getRuntimeVersionsWithUpdateStats(
@@ -492,7 +491,7 @@ export async function upMigrateEnvJson(
         throw err;
       }
 
-      for (const rv of runtimeVersionsForBranch) {
+      for (const rv of runtimeVersionsForBranch ?? []) {
         if (!insertedRuntimeVersions.has(rv.runtimeVersion)) {
           try {
             await qtx.migrateLegacyRuntimeVersion(
@@ -516,10 +515,10 @@ export async function upMigrateEnvJson(
           insertedRuntimeVersions.add(rv.runtimeVersion);
         }
 
-        const updatesForRv: LegacyUpdateItem[] = [];
+        const updatesForRv: UpdateItem[] = [];
         let cursor: bigint | null = null;
         for (;;) {
-          let page: LegacyUpdatesPage;
+          let page: UpdatesPage;
           try {
             page = await wired.getUpdatesByRunTimeVersionAndBranchName(
               ctx,
@@ -527,7 +526,7 @@ export async function upMigrateEnvJson(
               rv.runtimeVersion,
               branch.branchName,
               cursor,
-              100,
+              100n,
             );
           } catch (err) {
             configLogger().printf(
@@ -539,7 +538,7 @@ export async function upMigrateEnvJson(
             );
             throw err;
           }
-          updatesForRv.push(...page.items);
+          updatesForRv.push(...(page.items ?? []));
           if (page.nextCursor === null) {
             break;
           }
@@ -569,14 +568,15 @@ export async function upMigrateEnvJson(
             );
             throw err;
           }
-          let updateType: number;
+          const updateRef = new Update({
+            appId: app.id,
+            branch: branch.branchName,
+            runtimeVersion: rv.runtimeVersion,
+            updateId: update.updateId,
+          });
+          let updateType: UpdateType;
           try {
-            updateType = await wired.getUpdateType(ctx, {
-              appId: app.id,
-              branch: branch.branchName,
-              runtimeVersion: rv.runtimeVersion,
-              updateId: update.updateId,
-            });
+            updateType = await wired.getUpdateType(ctx, updateRef);
           } catch (err) {
             configLogger().printf(
               "Error fetching update type for update '%s' of app '%s': %v",
@@ -589,12 +589,7 @@ export async function upMigrateEnvJson(
 
           const messagePtr = update.message !== "" ? update.message : null;
 
-          const checkedAtTime = await wired.getUpdateCheckStatus(ctx, {
-            appId: app.id,
-            branch: branch.branchName,
-            runtimeVersion: rv.runtimeVersion,
-            updateId: update.updateId,
-          });
+          const checkedAtTime = await wired.getUpdateCheckStatus(ctx, updateRef);
 
           try {
             await qtx.migrateLegacyUpdate(
@@ -604,7 +599,7 @@ export async function upMigrateEnvJson(
                 appId: toPgUUID(app.id),
                 name: branch.branchName,
                 version: rv.runtimeVersion,
-                updateType,
+                updateType: Number(updateType),
                 platform: update.platform,
                 commitHash: update.commitHash,
                 message: messagePtr,
@@ -626,7 +621,7 @@ export async function upMigrateEnvJson(
       }
     }
 
-    let channels: LegacyChannelMapping[];
+    let channels: ChannelMapping[] | null;
     try {
       channels = await wired.getChannels(ctx, app.id);
     } catch (err) {
@@ -638,7 +633,7 @@ export async function upMigrateEnvJson(
       throw err;
     }
 
-    for (const channel of channels) {
+    for (const channel of channels ?? []) {
       // Resolve via the channel's own branch, not a
       // branch->channel map: the bucket branch repository keeps
       // only the first channel of each branch, so every further

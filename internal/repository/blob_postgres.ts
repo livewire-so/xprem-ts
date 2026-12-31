@@ -1,10 +1,5 @@
 // Port of internal/repository/blob_postgres.go.
-// TODO(port): internal/database/database.ts and the generated
-// internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; the repository is adapted to that
-// shard's actual scalar design (coordinator decision), verified in
-// an overlay including it. The database contract every
-// *_postgres.ts file in this package compiles against is:
+// The database contract every *_postgres.ts file in this package compiles against is:
 //
 //   Engine        database.ts Engine { queries: Queries; db;
 //                 withTx(ctx, fn) }; Queries is the generated class

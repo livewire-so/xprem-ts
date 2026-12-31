@@ -1,11 +1,6 @@
 // Port of internal/repository/refresh_token_postgres.go.
-// TODO(port): internal/database/database.ts and the generated
-// internal/database/postgres/pgdb layer are the database shard, not
-// yet merged into this base; see blob_postgres.ts for the database
-// shard's actual scalar contract this file is adapted to. Engine.withTx mirrors database.Engine.WithTx:
-// the callback's throw rolls back and propagates unwrapped, begin
-// and commit failures wrap. Import paths are the Go signatures'
-// paths.
+// Engine.withTx mirrors database.Engine.WithTx: the callback throw rolls
+// back and propagates unwrapped; begin and commit failures wrap.
 
 import { isNoRows, type Engine } from "../database/database.ts";
 import type { RefreshToken as PgdbRefreshToken } from "../database/postgres/pgdb/models.ts";

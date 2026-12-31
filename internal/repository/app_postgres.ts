@@ -1,9 +1,4 @@
 // Port of internal/repository/app_postgres.go.
-// TODO(port): internal/database/database.ts and the generated
-// internal/database/postgres/pgdb layer are the database shard, and
-// config/apps.marshal.ts is the types shard's D-21 output; neither
-// is merged into this base yet. See blob_postgres.ts for the database
-// shard's actual scalar contract this file is adapted to. Import paths are the Go signatures' paths.
 
 import {
   AppConfig,
