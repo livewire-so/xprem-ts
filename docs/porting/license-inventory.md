@@ -32,7 +32,7 @@ distribution.
 | --- | --- | --- |
 | asset | 114 | 87070 |
 | ee | 266 | 0 |
-| mit | 712 | 108764 |
+| mit | 712 | 108421 |
 
 ## Distribution allowlist
 
@@ -61,7 +61,7 @@ distribution.
 MIT Go code imports ee packages at 23 sites in
 10 files (all under
 `internal/router`); dashboard MIT code imports ee paths at
-34 sites. Exact sites: `inventory.json`.
+30 sites. Exact sites: `inventory.json`.
 
 | ee package | Community fallback in the port | Direction |
 | --- | --- | --- |

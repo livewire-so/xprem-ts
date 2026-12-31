@@ -1,19 +1,30 @@
 name: Create tag
 
-# The only way a v* tag gets created. The "Protect release tags" ruleset lets
-# nothing but the xprem-release GitHub App create, move or delete v* tags, so a
-# leaked user token cannot trigger release.yml. Run it with:
+# The only way a release tag gets created, for all three independent
+# release lines: server v*, eoas eoas-v*, control-center
+# control-center-v* (docs/porting/version-compatibility.md). The
+# "Protect release tags" ruleset lets nothing but the xprem-release
+# GitHub App create, move or delete v* tags, so a leaked user token
+# cannot trigger release.yml. The ruleset must be extended to the
+# eoas-v* and control-center-v* patterns before the first package
+# release, or those tags are not App-only like the server line.
+# Run it with:
 #
 #   gh workflow run create-tag.yml -f tag=v3.2.0
 #   gh workflow run create-tag.yml -f tag=v2.3.1 -f branch=release/v2.3
+#   gh workflow run create-tag.yml -f tag=eoas-v2.4.0
+#   gh workflow run create-tag.yml -f tag=control-center-v0.2.0
 #
 # The tag is pushed with an App installation token (not GITHUB_TOKEN, whose
-# pushes never trigger other workflows), so release.yml starts as usual.
+# pushes never trigger other workflows), so the matching release
+# workflow starts as usual. For package tags, the tagged commit's
+# package.json version must already equal the tag version; the
+# package workflow refuses otherwise and never rewrites it.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to create (vX.Y.Z, or vX.Y.Z-beta1 / -alpha2 / -rc1)"
+        description: "Tag to create: vX.Y.Z (server), eoas-vX.Y.Z, or control-center-vX.Y.Z, each optionally -beta1 / -alpha2 / -rc1"
         required: true
       branch:
         description: "Branch to tag: main or release/*"
@@ -41,11 +52,14 @@ jobs:
           TAG: ${{ inputs.tag }}
           BRANCH: ${{ inputs.branch }}
         run: |
-          # Only the suffixes release.yml recognises as pre-releases: anything
-          # else (v1.2.3-test) would be published to npm as latest and as a
-          # stable GitHub release.
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]*)?$ ]]; then
-            echo "::error::Tag must look like v1.2.3, v1.2.3-beta1, v1.2.3-alpha2 or v1.2.3-rc1, got: $TAG"
+          # Only the suffixes the release workflows recognise as
+          # pre-releases: anything else (v1.2.3-test) would be routed
+          # to the npm latest dist-tag and a stable GitHub release.
+          # The three namespaces are disjoint: a server tag can
+          # never trigger a package workflow and vice versa. Keep in
+          # sync with scripts/release/package-release.mjs.
+          if [[ ! "$TAG" =~ ^(v|eoas-v|control-center-v)[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]*)?$ ]]; then
+            echo "::error::Tag must look like v1.2.3, eoas-v2.4.0 or control-center-v0.2.0 (each optionally -beta1 / -alpha2 / -rc1), got: $TAG"
             exit 1
           fi
           if [[ ! "$BRANCH" =~ ^(main|release/[0-9A-Za-z_-][0-9A-Za-z._-]*(/[0-9A-Za-z_-][0-9A-Za-z._-]*)*)$ ]]; then

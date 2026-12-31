@@ -5,6 +5,12 @@ description: Connect Cursor or another MCP client to a deployed xprem control pl
 
 # xprem-connect-mcp
 
+> Distribution note: this skill describes the xprem product surface. In the
+> TypeScript distribution the server image, port (3000), and environment
+> variables are unchanged, but Enterprise features (Observe, SSO, enterprise
+> RBAC) are stubs that refuse explicitly; do not promise them on a deploy
+> from this repository.
+
 ## Before you start
 
 Read the live docs. Do not invent endpoints, OAuth paths, or a Mercure-hosted control plane.

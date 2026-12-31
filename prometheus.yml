@@ -1,3 +1,5 @@
+# Scrapes the server's /metrics, registered only when
+# PROMETHEUS_ENABLED=true (docker-compose.yml sets it for ota-server).
 global:
   scrape_interval: 5s
 

@@ -5,7 +5,7 @@
   "terminals": [
     {
       "name": "api",
-      "command": "export PATH=\"$(go env GOPATH)/bin:$PATH\"; reflex -r '\\.go$' -s -- sh -c 'go run cmd/api/main.go'"
+      "command": "node --watch cmd/api/main.ts"
     },
     {
       "name": "dashboard",

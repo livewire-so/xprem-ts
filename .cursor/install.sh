@@ -3,8 +3,9 @@
 #
 # Runs once when the environment build/snapshot is created (and again if the
 # environment is rebuilt). It installs the system services the control plane
-# needs (PostgreSQL + ClickHouse), the Go hot-reload tool, all Go modules, and
-# builds the dashboard. Per-boot service startup lives in start.sh; the running
+# needs (PostgreSQL), installs the Node dependencies, and builds the
+# dashboard. Observe/ClickHouse is not part of this distribution, so no
+# ClickHouse service is installed. Per-boot service startup lives in start.sh; the running
 # apps live in the environment.json terminals.
 set -euo pipefail
 
@@ -23,36 +24,8 @@ else
   echo "    PostgreSQL already installed"
 fi
 
-echo "==> [install] ClickHouse"
-if ! command -v clickhouse >/dev/null 2>&1; then
-  sudo apt-get install -y apt-transport-https ca-certificates dirmngr gnupg curl
-  # ClickHouse signs its apt repo with this key. Fetch it to a keyring file
-  # (piping straight into sudo gpg fails under a non-interactive shell).
-  curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x3E4AD4719DDE9A38' -o /tmp/clickhouse.key.asc
-  sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/clickhouse-keyring.gpg /tmp/clickhouse.key.asc
-  sudo chmod +r /usr/share/keyrings/clickhouse-keyring.gpg
-  ARCH="$(dpkg --print-architecture)"
-  echo "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg arch=${ARCH}] https://packages.clickhouse.com/deb stable main" \
-    | sudo tee /etc/apt/sources.list.d/clickhouse.list >/dev/null
-  sudo apt-get update -y
-  # The clickhouse-server postinst runs `clickhouse install`, which prompts for
-  # the default user's password whenever it can open a controlling terminal
-  # (DEBIAN_FRONTEND=noninteractive does not suppress it). `setsid --wait ...
-  # < /dev/null` detaches the process from any tty, so the prompt is skipped and
-  # the default user is left with an empty password (fine for local dev). This
-  # keeps the install non-interactive whether or not a tty is attached.
-  sudo DEBIAN_FRONTEND=noninteractive setsid --wait \
-    apt-get install -y clickhouse-server clickhouse-client < /dev/null
-else
-  echo "    ClickHouse already installed"
-fi
-
-echo "==> [install] Go hot-reload tool (reflex)"
-# Pinned to a tested release so repeated installs are reproducible.
-go install github.com/cespare/reflex@v0.3.2
-
-echo "==> [install] Go modules"
-go mod download
+echo "==> [install] Server dependencies"
+npm ci
 
 echo "==> [install] Dashboard dependencies + build"
 ( cd apps/dashboard && npm ci && npm run build )
@@ -107,9 +80,6 @@ JWT_SECRET=${JWT_SECRET}
 DB_URL=postgres://postgres:postgres@127.0.0.1:5432/xprem_dev?sslmode=disable
 # Master key that seals per-app Expo signing keys stored in Postgres
 DB_KEYS_MASTER_KEY_B64=${MASTER_KEY}
-
-# Observe (ClickHouse): telemetry, metrics, logs
-CLICKHOUSE_URL=clickhouse://default@127.0.0.1:9000/xprem_dev
 
 # First dashboard admin, seeded once by the control-plane migration.
 # The password is randomly generated per environment; read it from this file

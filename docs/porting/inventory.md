@@ -11,7 +11,7 @@ repository root.
 - Mapping rows (including port-only artifacts): 1236
 - Go test files: 239
 - SQL files: 55 (Postgres SQL migrations 49, Go migrations 3, ClickHouse migrations 4, sqlc named queries 176)
-- Environment/config keys inventoried: 110 (defaults in inventory.json)
+- Environment/config keys inventoried: 107 (defaults in inventory.json)
 - Route literals found in router/handlers: 111
 - LOC for asset files (lockfiles, fixtures, binaries) is a newline count, not source size.
 
@@ -21,70 +21,70 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 87070 |
 | ee | 266 | 0 |
-| mit | 712 | 108764 |
+| mit | 712 | 108421 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 106867 |
-| D1 | 403 | 52762 |
-| D2 | 113 | 22249 |
+| D0 | 505 | 106756 |
+| D1 | 403 | 52522 |
+| D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
 
 ## By top-level directory
 
 | Directory | Files | LOC |
 | --- | --- | --- |
-| .cursor | 3 | 209 |
+| .cursor | 3 | 164 |
 | .cursor-plugin | 1 | 23 |
-| .dockerignore | 1 | 9 |
-| .github | 23 | 5885 |
+| .dockerignore | 1 | 14 |
+| .github | 23 | 5772 |
 | .gitignore | 1 | 58 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
 | CONTRIBUTING.md | 1 | 39 |
 | Dockerfile | 1 | 95 |
-| Dockerfile-dev | 1 | 37 |
+| Dockerfile-dev | 1 | 29 |
 | LICENSE.md | 1 | 32 |
-| Makefile | 1 | 130 |
-| README.md | 1 | 138 |
+| Makefile | 1 | 91 |
+| README.md | 1 | 140 |
 | SECURITY.md | 1 | 44 |
-| apps | 355 | 55032 |
+| apps | 355 | 54878 |
 | cmd | 1 | 82 |
 | config | 4 | 1891 |
-| docker-compose.yml | 1 | 73 |
+| docker-compose.yml | 1 | 58 |
 | ee | 178 | 0 |
 | go.mod | 1 | 124 |
 | go.sum | 1 | 402 |
 | grafana | 1 | 1196 |
-| helm | 13 | 1672 |
+| helm | 13 | 1674 |
 | internal | 398 | 69525 |
 | keys | 1 | 0 |
 | mcp.json | 1 | 12 |
-| prometheus.yml | 1 | 8 |
+| prometheus.yml | 1 | 10 |
 | scripts | 1 | 70 |
-| skills | 4 | 318 |
+| skills | 4 | 330 |
 | sqlc.yaml | 1 | 27 |
-| test | 90 | 58556 |
+| test | 90 | 58564 |
 | updates | 2 | 0 |
 
 ## By mapping status
 
 | Status | Files | LOC |
 | --- | --- | --- |
-| excluded | 69 | 13048 |
+| excluded | 87 | 18184 |
 | generated | 4 | 7728 |
-| pending | 395 | 78876 |
-| ported | 358 | 96182 |
+| pending | 73 | 23564 |
+| ported | 662 | 146015 |
 | stub | 266 | 0 |
 
 ## Apps
 
 | App | Files | LOC | ee files | Package | Version |
 | --- | --- | --- | --- | --- | --- |
-| dashboard | 215 | 22319 | 88 | dashboard | 0.0.0 |
-| eoas | 68 | 19908 | 0 | eoas | 2.3.0 |
+| dashboard | 215 | 22166 | 88 | dashboard | 0.0.0 |
+| eoas | 68 | 19907 | 0 | eoas | 2.3.0 |
 | example-app | 61 | 11672 | 0 | example-app | 1.0.0 |
 | control-center | 10 | 1127 | 0 | @xprem/control-center | 0.1.0 |
 | updates-debugger | 1 | 6 | 0 |  |  |
@@ -93,7 +93,7 @@ repository root.
 
 23 import sites in 10 MIT files,
 covering 12 ee packages: `ee/apikeyrestrictions`, `ee/audit`, `ee/branchprotection`, `ee/geoip`, `ee/identity`, `ee/licensing`, `ee/mcptools`, `ee/observe`, `ee/rbac`, `ee/sso`, `ee/symbolication`, `ee/telemetry`.
-Dashboard MIT code importing ee paths: 34 sites.
+Dashboard MIT code importing ee paths: 30 sites.
 Full list with line numbers: `inventory.json` (`ee_dependency_points`,
 `dashboard_ee_imports`). Fallback replacements are specified in
 `license-inventory.md` and `compatibility.md`.

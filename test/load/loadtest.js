@@ -5,6 +5,14 @@ import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
 // xprem capacity test.
 //
+// Hosted load gate (stage 9 shard E disposition): this script targets the
+// plain HTTP update-check surface, which is unchanged in the TypeScript
+// server, but it has not been run against the TypeScript server yet. The
+// committed results under test/load/results/ are Go-era measurements.
+// This row stays pending until the hosted load gate runs this script
+// as-is against a hosted TypeScript deployment (then: ported) or a
+// replacement script supersedes it (then: excluded, replaced by <path>).
+//
 // Three phases:
 //   1. fleet      - the update-check traffic of a 1M MAU app, under a typical
 //                   AND a deliberately pessimistic traffic model.

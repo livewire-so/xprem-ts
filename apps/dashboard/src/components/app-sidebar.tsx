@@ -1,19 +1,14 @@
 import { useEffect, useId, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import {
-  BadgeCheck,
   Bot,
   Box,
   ChevronDown,
-  ChartNoAxesCombined,
   CircleUser,
-  Fingerprint,
-  ScrollText,
   HardDriveDownload,
   GitBranch,
   Info,
   KeyRound,
-  Lock,
   LogOut,
   Monitor,
   Moon,
@@ -21,7 +16,6 @@ import {
   Search,
   Server,
   Settings,
-  ShieldCheck,
   Sun,
   Users,
 } from 'lucide-react';
@@ -35,9 +29,6 @@ import { useSelectedApp } from '@/lib/SelectedAppContext';
 import { CreateAppModal } from '@/components/app-creation';
 import { useSettings } from '@/lib/SettingsContext';
 import { useCurrentUser } from '@/lib/CurrentUserContext';
-import { EnterpriseBadge } from '@/ee/components/EnterpriseBadge';
-import { observeNavigation } from '@/ee/pages/Observe/navigation';
-import { errorsListHref } from '@/ee/pages/Observe/errorNavigation';
 import { ThemePreference, useTheme } from '@/lib/theme';
 
 const NavLink = ({
@@ -79,28 +70,21 @@ const NavLink = ({
 const SubNavLink = ({
   to,
   icon: Icon,
-  badge,
-  title,
   onNavigate,
   children,
 }: {
   to: string;
   icon: typeof Box;
-  badge?: React.ReactNode;
-  title?: string;
   onNavigate?: () => void;
   children: React.ReactNode;
 }) => {
   const { pathname } = useLocation();
-  // `to` may carry a query string (Observe); only the path decides active state.
-  const path = to.split('?')[0];
-  const isActive = pathname === path || pathname.startsWith(`${path}/`);
+  const isActive = pathname === to || pathname.startsWith(`${to}/`);
   return (
     <Link
       to={to}
-      title={title}
       onClick={e => {
-        if (pathname === path) e.preventDefault();
+        if (pathname === to) e.preventDefault();
         onNavigate?.();
       }}
       className={clsx(
@@ -111,18 +95,9 @@ const SubNavLink = ({
       )}>
       <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
       <span>{children}</span>
-      {badge}
     </Link>
   );
 };
-
-// Marks a nav entry as part of the Enterprise edition, with the emerald
-// accent shared by the enterprise UI.
-const EnterpriseNavBadge = () => (
-  <span className="ml-auto rounded-full border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-px text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-    Enterprise
-  </span>
-);
 
 // Counts the accounts waiting for an admin to approve them. Without it nobody
 // notices there is anything to approve, and new members sit blocked in silence.
@@ -134,63 +109,11 @@ const PendingUsersBadge = ({ count }: { count: number }) => (
   </span>
 );
 
-// Observe is a set of pages, not one page: each answers a different question
-// and people go straight to the one they need. They are sub-entries here
-// rather than tabs inside the page so the destination is visible before you
-// arrive, and so the page keeps its full height for the data.
-const ObserveNav = ({
-  onNavigate,
-  showEnterpriseBadges,
-}: {
-  onNavigate?: () => void;
-  showEnterpriseBadges: boolean;
-}) => {
-  const { pathname, search, state } = useLocation();
-  const isActive = pathname === '/observe' || pathname.startsWith('/observe/');
-
-  // Filters, period and live state all live in the query string. Carrying it
-  // across sub-pages is the whole point: you narrow to a branch once, then
-  // walk performance, events and logs on that same slice.
-  const params = new URLSearchParams(isActive ? search : '');
-  params.delete('errorId');
-  const queryString = params.toString();
-  const carried = queryString ? `?${queryString}` : '';
-  const errorsReturn =
-    pathname.startsWith('/observe/errors/') && typeof state?.errorsSearch === 'string'
-      ? errorsListHref(new URLSearchParams(state.errorsSearch))
-      : null;
-
-  return (
-    <ExpandableSection
-      label="Observe"
-      icon={ChartNoAxesCombined}
-      to={`/observe/overview${carried}`}
-      paths={['/observe']}
-      onNavigate={onNavigate}>
-      {observeNavigation.map(page => (
-        <SubNavLink
-          key={page.value}
-          to={
-            page.value === 'errors' && errorsReturn
-              ? errorsReturn
-              : `/observe/${page.value}${carried}`
-          }
-          icon={page.icon}
-          title={page.question}
-          badge={page.enterprise && showEnterpriseBadges ? <EnterpriseNavBadge /> : undefined}
-          onNavigate={onNavigate}>
-          {page.label}
-        </SubNavLink>
-      ))}
-    </ExpandableSection>
-  );
-};
-
 const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   <p className="px-3 pb-1.5 pt-5 text-xs font-medium text-muted-foreground">{children}</p>
 );
 
-// Collapsible nav group with the same behavior as Observe: the header is a
+// Collapsible nav group: the header is a
 // link to the group's first page, the chevron alone toggles the sub-entries.
 const ExpandableSection = ({
   label,
@@ -270,9 +193,7 @@ const ExpandableSection = ({
   );
 };
 
-const serverPaths = ['/settings', '/license', '/mcp', '/account'];
-
-const accessSecurityPaths = ['/users', '/roles', '/sso', '/audit-logs'];
+const serverPaths = ['/settings', '/mcp', '/account'];
 
 const themeOptions: Array<{
   value: ThemePreference;
@@ -337,18 +258,7 @@ export function AppSidebar({
     queryFn: () => api.getUsers(),
     enabled: CONTROL_PLANE_ENABLED && isAdmin,
   });
-  const licenseQuery = useQuery({
-    queryKey: ['license'],
-    queryFn: () => api.getLicense(),
-    enabled: CONTROL_PLANE_ENABLED,
-  });
   const pendingUsersCount = (usersQuery.data ?? []).filter(user => !user.enabled).length;
-  // Anything other than a confirmed valid license shows the badges, including
-  // while the query is still in flight or after it failed. Testing for an
-  // explicit `false` made them appear a beat late on a community deployment,
-  // and vanish entirely when /license was unreachable: a community user would
-  // see Roles, SSO and Audit log with nothing saying they are Enterprise.
-  const showEnterpriseNavBadges = licenseQuery.data?.valid !== true;
   const commandPaletteShortcut =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent)
       ? '⌘ K'
@@ -423,12 +333,6 @@ export function AppSidebar({
                     Updates
                   </NavLink>
                 )}
-                {CONTROL_PLANE_ENABLED && (
-                  <ObserveNav
-                    onNavigate={onNavigate}
-                    showEnterpriseBadges={showEnterpriseNavBadges}
-                  />
-                )}
                 <NavLink to="/channels" icon={Box} onNavigate={onNavigate}>
                   Channels
                 </NavLink>
@@ -460,11 +364,6 @@ export function AppSidebar({
                 Settings
               </SubNavLink>
               {CONTROL_PLANE_ENABLED && (
-                <SubNavLink to="/license" icon={BadgeCheck} onNavigate={onNavigate}>
-                  License
-                </SubNavLink>
-              )}
-              {CONTROL_PLANE_ENABLED && (
                 <SubNavLink to="/mcp" icon={Bot} onNavigate={onNavigate}>
                   MCP
                 </SubNavLink>
@@ -474,55 +373,23 @@ export function AppSidebar({
               </SubNavLink>
             </ExpandableSection>
 
-            {/* Who signs in and how: accounts on one side, SSO on the other.
-                Both are control-plane, admin-managed concerns. */}
             {CONTROL_PLANE_ENABLED && isAdmin && (
-              <ExpandableSection
-                label="Access & Security"
-                icon={Lock}
+              <NavLink
                 to="/users"
-                paths={accessSecurityPaths}
-                onNavigate={onNavigate}>
-                <SubNavLink
-                  to="/users"
-                  icon={Users}
-                  onNavigate={onNavigate}
-                  badge={
-                    pendingUsersCount > 0 ? (
-                      <PendingUsersBadge count={pendingUsersCount} />
-                    ) : undefined
-                  }>
-                  Users
-                </SubNavLink>
-                <SubNavLink
-                  to="/roles"
-                  icon={ShieldCheck}
-                  badge={showEnterpriseNavBadges ? <EnterpriseNavBadge /> : undefined}
-                  onNavigate={onNavigate}>
-                  Roles
-                </SubNavLink>
-                <SubNavLink
-                  to="/sso"
-                  icon={Fingerprint}
-                  badge={showEnterpriseNavBadges ? <EnterpriseNavBadge /> : undefined}
-                  onNavigate={onNavigate}>
-                  SSO
-                </SubNavLink>
-                <SubNavLink
-                  to="/audit-logs"
-                  icon={ScrollText}
-                  badge={showEnterpriseNavBadges ? <EnterpriseNavBadge /> : undefined}
-                  onNavigate={onNavigate}>
-                  Audit log
-                </SubNavLink>
-              </ExpandableSection>
+                icon={Users}
+                onNavigate={onNavigate}
+                badge={
+                  pendingUsersCount > 0 ? (
+                    <PendingUsersBadge count={pendingUsersCount} />
+                  ) : undefined
+                }>
+                Users
+              </NavLink>
             )}
           </div>
         </nav>
 
         <div className="border-t border-border/80">
-          <EnterpriseBadge />
-
           <div className="flex items-center gap-2 p-3">
             <Link
               to="/logout"

@@ -1,0 +1,127 @@
+name: Release control-center
+
+# Independent npm release line for @xprem/control-center. Triggered only by its own
+# tag namespace (control-center-vX.Y.Z, optionally -(alpha|beta|rc)N); the
+# server v* tag never reaches this workflow, and this tag never
+# reaches release.yml. The tag version must equal the version in
+# apps/control-center/package.json exactly -- bump package.json in a reviewed
+# commit first, then create the tag (create-tag.yml). This workflow
+# never rewrites the package version from a tag: that is the
+# downgrade path the split release lines exist to remove
+# (docs/porting/version-compatibility.md).
+#
+# Create a release with:
+#   gh workflow run create-tag.yml -f tag=control-center-vX.Y.Z
+
+on:
+  push:
+    tags:
+      - "control-center-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-control-center-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  porting-boundary:
+    # Distribution gate: no artifact may ship while ee originals remain in
+    # the tree or the boundary check fails.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/porting/check-ee-boundary.mjs --distribution
+
+  publish:
+    needs: porting-boundary
+    runs-on: ubuntu-latest
+    # npm publish --provenance signs through Sigstore and needs an OIDC token.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+          registry-url: "https://registry.npmjs.org"
+
+      # REF_NAME goes through env rather than a ${{ }} interpolation
+      # inside the script: git allows quotes and semicolons in tag
+      # names, so interpolating one straight into the shell would let
+      # whoever pushes the tag run arbitrary commands in this job,
+      # which holds the npm publishing identity.
+      - name: Validate tag against package.json version
+        id: release
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node scripts/release/package-release.mjs validate \
+            --package-dir apps/control-center --tag "$REF_NAME" --github-output
+
+      # Fail closed before install/build: refuse a version that
+      # already exists on the registry or would move the target
+      # dist-tag backwards (the downgrade guard, transplanted from
+      # the old server-tag matrix).
+      - name: Guard against registry downgrade
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node scripts/release/package-release.mjs guard-registry \
+            --package-dir apps/control-center --tag "$REF_NAME"
+
+      - name: Install, build, and typecheck
+        working-directory: apps/control-center
+        run: |
+          # ci only where a lockfile makes it reproducible; a package
+          # without one cannot use ci, which refuses to run.
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          # Ships TypeScript sources or built output either way, so
+          # the compiler is the only thing standing between a broken
+          # package and everyone who installs it.
+          npm run typecheck --if-present
+
+      # Pack the exact tarball consumers would receive and scan it:
+      # no ee paths/content, no key/cert fixtures, license notice
+      # present. This is a hard gate -- while the tarball carries no
+      # LICENSE/NOTICE file it fails here, before publish, pending
+      # docs/porting/legal-review-checklist.md item 3.
+      - name: Pack and scan tarball
+        working-directory: apps/control-center
+        run: |
+          npm pack --dry-run
+          mkdir -p /tmp/npm-artifact
+          TARBALL=$(npm pack --pack-destination /tmp/npm-artifact | tail -n 1)
+          mkdir -p /tmp/npm-artifact/extracted
+          tar -xzf "/tmp/npm-artifact/$TARBALL" -C /tmp/npm-artifact/extracted --strip-components=1
+          node "$GITHUB_WORKSPACE/scripts/porting/check-ee-boundary.mjs" \
+            --artifact /tmp/npm-artifact/extracted
+
+      # No version stamping step: package.json already carries the
+      # release version (validated above), so what publishes is
+      # exactly what was reviewed. Prereleases go to their
+      # alpha/beta/rc dist-tag, stable releases to latest.
+      - name: Publish NPM package
+        working-directory: apps/control-center
+        env:
+          DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+        run: |
+          if [ "$DIST_TAG" = "latest" ]; then
+            npm publish --access public --provenance
+          else
+            echo "Pre-release detected, publishing with --tag $DIST_TAG"
+            npm publish --access public --provenance --tag "$DIST_TAG"
+          fi

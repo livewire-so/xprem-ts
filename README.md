@@ -36,6 +36,8 @@
 </p>
 
 > xprem has served OTA updates in production since early 2025, to apps totaling more than a million monthly active users.
+>
+> **This repository is the TypeScript port of xprem.** The server runs on Node.js 24 (Bun is also exercised in CI) with the same environment variables, HTTP surface, and Postgres schema as the Go implementation it tracks. Enterprise features (Observe telemetry, SSO, enterprise RBAC, audit export) are clean-room stubs in this distribution: their routes and tools refuse explicitly instead of serving data. Hosted/edge runtimes (Workers, Vercel, Supabase Edge) boot in emulator/conformance CI but have not been verified on real hosting, and no public release has been published yet; see [docs/porting](docs/porting/) for the parity record and remaining gates.
 
 ## Features
 
@@ -44,11 +46,11 @@
 - **Progressive rollouts**: Serve an update to a percentage of your users' fleet and update it progressively / roll it back.
 - **A/B testing**: one channel can serve two branches at once, with devices split deterministically between them
 - **Multi-app**: one server can host multiple applications
-- **Observability**: the xprem server can collect events & metrics from expo-observe and store everything in your own ClickHouse instance.
+- **Observability**: Prometheus metrics at `/metrics` (opt in with `PROMETHEUS_ENABLED=true`). expo-observe/ClickHouse telemetry ingestion is an Enterprise feature and is not included in this distribution.
 - **End-to-end code signing**: the server signs every manifest with a private key you own; the matching certificate ships inside the app, and expo-updates refuses any update that does not verify against it: a compromised bucket or CDN cannot push code into your app.
 - **Signing key rotation**: an app can hold several signing keys, so a new build ships with a new certificate while older builds keep receiving updates signed with theirs.
-- **MCP server**: Your xprem server comes with an MCP server that allows agents to operate branches, channels and rollouts and query telemetry over OAuth, with per-user permissions
-- **Deployment**: Docker image, Helm chart, or a single static Go binary; a stateless mode runs without any database
+- **MCP server**: Your xprem server comes with an MCP server at `/mcp` that allows agents to operate branches, channels and rollouts over OAuth, with per-user permissions (Enterprise/Observe MCP tools are not included in this distribution)
+- **Deployment**: Docker image (Node 24) or Helm chart; a stateless mode runs without any database. There is no single-binary build in the TypeScript port.
 
 ## Storage and delivery
 
@@ -65,11 +67,11 @@ Most providers are already supported. If yours is missing, feel free to open an 
 
 ## Deployment
 
-xprem is one Go process, deployed as a single instance or as many replicas as you need. The project ships a Docker image and a Helm chart to keep the deployment simple, plus `npx eoas server:init`, a utility that sets up the environment for your configuration.
+xprem is one Node.js process (`node cmd/api/main.ts`, port 3000, `/hc` liveness and `/ready` readiness), deployed as a single instance or as many replicas as you need. The project ships a Docker image and a Helm chart to keep the deployment simple, plus `npx eoas server:init`, a utility that sets up the environment for your configuration. Server, image, and chart share one version taken from the git tag; the version policy and upstream-pin correspondence are recorded in [docs/porting/version-compatibility.md](docs/porting/version-compatibility.md).
 
 ## Benchmark
 
-We want to ship an update server that is fast and cheap to run. We benchmarked it against the traffic of a fleet of one million monthly active users, on a single vCPU and a small database, with telemetry enabled:
+We want to ship an update server that is fast and cheap to run. The numbers below were measured on the Go implementation against the traffic of a fleet of one million monthly active users, on a single vCPU and a small database, with telemetry enabled. They have not been re-measured on the TypeScript server yet; the hosted load gate that re-runs [test/load/loadtest.js](test/load/loadtest.js) against this server is still pending, so do not read them as TypeScript performance claims:
 
 | | |
 |---|---|
@@ -106,7 +108,7 @@ Any other MCP-compatible client (ChatGPT connectors included) can be pointed at 
 ## Why choose xprem
 
 xprem was originally built to run in production for apps with hundreds of thousands of monthly active users, under strong security and performance constraints.
-The server is production-ready and enterprise-ready, and it is actively maintained. Feel free to contact us at [contact@xprem.dev](mailto:contact@xprem.dev) if you want to know more.
+The upstream server is production-ready and actively maintained; this TypeScript port tracks it and is not yet published as a public release. Feel free to contact us at [contact@xprem.dev](mailto:contact@xprem.dev) if you want to know more.
 
 - **No per-user pricing.**
 

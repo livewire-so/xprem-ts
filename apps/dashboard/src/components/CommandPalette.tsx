@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  BadgeCheck,
   Bot,
   Box,
   CircleUser,
@@ -9,10 +8,7 @@ import {
   HardDriveDownload,
   Info,
   KeyRound,
-  Radio,
-  ScrollText,
   Settings,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { useNavigate } from 'react-router';
@@ -20,7 +16,6 @@ import { api } from '@/lib/api';
 import { useSelectedApp } from '@/lib/SelectedAppContext';
 import { useSettings } from '@/lib/SettingsContext';
 import { useCurrentUser } from '@/lib/CurrentUserContext';
-import { observeNavigation } from '@/ee/pages/Observe/navigation';
 import {
   CommandDialog,
   CommandEmpty,
@@ -65,15 +60,6 @@ export const CommandPalette = ({
         ...(CONTROL_PLANE_ENABLED
           ? [{ label: 'Updates', path: '/updates', icon: HardDriveDownload }]
           : []),
-        // Every Observe page is its own destination, so each is reachable
-        // directly: "logs" or "releases" is what people type, not "observe".
-        ...(CONTROL_PLANE_ENABLED
-          ? observeNavigation.map(page => ({
-              label: `Observe · ${page.label}`,
-              path: `/observe/${page.value}`,
-              icon: page.icon,
-            }))
-          : []),
         { label: 'Channels', path: '/channels', icon: Box },
         { label: 'Branches', path: '/branches', icon: GitBranch },
         { label: 'App info', path: '/app-info', icon: Info },
@@ -84,16 +70,10 @@ export const CommandPalette = ({
     : [];
   const serverNavigation: NavigationItem[] = [
     { label: 'Settings', path: '/settings', icon: Settings },
-    ...(CONTROL_PLANE_ENABLED ? [{ label: 'License', path: '/license', icon: BadgeCheck }] : []),
     ...(CONTROL_PLANE_ENABLED ? [{ label: 'MCP', path: '/mcp', icon: Bot }] : []),
     { label: 'My account', path: '/account', icon: CircleUser },
     ...(CONTROL_PLANE_ENABLED && isAdmin
-      ? [
-          { label: 'Users', path: '/users', icon: Users },
-          { label: 'Roles', path: '/roles', icon: ShieldCheck },
-          { label: 'SSO', path: '/sso', icon: Radio },
-          { label: 'Audit log', path: '/audit-logs', icon: ScrollText },
-        ]
+      ? [{ label: 'Users', path: '/users', icon: Users }]
       : []),
   ];
 

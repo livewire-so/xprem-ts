@@ -9,7 +9,9 @@ image:
   # (ghcr.io/<repository_owner>/xprem). Empty tag defaults to the
   # chart appVersion in the deployment template, keeping image tag,
   # appVersion, and the runtime version stamp on the same vX.Y.Z.
-  repository: ghcr.io/livewire-so/xprem
+  # Placeholder owner: set to the registry namespace the release
+  # workflow pushes to (legal-review namespace decision pending).
+  repository: ghcr.io/OWNER/xprem
   tag: ""
   pullPolicy: IfNotPresent
 

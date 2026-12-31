@@ -1,29 +1,30 @@
 DOCKER_FLAG := $(findstring docker, $(MAKECMDGOALS))
-HTML_FLAG := $(findstring html, $(MAKECMDGOALS))
 MAKEFLAGS += --silent
 
 # Pinned so a new upstream release can't turn CI red without a code change.
-DEADCODE_VERSION := v0.30.0
-STATICCHECK_VERSION := v0.6.1
 SQLC_VERSION := v1.31.1
 
+# The server is TypeScript on Node 24 (native type stripping); there is
+# no compile step. `make build` type-checks and builds the dashboard,
+# which is what the production Dockerfile assembles into the image.
 build:
 ifeq ($(DOCKER_FLAG),docker)
-	docker-compose build
+	docker compose build
 else
-	go build ./...
+	npm run typecheck
+	cd apps/dashboard && npm run build
 endif
 
 up:
 ifeq ($(DOCKER_FLAG),docker)
-	docker-compose up -d
+	docker compose up -d
 else
-	reflex -r '\.go$$' -s -- sh -c "go run cmd/api/main.go"
+	node --watch cmd/api/main.ts
 endif
 
 down:
 ifeq ($(DOCKER_FLAG),docker)
-	docker-compose down
+	docker compose down
 else
 	echo "Not applicable locally. Stop the application manually."
 endif
@@ -33,21 +34,13 @@ endif
 sqlc:
 	go run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION) generate
 
-# Both tools always run before failing, so one `make lint` reports every finding.
-# They are complementary: staticcheck catches unused unexported identifiers (incl. struct
-# fields), deadcode catches exported funcs that nothing reachable from main calls.
+# Type-check plus the EE-header boundary. The Go-era staticcheck/deadcode
+# jobs are gone: the Go tree no longer builds as a whole (ee originals are
+# clean-room stubs) and the TypeScript compiler is the static gate.
 lint:
 	rc=0; \
-	echo "==> staticcheck U1000 (unused unexported identifiers)"; \
-	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) -checks 'U1000' ./... || rc=1; \
-	echo "==> deadcode (funcs unreachable from main; -test keeps test-only helpers alive)"; \
-	out=$$(go run golang.org/x/tools/cmd/deadcode@$(DEADCODE_VERSION) -test ./...) || rc=1; \
-	if [ -n "$$out" ]; then echo "$$out"; rc=1; fi; \
-	if [ $$rc -ne 0 ]; then \
-		echo "==> dead code found: delete it, or wire it up to a reachable path."; \
-	else \
-		echo "==> no dead code"; \
-	fi; \
+	echo "==> typecheck"; \
+	npm run typecheck || rc=1; \
 	$(MAKE) lint_ee_headers || rc=1; \
 	exit $$rc
 
@@ -82,49 +75,17 @@ lint_ee_headers:
 	fi; \
 	echo "==> none"
 
+# The full TypeScript suite is enumerated in .github/workflows/judge.yml
+# (per-directory node --test globs); locally run the entry and gostd
+# suites plus typecheck, which is the fast pre-push gate.
 test_app:
 ifeq ($(DOCKER_FLAG),docker)
-	docker-compose --profile test run --rm -e "" ota-server-test sh -c "go test -race ./internal/cache/ && go test -v -coverpkg=./... -coverprofile=coverage.out ./..."
+	docker compose --profile test run --rm ota-server-test
 else
-	$(MAKE_COVERAGE_CMD)
+	npm run typecheck && npm run test:gostd && npm run test:entry
 endif
 
 test_app_watch:
-	find . -name '*.go' | entr -n -c $(MAKE) test_app $(DOCKER_FLAG) $(HTML_FLAG)
+	find cmd config internal platform -name '*.ts' | entr -n -c $(MAKE) test_app $(DOCKER_FLAG)
 
-
-# -coverpkg=./... credits every package a test actually executes, so the
-# integration tests in ./test count toward the server code they traverse
-# instead of only their own helpers.
-define MAKE_COVERAGE_CMD
-	go test -race ./internal/cache/ && \
-	go test -v -coverpkg=./... -coverprofile=coverage.out ./... && \
-	$(call CLEAN_COVERAGE) && \
-	$(call PRINT_TOTAL) && \
-	$(call GENERATE_HTML)
-endef
-
-# Dropped from the report: test helpers, cmd entrypoints, and the sqlc
-# generated queries (pgdb) whose coverage is meaningless.
-define CLEAN_COVERAGE
-	if [ "$(shell uname -s)" = "Darwin" ]; then \
-		sed -i '' -e '/test/d' -e '/cmd/d' -e '/pgdb/d' coverage.out; \
-	else \
-		sed -i '/test/d;/cmd/d;/pgdb/d;' coverage.out; \
-	fi
-endef
-
-# The one number to watch: the real cross-package total. The per-package
-# "coverage:" lines above it only measure each package against its own tests.
-define PRINT_TOTAL
-	go tool cover -func=coverage.out | tail -1
-endef
-
-define GENERATE_HTML
-	if [ "$(HTML_FLAG)" = "html" ]; then \
-		go tool cover -html=coverage.out -o coverage.html && \
-		echo 'Coverage report generated: coverage.html'; \
-	fi
-endef
-
-.PHONY: docker html lint lint_ee_headers sqlc
+.PHONY: docker lint lint_ee_headers sqlc test_app test_app_watch
