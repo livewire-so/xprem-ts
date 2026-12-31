@@ -781,16 +781,50 @@ test("openDedicated clean-compares relative locations without a cwd seam", () =>
   }
 });
 
-test("deletePrefix refuses dot prefixes on local and prefixed stores", async () => {
+test("deletePrefix refuses root-spelling prefixes on every store", async () => {
   setupEnv();
   const dir = await tempDir();
   const store = open(modeLocal, dir);
   await put(store, "tenant/app/cas/blob", "b");
-  for (const prefix of [".", "./"]) {
-    await assert.rejects(store.deletePrefix(ctx, prefix), /refusing to delete every object/);
+  // Every spelling filepathClean maps to "." or "/": the guard
+  // judges the cleaned prefix, not a fixed string list.
+  const rootSpellings = [
+    "",
+    "/",
+    ".",
+    "./",
+    ".//",
+    "./.",
+    "././",
+    "//",
+    "/.",
+    "/./",
+    "a/..",
+    "a/../",
+    "./a/..",
+  ];
+  for (const prefix of rootSpellings) {
+    await assert.rejects(
+      store.deletePrefix(ctx, prefix),
+      /refusing to delete every object/,
+      prefix,
+    );
     await assert.rejects(
       withPrefix(store, "tenant/").deletePrefix(ctx, prefix),
       /refusing to delete every object/,
+      `prefixed ${prefix}`,
+    );
+    // The guard runs before any seam/client call, so the cloud
+    // drivers refuse unwired rather than listing the whole bucket.
+    await assert.rejects(
+      new AzureStore({ container: "updates" }).deletePrefix(ctx, prefix),
+      /refusing to delete every object/,
+      `azure ${prefix}`,
+    );
+    await assert.rejects(
+      new GcsStore({ bucket: "b" }).deletePrefix(ctx, prefix),
+      /refusing to delete every object/,
+      `gcs ${prefix}`,
     );
   }
   assert.equal(await readFile(join(dir, "tenant", "app", "cas", "blob"), "utf8"), "b");
@@ -815,6 +849,56 @@ test("azure SAS fail-closed validation and container SAS shape", () => {
   const blob = signBlobSas("updates", "app/cas/hash", { read: true, permanentDelete: true }, expiry);
   assert.ok(blob.includes("sr=b"), blob);
   assert.ok(blob.includes("sp=ry"), blob);
+
+  // The full container permission set (every field except
+  // permanentDelete) signs; unknown fields and non-boolean values
+  // are refused instead of silently dropped, on either resource.
+  const fullContainer = signBlobSas(
+    "updates",
+    "",
+    {
+      read: true,
+      add: true,
+      create: true,
+      write: true,
+      delete: true,
+      deletePreviousVersion: true,
+      list: true,
+      tag: true,
+      move: true,
+      execute: true,
+      ownership: true,
+      permissions: true,
+      setImmutabilityPolicy: true,
+    },
+    expiry,
+  );
+  assert.ok(fullContainer.includes("sp=racwdxltmeopi"), fullContainer);
+  assert.throws(
+    () => signBlobSas("updates", "", { read: true, bogus: true } as never, expiry),
+    /unknown permission "bogus"/,
+  );
+  assert.throws(
+    () => signBlobSas("updates", "app/cas/hash", { read: "yes" } as never, expiry),
+    /permission "read" must be a boolean/,
+  );
+
+  // Expiry must be positive and within seven days; the boundary
+  // itself signs.
+  for (const badExpiry of [-1n, 0n, 604_800n * 1_000_000_000n + 1n]) {
+    assert.throws(
+      () => signBlobSas("updates", "app/cas/hash", { read: true }, badExpiry),
+      /expiry must be positive and within seven days/,
+      String(badExpiry),
+    );
+  }
+  const boundary = signBlobSas(
+    "updates",
+    "app/cas/hash",
+    { read: true },
+    604_800n * 1_000_000_000n,
+  );
+  assert.ok(boundary.includes("se=2027-01-07T12%3A00%3A00Z"), boundary);
 
   setupEnv({ ...azureEnv, AZURE_STORAGE_ACCOUNT_KEY: "not!base64" });
   initObjectStore({ clock: new FakeClock({ wallNs: fixedNs }) });
@@ -922,6 +1006,13 @@ test("gcs signedUrl empty key, bucket validation, expiry boundary, whitespace fo
     signedUrl("test-bucket", "k", "GET", "", 604801n * 1_000_000_000n + 1n),
     /storage: expires must be within seven days from now/,
   );
+  for (const badExpiry of [-1n, 0n, -604801n * 1_000_000_000n]) {
+    await assert.rejects(
+      signedUrl("test-bucket", "k", "GET", "", badExpiry),
+      /storage: expires must be in the future/,
+      String(badExpiry),
+    );
+  }
 
   const folded = await signedUrl(
     "test-bucket",
@@ -1047,4 +1138,104 @@ test("local copy failure cancels the source reader; BucketFile close is idempote
   await file?.close();
   const reader = file?.reader.getReader();
   assert.equal((await reader?.read())?.done, true);
+});
+
+test("BucketFile close absorbs locked-reader rejection, idempotently", async () => {
+  setupEnv();
+  // Cloud driver (default cancel path): a stream the caller locked
+  // with getReader() rejects cancel — unread, after EOF, and after
+  // an error alike. close() must resolve in every case, twice, and
+  // must not cancel the lock holder's stream under it.
+  const streams: ReadableStream<Uint8Array>[] = [];
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      newReader: async () => streams.shift() as ReadableStream<Uint8Array>,
+      attrs: async () => ({ updatedNs: 0n }),
+    }),
+  });
+  const cloud = new GcsStore({ bucket: "b" });
+
+  let unreadCancelled = false;
+  streams.push(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data"));
+      },
+      cancel() {
+        unreadCancelled = true;
+      },
+    }),
+  );
+  const unread = await cloud.get(ctx, "k");
+  assert.notEqual(unread, null);
+  const unreadReader = unread?.reader.getReader();
+  await unread?.close();
+  await unread?.close();
+  assert.equal(unreadCancelled, false);
+  await unreadReader?.cancel();
+  unreadReader?.releaseLock();
+
+  streams.push(bodyOf("data"));
+  const eof = await cloud.get(ctx, "k");
+  const eofReader = eof?.reader.getReader();
+  assert.equal((await eofReader?.read())?.done, false);
+  assert.equal((await eofReader?.read())?.done, true);
+  await eof?.close();
+  await eof?.close();
+  eofReader?.releaseLock();
+
+  streams.push(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new PortError("body failed"));
+      },
+    }),
+  );
+  const errored = await cloud.get(ctx, "k");
+  const erroredReader = errored?.reader.getReader();
+  await assert.rejects(
+    erroredReader?.read() as Promise<unknown>,
+    /body failed/,
+  );
+  await errored?.close();
+  await errored?.close();
+  erroredReader?.releaseLock();
+
+  // An unlocked stream whose cancel genuinely fails still surfaces
+  // that error, with the same outcome on a repeated close().
+  streams.push(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data"));
+      },
+      cancel() {
+        throw new PortError("cancel failed");
+      },
+    }),
+  );
+  const failing = await cloud.get(ctx, "k");
+  await assert.rejects(failing?.close() as Promise<void>, /cancel failed/);
+  await assert.rejects(failing?.close() as Promise<void>, /cancel failed/);
+
+  // Local driver: the seam descriptor close runs while locked, and
+  // close() resolves idempotently unread and after EOF.
+  setupEnv();
+  const dir = await tempDir();
+  const local = open(modeLocal, dir);
+  await put(local, "blob", "contents");
+  const locked = await local.get(ctx, "blob");
+  const lockedReader = locked?.reader.getReader();
+  await locked?.close();
+  await locked?.close();
+  await lockedReader?.cancel().catch(() => undefined);
+  lockedReader?.releaseLock();
+
+  const drained = await local.get(ctx, "blob");
+  const drainedReader = drained?.reader.getReader();
+  for (;;) {
+    if ((await drainedReader?.read())?.done) break;
+  }
+  await drained?.close();
+  await drained?.close();
+  drainedReader?.releaseLock();
 });

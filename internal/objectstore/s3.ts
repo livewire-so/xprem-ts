@@ -217,16 +217,28 @@ function isVirtualHostableBucket(bucket: string): boolean {
 // isIpEndpointHost reports whether the endpoint host is an IP
 // literal (127.0.0.1:9000, [::1]:9000): bucket.<ip> is not a DNS
 // name the SDK can virtual-host, so IP endpoints sign path style.
+// Abbreviated IPv4 spellings count too: resolvers accept inet_aton
+// forms like 127.1 and 127.0.1 (and hex/octal parts) for
+// 127.0.0.1, so bucket.127.1 would not name the endpoint the
+// operator configured. Any all-numeric host of one to four dotted
+// parts (2130706433 is inet_aton for 127.0.0.1 too) signs path
+// style — the safe fallback even for a numeric name that is not a
+// valid address.
 function isIpEndpointHost(host: string): boolean {
   if (host.startsWith("[")) {
     return true;
   }
   const colon = host.lastIndexOf(":");
-  const name =
+  const name = (
     colon >= 0 && /^[0-9]+$/.test(host.slice(colon + 1))
       ? host.slice(0, colon)
-      : host;
-  return /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(name);
+      : host
+  ).replace(/\.$/, "");
+  const parts = name.split(".");
+  return (
+    parts.length <= 4 &&
+    parts.every((part) => /^(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(part))
+  );
 }
 
 // escapeEndpointPath re-encodes a decoded endpoint path the way
@@ -296,10 +308,13 @@ export interface PresignS3Options {
 // even when a custom endpoint is set (the credential scope still
 // names the region, so signing without one mints a URL no server
 // can verify), as are an empty bucket or key, incomplete
-// credentials, a negative expiry, and a base endpoint without an
-// http(s) scheme and host or carrying a query, fragment or
-// userinfo. An expiry of exactly 0 takes the SDK's 900-second
-// default, as PresignOptions.Expires does.
+// credentials, a negative, fractional or over-long expiry, and a
+// base endpoint without an http(s) scheme and host or carrying a
+// query, fragment or userinfo. SigV4 query-string presigning caps
+// X-Amz-Expires at 604800 seconds (seven days); a larger or
+// fractional value would mint a URL S3 rejects, so it is refused
+// here instead of truncated. An expiry of exactly 0 takes the
+// SDK's 900-second default, as PresignOptions.Expires does.
 export function presignS3Url(options: PresignS3Options): string {
   const { method, bucket, key, credentials } = options;
   if (bucket === "") {
@@ -319,8 +334,16 @@ export function presignS3Url(options: PresignS3Options): string {
   if (!Number.isFinite(options.expiresSeconds) || options.expiresSeconds < 0) {
     throw new PortError("s3 presign: expires must not be negative");
   }
+  if (
+    !Number.isInteger(options.expiresSeconds) ||
+    options.expiresSeconds > 604_800
+  ) {
+    throw new PortError(
+      "s3 presign: expires must be an integer no greater than 604800 seconds",
+    );
+  }
   const expiresSeconds =
-    options.expiresSeconds === 0 ? 900 : Math.trunc(options.expiresSeconds);
+    options.expiresSeconds === 0 ? 900 : options.expiresSeconds;
   let scheme = "https";
   let endpointHost = `s3.${options.region}.amazonaws.com`;
   let endpointPath = "";

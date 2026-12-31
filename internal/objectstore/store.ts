@@ -43,11 +43,18 @@ import { S3Store, type AwsCredentials, type S3Client } from "./s3.ts";
 // after reading to EOF, after abandoning the stream unread, and on
 // every error path in between. close() is idempotent: repeated
 // calls return the same outcome and never throw a second, different
-// error. For cloud/local streams close() cancels the underlying
-// body/descriptor, so an unread object does not pin a connection or
-// file handle. If the caller locked reader with getReader(), the
-// lock holder cancels that reader instead; close() after EOF (or
-// after that cancel) still resolves.
+// error. For cloud streams close() cancels the underlying body, so
+// an unread object does not pin a connection; for local files it
+// runs the seam's descriptor close. If the caller locked reader
+// with getReader(), the stream cannot be cancelled through
+// BucketFile (ReadableStream.cancel rejects while locked, even
+// after EOF or an error): close() absorbs that rejection and
+// resolves without cancelling, and the lock holder stays
+// responsible for cancelling or releasing its reader. A repeated
+// close() returns that same resolved outcome; it does not retry
+// the cancel after the lock is released. The local descriptor
+// close still runs while locked, per the LocalFileSystem seam
+// contract.
 export interface BucketFile {
   reader: ReadableStream<Uint8Array>;
   createdAt: bigint;
@@ -70,8 +77,19 @@ export function bucketFile(
       closing ??= (async () => {
         if (closeOnce !== undefined) {
           await closeOnce();
-        } else {
+          return;
+        }
+        try {
           await reader.cancel();
+        } catch (err) {
+          // A locked stream rejects cancel even after EOF: the
+          // lock holder owns the reader (see the BucketFile close
+          // contract), so that rejection is absorbed and close()
+          // resolves. An unlocked stream's cancel failure is a
+          // real close error and propagates, idempotently.
+          if (!reader.locked) {
+            throw err;
+          }
         }
       })();
       return closing;
@@ -175,11 +193,16 @@ export class UploadRequest {
 // Recorded fail-closed divergence: Go's requirePrefix lets "." and
 // "./" through, and the local driver's RemoveAll(filepath.Join(root,
 // ".")) then deletes the whole store — the exact outcome the guard
-// exists to prevent, inherited from Go. The port refuses "." and
-// "./" with the same message on every driver, so a prefix that
-// cleans to the store root can never name every object.
+// exists to prevent, inherited from Go. The port refuses every
+// prefix that cleans to the store root with the same message on
+// every driver: filepathClean maps "", ".", "./", ".//", "./.",
+// "././" and "a/.." to "." and "/", "//", "/.", "/./" to "/", so
+// no respelling of the root can name every object. Prefixed runs
+// this guard on the caller's prefix before prepending its own, so
+// a root-spelling behind a tenant prefix is refused the same way.
 export function requirePrefix(prefix: string): void {
-  if (prefix === "" || prefix === "/" || prefix === "." || prefix === "./") {
+  const cleaned = filepathClean(prefix);
+  if (cleaned === "." || cleaned === "/") {
     throw new PortError("refusing to delete every object of the store");
   }
 }

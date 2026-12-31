@@ -259,10 +259,13 @@ test("s3 deletePrefix refuses the whole store before any client call", async () 
       },
     }),
   });
-  await assert.rejects(
-    new S3Store({ bucket: "b" }).deletePrefix(ctx, ""),
-    /refusing to delete every object/,
-  );
+  for (const prefix of ["", "/", ".", ".//", "./.", "././", "//", "/./", "a/.."]) {
+    await assert.rejects(
+      new S3Store({ bucket: "b" }).deletePrefix(ctx, prefix),
+      /refusing to delete every object/,
+      prefix,
+    );
+  }
   assert.equal(called, false);
 });
 
@@ -329,6 +332,18 @@ test("presignS3Url fail-closed validation table", () => {
     );
   }
   assert.ok(presignS3Url({ ...base, expiresSeconds: 0 }).includes("X-Amz-Expires=900"));
+  // SigV4 caps X-Amz-Expires at 604800; fractional values are
+  // refused, never truncated into a different lifetime.
+  assert.ok(
+    presignS3Url({ ...base, expiresSeconds: 604800 }).includes("X-Amz-Expires=604800"),
+  );
+  for (const expiresSeconds of [604801, 1.5, 0.5, 900.25]) {
+    assert.throws(
+      () => presignS3Url({ ...base, expiresSeconds }),
+      /expires must be an integer no greater than 604800 seconds/,
+      String(expiresSeconds),
+    );
+  }
   for (const baseEndpoint of [
     "s3.example.com",
     "https://s3.example.com?x=1",
@@ -367,6 +382,22 @@ test("presignS3Url IP endpoints sign path-style; endpoint prefix escaping is pre
       "http://[::1]:9000/test-bucket/x/y.js?",
     ),
   );
+  // Abbreviated IPv4 spellings resolvers accept for 127.0.0.1 sign
+  // path style too: bucket.127.1 would not name the endpoint.
+  for (const baseEndpoint of [
+    "http://127.1:9000",
+    "http://127.0.1:9000",
+    "http://0x7f.1:9000",
+    "http://2130706433:9000",
+  ]) {
+    const host = baseEndpoint.slice("http://".length);
+    assert.ok(
+      presignS3Url({ ...base, baseEndpoint }).startsWith(
+        `http://${host}/test-bucket/x/y.js?`,
+      ),
+      baseEndpoint,
+    );
+  }
   assert.ok(
     presignS3Url({ ...base, baseEndpoint: "https://s3.example.com/my%20prefix" }).startsWith(
       "https://test-bucket.s3.example.com/my%20prefix/x/y.js?",

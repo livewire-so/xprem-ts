@@ -126,6 +126,61 @@ export interface BlobPermissions {
   setImmutabilityPolicy?: boolean;
 }
 
+// The permission fields signBlobSas accepts, in BlobPermissions
+// shape. A container SAS takes the azblob ContainerPermissions set:
+// every field here except permanentDelete (no 'y' there; the SDK's
+// permission reparse inside SignWithSharedKey errors on it, never
+// signs it). A blob SAS takes the full BlobPermissions set. An
+// unknown field or a non-boolean value is refused rather than
+// silently dropped, so a misspelled permission can never sign a
+// SAS granting less — or, read the other way, other — than asked.
+const blobPermissionFields: (keyof BlobPermissions)[] = [
+  "read",
+  "add",
+  "create",
+  "write",
+  "delete",
+  "deletePreviousVersion",
+  "permanentDelete",
+  "list",
+  "tag",
+  "move",
+  "execute",
+  "ownership",
+  "permissions",
+  "setImmutabilityPolicy",
+];
+
+function validatePermissions(
+  permissions: BlobPermissions,
+  isContainer: boolean,
+): void {
+  if (
+    permissions === null ||
+    typeof permissions !== "object" ||
+    Array.isArray(permissions)
+  ) {
+    throw new PortError("error signing SAS: permissions are required");
+  }
+  for (const [field, value] of Object.entries(permissions)) {
+    if (!blobPermissionFields.includes(field as keyof BlobPermissions)) {
+      throw new PortError(
+        `error signing SAS: unknown permission "${field}"`,
+      );
+    }
+    if (value !== undefined && typeof value !== "boolean") {
+      throw new PortError(
+        `error signing SAS: permission "${field}" must be a boolean`,
+      );
+    }
+  }
+  if (isContainer && permissions.permanentDelete) {
+    throw new PortError(
+      "error signing SAS: permanentDelete permission is not valid for a container SAS",
+    );
+  }
+}
+
 function blobPermissionsString(p: BlobPermissions): string {
   let out = "";
   if (p.read) out += "r";
@@ -203,15 +258,24 @@ function formatSasTime(wallNs: bigint): string {
 // Fail-closed validation, mirroring the SDK's permission reparse
 // inside SignWithSharedKey: an empty permission set is refused
 // (a SAS granting nothing is a configuration error, not a URL),
-// and permanentDelete is refused on a container SAS — the
-// container permission set the SDK reparses against has no 'y',
-// so that combination is an error there, never a signed URL.
+// the permission set is validated against the resource (see
+// validatePermissions: permanentDelete has no place in a
+// container SAS), and the expiry must be positive and within
+// seven days — a negative or zero expiry signs an already-dead
+// URL, and an unbounded one signs a credential that outlives
+// every presign norm the other drivers enforce (S3/GCS cap at
+// seven days; every caller here asks for minutes). The seven-day
+// cap is a recorded fail-closed divergence: a shared-key SAS
+// could legally live longer, but nothing in this codebase may
+// mint one.
 export function signBlobSas(
   containerName: string,
   blobPath: string,
   permissions: BlobPermissions,
   expiryNs: bigint,
 ): string {
+  const isContainer = blobPath === "";
+  validatePermissions(permissions, isContainer);
   const permissionsString = blobPermissionsString(permissions);
   if (permissionsString === "") {
     throw new PortError("error signing SAS: permissions are required");
@@ -219,10 +283,9 @@ export function signBlobSas(
   if (containerName === "") {
     throw new PortError("error signing SAS: container name is empty");
   }
-  const isContainer = blobPath === "";
-  if (isContainer && permissions.permanentDelete) {
+  if (expiryNs <= 0n || expiryNs > 604_800n * 1_000_000_000n) {
     throw new PortError(
-      "error signing SAS: permanentDelete permission is not valid for a container SAS",
+      "error signing SAS: expiry must be positive and within seven days from now",
     );
   }
   const cred = sharedKeyCredential();

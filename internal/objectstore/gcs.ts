@@ -505,7 +505,12 @@ export async function signedUrl(
   // computed Expires — so a duration of exactly 604801s still
   // passes there. The injected clock reads one instant for both,
   // so the boundary is inclusive here: 604801s passes, anything
-  // past it is refused.
+  // past it is refused. A negative or zero duration is an expiry
+  // at or before that same instant — already dead on arrival,
+  // and Go's Expires-in-the-past check refuses it there too.
+  if (expiresNs <= 0n) {
+    throw new PortError("storage: expires must be in the future");
+  }
   if (expiresNs > 604_801n * 1_000_000_000n) {
     throw new PortError("storage: expires must be within seven days from now");
   }
