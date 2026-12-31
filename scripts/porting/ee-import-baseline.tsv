@@ -1,0 +1,58 @@
+file	import_line
+apps/dashboard/src/App.tsx	import { AuditLog } from '@/ee/pages/AuditLog';
+apps/dashboard/src/App.tsx	import { License } from '@/ee/pages/License';
+apps/dashboard/src/App.tsx	import { PermissionsProvider } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/App.tsx	import { Roles } from '@/ee/pages/Roles';
+apps/dashboard/src/App.tsx	import { Sso } from '@/ee/pages/Sso';
+apps/dashboard/src/App.tsx	import('@/ee/pages/Observe').then(module => ({ default: module.Observe }))
+apps/dashboard/src/components/CommandPalette.tsx	import { observeNavigation } from '@/ee/pages/Observe/navigation';
+apps/dashboard/src/components/RequiresApp.tsx	import { usePermissions } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/components/app-sidebar.tsx	import { EnterpriseBadge } from '@/ee/components/EnterpriseBadge';
+apps/dashboard/src/components/app-sidebar.tsx	import { errorsListHref } from '@/ee/pages/Observe/errorNavigation';
+apps/dashboard/src/components/app-sidebar.tsx	import { observeNavigation } from '@/ee/pages/Observe/navigation';
+apps/dashboard/src/components/expo-import-banner.tsx	import { usePermissions } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/components/user-creation-modal.tsx	import { DraftGrant, GrantsEditor } from '@/ee/components/GrantsEditor';
+apps/dashboard/src/components/user-creation-modal.tsx	import { usePermissions } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/containers/Layout/index.tsx	import { LicenseGraceBanner } from '@/ee/components/LicenseGraceBanner';
+apps/dashboard/src/pages/ApiTokens/index.tsx	import { ApiKeyAccessSheet } from '@/ee/components/ApiKeyAccessSheet';
+apps/dashboard/src/pages/ApiTokens/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/AppInfo/components/SigningKeys.tsx	import { useAppPermission, usePermissions } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/AppInfo/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/Branches/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/Channels/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/Login/index.tsx	import { SsoLoginButton } from '@/ee/components/SsoLoginButton';
+apps/dashboard/src/pages/UpdateDetails/BundlePatchesSection.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/UpdateDetails/index.tsx	import { SourcemapIndexSection } from '@/ee/components/SourcemapIndexSection';
+apps/dashboard/src/pages/UpdateDetails/index.tsx	import { UpdateErrorsSection } from '@/ee/components/UpdateErrorsSection';
+apps/dashboard/src/pages/UpdateDetails/index.tsx	import { UpdateHealthHistory } from '@/ee/components/UpdateHealthHistory';
+apps/dashboard/src/pages/Updates/components/BranchesTable/index.tsx	import { EnterpriseExplainerDialog } from '@/ee/components/EnterpriseExplainerDialog';
+apps/dashboard/src/pages/Updates/components/BranchesTable/index.tsx	import { branchProtectionFeature } from '@/ee/lib/enterpriseFeatures';
+apps/dashboard/src/pages/Updates/components/BranchesTable/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/Updates/components/UpdateRolloutCard.tsx	import { UpdateHealthHistory } from '@/ee/components/UpdateHealthHistory';
+apps/dashboard/src/pages/Updates/components/UpdatesTable/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/Updates/index.tsx	import { useAppPermission } from '@/ee/lib/PermissionsContext';
+apps/dashboard/src/pages/Users/index.tsx	import { UserRolesSheet } from '@/ee/components/UserRolesSheet';
+apps/dashboard/src/pages/Users/index.tsx	import { usePermissions } from '@/ee/lib/PermissionsContext';
+internal/router/access_app.go	"xprem/ee/apikeyrestrictions"
+internal/router/access_app.go	"xprem/ee/rbac"
+internal/router/access_app_test.go	"xprem/ee/apikeyrestrictions"
+internal/router/access_cli.go	"xprem/ee/apikeyrestrictions"
+internal/router/access_publish.go	"xprem/ee/apikeyrestrictions"
+internal/router/router.go	"xprem/ee/geoip"
+internal/router/routes_app.go	"xprem/ee/apikeyrestrictions"
+internal/router/routes_app.go	"xprem/ee/rbac"
+internal/router/routes_ingest.go	"xprem/ee/observe"
+internal/router/routes_publish.go	"xprem/ee/apikeyrestrictions"
+internal/router/routes_publish_test.go	"xprem/ee/apikeyrestrictions"
+internal/router/wire.go	"xprem/ee/apikeyrestrictions"
+internal/router/wire.go	"xprem/ee/audit"
+internal/router/wire.go	"xprem/ee/branchprotection"
+internal/router/wire.go	"xprem/ee/geoip"
+internal/router/wire.go	"xprem/ee/identity"
+internal/router/wire.go	"xprem/ee/licensing"
+internal/router/wire.go	"xprem/ee/observe"
+internal/router/wire.go	"xprem/ee/rbac"
+internal/router/wire.go	"xprem/ee/sso"
+internal/router/wire.go	"xprem/ee/symbolication"
+internal/router/wire.go	"xprem/ee/telemetry"
+internal/router/wire.go	eemcptools "xprem/ee/mcptools"

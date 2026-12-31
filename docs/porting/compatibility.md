@@ -1,0 +1,130 @@
+# Compatibility table: parity guarantee definition
+
+The port guarantees the same functionality as the Go original across
+Node.js, Bun, and edge runtimes (Cloudflare Workers, Vercel, Supabase Edge
+Functions/Deno). The guarantee covers the full MIT scope. Enterprise
+Edition (`ee/`) functionality is outside the guarantee. Grades below define
+verification strength and completion order, not exclusion.
+
+Baseline: upstream pin `6c8db842db761fffe1c755247623b8df1b59048c`
+(see `UPSTREAM.md`). Measured inventory: `inventory.md` /
+`inventory.json`. Per-file mapping: `MAPPING.tsv`.
+
+## P0 — full compatibility
+
+Verified by the golden/differential judge and the full runtime conformance
+suite.
+
+- Update protocol surface: `GET /manifest`, `/assets`, `/branch_lists`;
+  protocol versions 0 and 1; multipart responses; directives including
+  no-update and rollback; branch surfing; failed-update and fatal-error
+  handling; server-defined headers and manifest filters; key rotation via
+  `expo-expect-signature`.
+- Rollout and A/B bucketing: `SHA256(clientID + ":" + salt)`, first 8 bytes
+  big-endian uint64 divided by MaxUint64; empty client ID always excluded;
+  assignment stability when percentages grow.
+- Signing: RSA PKCS#1 v1.5 SHA-256 over the exact transmitted bytes
+  (P0 verification uses env/file key storage; DB-sealed and cloud secret
+  storage complete in P1);
+  pre-signing of fixed bodies plus request-time fallback for dynamic
+  variants; signing failure fails closed, never unsigned.
+- Publishing API used by the unmodified eoas CLI (2.3.0): requestUploadUrl,
+  markUpdateAsUploaded, rollback, republish, uploadLocalFile,
+  runtimeVersions, publish-groups, including error semantics and the
+  staged-upload, hash-verify, promote sequence.
+- Database: Postgres schema, migrations (49 SQL + 3 Go migration units,
+  including the first-admin seed), and SQL text unchanged; Go migration
+  logic is ported, migration units and order are not changed. The port
+  must run against an existing Go-deployment database, share it during
+  mixed operation, and allow returning to the Go build without restore or
+  conversion. Only the driver/connection layer differs per runtime.
+- Configuration: environment variable keys and defaults identical to the Go
+  build (110 keys inventoried across Go code, helm values, compose, and app
+  bundles; defaults extracted from `DefaultEnvValues` where present, see
+  `inventory.json` `env_keys`. Dashboard/eoas bundle variables are in the
+  same inventory).
+
+## P1 — required for general deployment
+
+Verified by feature E2E plus a conformance subset; included in stage exit
+criteria. Order: multi-storage, stateless, MCP, bsdiff.
+
+- eoas CLI commands, options, and exit codes (the CLI itself is already
+  TypeScript and keeps its path and structure).
+- Dashboard MIT screens and the management API (apps, branches, channels,
+  rollouts, API keys, signing keys, auth). Dashboard ee screens are removed
+  or replaced by inactive stubs.
+- MCP MIT tools (16) with OAuth 2.1 (DCR/PKCE/refresh, well-known routes).
+- Multi-storage: S3/R2, GCS, Azure Blob, local filesystem semantics unified
+  behind the upstream object-store interface.
+- Stateless mode; Redis cache implementation alongside in-memory;
+  key storage via env, files, DB sealing, and AWS/GCP secret managers.
+- expo-import; bsdiff patch generation (Node/Bun/CI job), serving, and
+  full-bundle fallback.
+- Background jobs and cron with identical retry and duplicate-execution
+  contracts; the executing runtime may differ (see intentional
+  differences).
+- Observability contract: `/hc`, `/ready`, `/metrics`, log fields.
+- Deployment assets and documentation: Node/Bun Docker images, Workers /
+  Vercel / Supabase deployment configuration and guides, helm chart
+  counterpart, grafana dashboard, configuration reference, Go-to-TS
+  replacement guide, version policy with the upstream-pin correspondence
+  table.
+
+## P2 — confirmed at stage 0
+
+- `apps/control-center` (10 files, MIT, `@xprem/control-center`): P1
+  management surface, verified with the dashboard stage E2E.
+- `apps/example-app` (61 files, MIT): reference client, kept as-is;
+  excluded from server parity.
+- `apps/updates-debugger` (1 file, MIT): empty placeholder; excluded
+  unless judge fixtures need it.
+- `skills/`, `test/` fixtures and sample exports: kept as-is; test fixtures
+  are assets, not port targets.
+
+## Excluded from the guarantee (ee)
+
+Observe, identity/device check-in, RBAC beyond admin/member, SSO, audit
+log, API key restrictions, branch protection, GeoIP, symbolication,
+telemetry, licensing checks, and ee MCP tools. MIT code reaches these at
+23 Go import sites (21 production, 2 test; all in `internal/router`) and
+34 dashboard import
+sites; each is replaced by the community fallback specified in
+`license-inventory.md`. Two fallbacks are intentionally fail-open
+(API key restrictions and branch protection are not enforced) and GeoIP
+rules evaluate without location; on a database shared with a Go
+deployment, restrictions configured there are not enforced by this port
+until those features are decided. Every other unsupported permission
+feature fails closed. These cases are differential-judge targets.
+These divergences are intentional and must be stated in deployment
+documentation.
+
+## Intentional differences
+
+- Pre-signing of fixed manifest/directive bodies (response equivalence is
+  preserved and judged byte-for-byte).
+- Job execution host per runtime (cron triggers, pg_cron, in-process
+  scheduler) behind identical job definitions.
+- Observability implementation (no Observe/ClickHouse writes).
+- Runtime-specific code isolated in `platform/<runtime>/` and thin entry
+  points under `cmd/api/`; mirrored code uses web-standard APIs only.
+- File-name exception: `foo_test.go` maps to `foo.test.ts`.
+- Filesystem-dependent features (local storage, key files) have per-runtime
+  availability documented here as they are ported; edge runtimes route
+  through object storage.
+- Test files are not all mechanically translated: core protocol,
+  bucketing, signing, and publishing tests are ported; the rest are
+  replaced by the black-box judge, with the replacement or exclusion reason
+  recorded per file in `MAPPING.tsv` notes as stages progress.
+
+## Runtime matrix
+
+Node.js (LTS, reference), Bun, Cloudflare Workers, Vercel (Node functions),
+and Supabase Edge Functions (Deno) are all first-class targets. Grade
+differences are verification frequency only; there is no permanent
+feature-reduction tier. The same conformance suite runs on every runtime;
+excluding a case for one runtime requires a recorded reason in this table.
+Edge parity is judged for the deployment composition (edge runtime plus
+external TypeScript job runner, connection pooler, and object storage), not
+for the edge runtime alone. Vercel Edge Runtime and standalone Deno join
+the conformance matrix after P0.

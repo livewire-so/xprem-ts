@@ -1,0 +1,30 @@
+name: Porting boundary
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ee-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Inventory outputs are deterministic and current
+        run: node scripts/porting/generate-inventory.mjs --check
+      - name: ee boundary and mapping integrity
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            node scripts/porting/check-ee-boundary.mjs --distribution
+          else
+            node scripts/porting/check-ee-boundary.mjs --baseline-ref origin/main
+          fi
