@@ -13,11 +13,24 @@
 // refuses and dashboard assets are not served from here; schema
 // migrations are the release job's step (D-5); jobs are
 // enqueue-only and platform cron runs one pollOnce cycle per
-// invocation (D-10). Cron arrives as an HTTP invocation carrying
-// the platform-set x-vercel-cron header; when the operator sets
-// CRON_SECRET (the platform convention, read here as platform
-// surface, not app config), Vercel sends it as a bearer token and
-// it is required to match.
+// invocation (D-10), waiting for the jobs it starts. Cron arrives
+// as an HTTP invocation carrying the platform-set x-vercel-cron
+// header, but that header alone authenticates nothing: anyone can
+// send it. CRON_SECRET (the platform convention, read here as
+// platform surface, not app config) is therefore required —
+// Vercel sends it as a bearer token, compared in constant time,
+// and with no secret configured the cron path refuses outright
+// (fail-closed) instead of running unauthenticated. Operators
+// must set CRON_SECRET in project settings; see
+// platform/vercel/vercel.json.example.
+//
+// waitUntil is not wired on this runtime: the platform exposes it
+// only through the @vercel/functions package, which is not a
+// dependency of this build. Supervised background work (manifest
+// telemetry, audit events) therefore races function freeze after
+// the response and may be cut; it is best-effort here, never
+// load-bearing. The cron path does not depend on it because the
+// scheduled cycle awaits its jobs before responding.
 
 import { systemClock } from "../../internal/types/clock.ts";
 import { connectRedisSocket } from "../../platform/node/redisSocket.ts";
@@ -57,17 +70,39 @@ function ensureApp(): App {
   return app;
 }
 
+// cronAuthorized decides the cron dispatch: fail-closed without a
+// configured secret, constant-time bearer comparison with one.
+// The comparison walks the longer input so neither length nor
+// first-mismatch position leaks through timing.
+export function cronAuthorized(
+  authorization: string | null,
+  secret: string,
+): boolean {
+  if (secret === "" || authorization === null) return false;
+  const expected = `Bearer ${secret}`;
+  let diff = authorization.length ^ expected.length;
+  const length = Math.max(authorization.length, expected.length);
+  for (let i = 0; i < length; i++) {
+    diff |=
+      (authorization.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
 export default function handler(request: Request): Promise<Response> {
-  const app = ensureApp();
   if (request.headers.get("x-vercel-cron") !== null) {
+    // Authenticate before ensureApp: an unauthenticated cron-shaped
+    // request must not even trigger composition.
     const secret = process.env.CRON_SECRET ?? "";
-    if (
-      secret !== "" &&
-      request.headers.get("authorization") !== `Bearer ${secret}`
-    ) {
+    if (!cronAuthorized(request.headers.get("authorization"), secret)) {
+      if (secret === "") {
+        console.error(
+          "cron invocation refused: CRON_SECRET is not set (fail-closed)",
+        );
+      }
       return Promise.resolve(new Response(null, { status: 401 }));
     }
-    return app.scheduled().then(
+    return ensureApp().scheduled().then(
       () => new Response(null, { status: 200 }),
       (err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -89,5 +124,5 @@ export default function handler(request: Request): Promise<Response> {
       forwarded === null ? null : forwarded.split(",")[0].trim() || null,
     httpVersion: null,
   };
-  return app.fetch(request, context);
+  return ensureApp().fetch(request, context);
 }

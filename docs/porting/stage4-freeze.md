@@ -625,6 +625,27 @@ unchanged there) and logs that assumption in DB mode. Bucket
 migrations run at composition init on every runtime under their
 cache lock, as Go runs them before `InitDependencies`.
 
+*Correction (PR #27 review) — the bucket-migration lock is only
+as shared as the cache.* The lock is `tryLock("migration-lock")`
+on the configured cache. With a shared Redis (`CACHE_MODE=redis`,
+Node/Bun/Vercel) it excludes across instances, as in Go. With the
+local cache it excludes only within one process/isolate: Workers
+and Supabase Edge are local-only (D-18), so two isolates
+cold-starting against a bucket with pending migrations can both
+apply them concurrently — the lock does not prevent that, and no
+claim below should be read as if it does. A DB advisory lock was
+considered and does not close this within the frozen rules:
+bucket migrations run before the DB engine exists in Go's order,
+stateless mode has no database at all, and holding a transaction
+open across bucket I/O is exactly what D-5 forbids. The
+precondition is therefore operational, stated as a deployment
+rule: bucket migrations are applied by a single release step
+(one Node/Bun instance, or one instance against shared Redis)
+before edge traffic or scale-out; after that, composition init
+finds nothing pending and the isolate-local lock guards only the
+no-op check. First-boot racing on an unmigrated bucket from
+multiple local-cache isolates is unsupported.
+
 ## 6. D-6 — Router: ported gorilla/mux subset
 
 **Decision.** `internal/router/` contains a ported subset of
@@ -945,17 +966,32 @@ database (Go enqueues → TS works, TS enqueues → Go works).
 *Amendment (stage-6 composition, 2027-01-01) — execution host
 wiring.* Node/Bun run the in-process poll loop. Edge runtimes are
 enqueue-only: the client starts without a poll loop and each
-platform-cron invocation runs one `pollOnce` cycle — Workers via
-its `scheduled` handler, Vercel via the platform-set
-`x-vercel-cron` HTTP header (with `CRON_SECRET`, the platform
-convention read as platform surface rather than app config,
-required as a bearer token when set), Supabase Edge via an
+platform-cron invocation runs one `pollOnce` cycle that waits for
+the jobs it starts before resolving (the invocation is what keeps
+the isolate alive; resolving after start would strand claimed
+jobs) — Workers via its `scheduled` handler, Vercel via the
+platform-set `x-vercel-cron` HTTP header, Supabase Edge via an
 exported `scheduledHandler` the scheduler invokes; HTTP cron to
 the Supabase fetch URL is not dispatched, because no standard
 header distinguishes it from user traffic and inventing one would
 be a new surface. Worker registration happens in the router wiring
 (`internal/router/wire.ts`); starting the host is the composition
 root's step, after the router is built.
+
+*Correction (PR #27 review).* Two statements above were weaker
+than the shipped behavior must be. (1) Vercel cron authentication:
+the `x-vercel-cron` header alone authenticates nothing (any
+client can send it), so `CRON_SECRET` — the platform convention,
+read as platform surface rather than app config — is required,
+compared in constant time as a bearer token, and the cron path
+fails closed (401) when it is unset; "required when set" left an
+unauthenticated dispatch. (2) Supabase Edge periodic execution
+is unwired in practice: no hosted scheduler can invoke the
+exported `scheduledHandler` (pg_cron reaches only SQL or an HTTP
+call to the fetch URL, which is not dispatched), so on that
+runtime jobs enqueue but do not execute until an authenticated
+cron dispatch is designed. The templates say so; nothing should
+claim periodic execution there.
 
 ## 10. D-11 — bcrypt: pure-TS, format-compatible
 

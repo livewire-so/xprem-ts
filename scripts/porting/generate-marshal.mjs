@@ -62,7 +62,14 @@
 // Ignored fields still count toward IsZero, so a helper that would
 // have to inspect an opaque value throws if called.
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -2407,32 +2414,76 @@ export function findUnregisteredStructFiles(targetFiles) {
   return [...unregistered].sort();
 }
 
-// Disk completeness: every *.marshal.ts in the tree (the excluded
-// ee tree and node_modules aside) must be the output of a
-// registered target. This is the gate that closes the --only blind
-// spot: generating a pair by hand and forgetting MARSHAL_TARGETS
-// fails the no-files --check instead of drifting unchecked.
-// *.marshal.test.ts files are tests, not generated outputs.
+// Disk completeness: every *.marshal.ts in the tree must be the
+// output of a registered target. This is the gate that closes the
+// --only blind spot: generating a pair by hand and forgetting
+// MARSHAL_TARGETS fails the no-files --check instead of drifting
+// unchecked. *.marshal.test.ts files are tests, not generated
+// outputs.
+//
+// Exclusions are deliberately narrow (PR #27 review): only the
+// top-level excluded tree (<root>/ee, not any directory that
+// happens to share the name), node_modules at any depth
+// (dependencies, never generated pairs), and .git. Dot-directories
+// are scanned like any other, and symlinks are followed (with a
+// realpath visited set against cycles), so a pair cannot hide
+// behind a dot-directory, a same-named directory, or a link. A
+// broken symlink named *.marshal.ts is reported: it is a pair the
+// gate cannot verify, not an absence.
 export function findUnregisteredMarshalOutputs(root, targetFiles) {
   const registeredOutputs = new Set(
     targetFiles
       .map(normalizeMarshalTarget)
       .map((t) => resolve(t.file).replace(/\.go$/, ".marshal.ts")),
   );
+  const excludedTree = join(resolve(root), "ee");
   const unregistered = [];
+  const visitedDirs = new Set();
   const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "ee" || entry.name === "node_modules") continue;
-      if (entry.name.startsWith(".")) continue;
+    let realDir;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
+    // Sorted so a directory reachable both directly and through a
+    // link is reported under a deterministic path.
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
+      if (resolve(path) === excludedTree) continue;
+      let isDirectory = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink()) {
+        try {
+          const stat = statSync(path);
+          isDirectory = stat.isDirectory();
+          isFile = stat.isFile();
+        } catch {
+          isDirectory = false;
+          isFile = entry.name.endsWith(".marshal.ts");
+        }
+      }
+      if (isDirectory) {
         walk(path);
-      } else if (
-        entry.isFile() &&
-        entry.name.endsWith(".marshal.ts") &&
-        !registeredOutputs.has(resolve(path))
-      ) {
-        unregistered.push(resolve(path));
+      } else if (isFile && entry.name.endsWith(".marshal.ts")) {
+        let real = null;
+        try {
+          real = realpathSync(path);
+        } catch {
+          // Broken link: reported below via the unresolved path.
+        }
+        if (
+          !registeredOutputs.has(resolve(path)) &&
+          (real === null || !registeredOutputs.has(real))
+        ) {
+          unregistered.push(resolve(path));
+        }
       }
     }
   };

@@ -923,7 +923,10 @@ export class Client {
   private loopDone: Promise<void> | null = null;
   private lastRescueMs: number | null = null;
   private lastCleanMs: number | null = null;
-  private polling: Promise<void> | null = null;
+  // The in-flight cycle, resolving to the jobs that cycle started
+  // (their done promises) so an external runner coalescing onto it
+  // can still wait for exactly those jobs.
+  private polling: Promise<Array<Promise<void>>> | null = null;
 
   constructor(executor: Executor, deps?: ClientDeps) {
     this.executor = executor;
@@ -1380,24 +1383,47 @@ export class Client {
   // up to each queue's free slots. Exported for tests and for an
   // external runner invoked by platform cron on edge deployments
   // (D-10: edge request paths enqueue only).
-  async pollOnce(ctx: AbortSignal): Promise<void> {
+  //
+  // By default the cycle resolves once work is started, not done:
+  // the in-process poll loop must keep cycling while jobs run. An
+  // external runner passes waitForJobs, because its invocation is
+  // the only thing keeping the isolate alive — resolving after
+  // start would let the platform freeze or kill the invocation
+  // with jobs mid-flight, leaving rows claimed but unfinished until
+  // the rescuer reclaims them. With waitForJobs the cycle resolves
+  // only after every job this cycle started has finished (done
+  // includes finalizing the row). Jobs started by earlier cycles
+  // are not awaited; they belong to that invocation. A job that
+  // never finishes bounds the wait only through its own timeout
+  // (River default one minute), as in-process.
+  async pollOnce(
+    ctx: AbortSignal,
+    opts?: { waitForJobs?: boolean },
+  ): Promise<void> {
     // Re-entry guard: the loop and an external cron runner must not
     // run two cycles at once — fetch is SKIP LOCKED-safe, but the
     // per-queue free-slot accounting is not, and overlapping cycles
     // would start more jobs than maxWorkers allows. A concurrent
-    // call coalesces onto the in-flight cycle instead of dropping.
-    if (this.polling !== null) return this.polling;
-    if (ctx.aborted || this.stopController?.signal.aborted || this.workParent?.aborted) return;
-    const cycle = this.pollCycle(ctx);
-    this.polling = cycle;
-    try {
-      await cycle;
-    } finally {
-      if (this.polling === cycle) this.polling = null;
+    // call coalesces onto the in-flight cycle instead of dropping,
+    // and a waiting caller still waits for that cycle's jobs.
+    let cycle = this.polling;
+    if (cycle === null) {
+      if (ctx.aborted || this.stopController?.signal.aborted || this.workParent?.aborted) return;
+      cycle = this.pollCycle(ctx);
+      this.polling = cycle;
+      const clear = (): void => {
+        if (this.polling === cycle) this.polling = null;
+      };
+      void cycle.then(clear, clear);
+    }
+    const started = await cycle;
+    if (opts?.waitForJobs) {
+      await Promise.allSettled(started);
     }
   }
 
-  private async pollCycle(ctx: AbortSignal): Promise<void> {
+  private async pollCycle(ctx: AbortSignal): Promise<Array<Promise<void>>> {
+    const started: Array<Promise<void>> = [];
     await this.scheduleDue(ctx);
     await this.tickPeriodic(ctx);
     await this.maybeRescue(ctx);
@@ -1412,9 +1438,10 @@ export class Client {
       if (free <= 0) continue;
       const fetched = await this.fetchAvailable(ctx, queue, free);
       for (const row of fetched) {
-        this.startJob(row);
+        started.push(this.startJob(row).done);
       }
     }
+    return started;
   }
 
   // maybeClean is River's cleaner: completed/cancelled rows are
@@ -1811,7 +1838,7 @@ export class Client {
     return result.rows.map(decodeJobRow);
   }
 
-  private startJob(row: JobRow): void {
+  private startJob(row: JobRow): RunningJob {
     const controller = new AbortController();
     const entry: RunningJob = {
       queue: row.queue,
@@ -1829,6 +1856,7 @@ export class Client {
       if (this.running.get(row.id) === entry) this.running.delete(row.id);
     };
     void entry.done.then(forget, forget);
+    return entry;
   }
 
   private async runJob(row: JobRow, entry: RunningJob): Promise<void> {

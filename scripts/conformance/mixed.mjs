@@ -51,6 +51,7 @@ import {
   createSeeded,
   dropSeeded,
   fetchManifest,
+  kindGuard,
   makeWorkDir,
   notRun,
   parseArgs,
@@ -58,6 +59,7 @@ import {
   removeWorkDir,
   republish,
   rollback,
+  selfTestGuard,
   startSeededServer,
 } from "./lib.mjs";
 
@@ -74,7 +76,23 @@ async function main() {
   const goBin = process.env.CONFORMANCE_GO_BIN;
   const tsRuntime = process.env.CONFORMANCE_TS_RUNTIME ?? "node";
   const tsKind = process.env.CONFORMANCE_MIXED_TS_KIND ?? tsRuntime;
+  const badRuntime = kindGuard(
+    "mixed",
+    "CONFORMANCE_TS_RUNTIME",
+    tsRuntime,
+    ["node", "bun"],
+  );
+  if (badRuntime !== null) return badRuntime;
+  const badKind = kindGuard(
+    "mixed",
+    "CONFORMANCE_MIXED_TS_KIND",
+    tsKind,
+    ["node", "bun", "go"],
+  );
+  if (badKind !== null) return badKind;
   if (tsKind === "go") {
+    const refused = selfTestGuard("mixed", "CONFORMANCE_MIXED_TS_KIND=go");
+    if (refused !== null) return refused;
     console.log("mixed: SELF-TEST MODE — Go substituted for TS; not mixed-operation evidence");
   }
   if (!adminURL || !seedBin || !goBin) {
@@ -82,9 +100,6 @@ async function main() {
       "mixed",
       "CONFORMANCE_PG_ADMIN_URL, CONFORMANCE_SEED_BIN and CONFORMANCE_GO_BIN are required",
     );
-  }
-  if (tsRuntime !== "node" && tsRuntime !== "bun") {
-    return notRun("mixed", `CONFORMANCE_TS_RUNTIME must be node or bun, got ${tsRuntime}`);
   }
 
   const workDir = makeWorkDir("mixed");

@@ -52,11 +52,13 @@ import {
   dropSeeded,
   execFileP,
   freePort,
+  kindGuard,
   makeWorkDir,
   notRun,
   parseArgs,
   removeWorkDir,
   repoRoot,
+  selfTestGuard,
   serverEnv,
   spawnManaged,
   startSeededServer,
@@ -266,7 +268,19 @@ async function readyAdapter(runtime, workDir) {
   // the Go oracle instead of the TS entry to prove the seeded suite
   // before the composition root exists. CI never sets this.
   const kind = process.env.CONFORMANCE_READY_KIND ?? runtime;
+  const badKind = kindGuard(
+    `runtime[${runtime}] ready`,
+    "CONFORMANCE_READY_KIND",
+    kind,
+    ["node", "bun", "go"],
+  );
+  if (badKind !== null) return badKind;
   if (kind === "go") {
+    const refused = selfTestGuard(
+      `runtime[${runtime}] ready`,
+      "CONFORMANCE_READY_KIND=go",
+    );
+    if (refused !== null) return refused;
     console.log(`runtime[${runtime}] ready: SELF-TEST MODE — Go oracle substituted; not TS evidence`);
   }
   if (!adminURL || !seedBin || (kind === "go" && !process.env.CONFORMANCE_GO_BIN)) {

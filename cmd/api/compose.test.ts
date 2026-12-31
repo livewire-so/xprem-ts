@@ -39,7 +39,11 @@ import {
   nodeReadFileOrNull,
 } from "../../platform/node/localFs.ts";
 import { UNKNOWN_REQUEST_CONTEXT, createApp } from "./boot.ts";
-import { composeApp, resetComposeForTest } from "./compose.ts";
+import {
+  apiKeyProbeAllows,
+  composeApp,
+  resetComposeForTest,
+} from "./compose.ts";
 import type { ComposeDeps } from "./compose.ts";
 
 // Package singletons are process-global by design (Go package
@@ -120,6 +124,40 @@ test("stateless local composition serves /hc and /ready", async () => {
   } finally {
     await rm(bucketPath, { recursive: true, force: true });
   }
+});
+
+test("apiKeyProbeAllows interprets F-1 probe rows fail-closed", () => {
+  // Zero rows: unknown or revoked key.
+  assert.equal(apiKeyProbeAllows([]), false);
+  // The unrestricted LEFT JOIN shape: one NULL-pattern row.
+  assert.equal(apiKeyProbeAllows([{ allowedIps: null, pattern: null }]), true);
+  assert.equal(apiKeyProbeAllows([{ allowedIps: [], pattern: null }]), true);
+  // IP restriction present, with or without a branch rule.
+  assert.equal(
+    apiKeyProbeAllows([{ allowedIps: ["203.0.113.0/24"], pattern: null }]),
+    false,
+  );
+  // Branch rule present (one row per rule).
+  assert.equal(
+    apiKeyProbeAllows([{ allowedIps: null, pattern: "release/*" }]),
+    false,
+  );
+  // Mixed rows: one unrestricted-looking row cannot launder a
+  // restriction row.
+  assert.equal(
+    apiKeyProbeAllows([
+      { allowedIps: null, pattern: null },
+      { allowedIps: null, pattern: "release/*" },
+    ]),
+    false,
+  );
+  assert.equal(
+    apiKeyProbeAllows([
+      { allowedIps: [], pattern: null },
+      { allowedIps: ["203.0.113.0/24"], pattern: "release/*" },
+    ]),
+    false,
+  );
 });
 
 test("CACHE_MODE=redis without a socket adapter refuses (D-18)", async () => {

@@ -116,6 +116,39 @@ export function notRun(label, reason) {
   return 2;
 }
 
+// Self-test knobs (CONFORMANCE_READY_KIND=go,
+// CONFORMANCE_MIXED_TS_KIND=go, eoas-e2e --runtime go) substitute
+// the Go oracle for the TS server to validate a harness. They are
+// local-only: under CI a substituted run would be indistinguishable
+// from TS evidence in a green check, so the harness refuses
+// (exit 2, the NOT RUN code) instead of running. Returns the exit
+// code to return, or null when the knob may proceed.
+export function selfTestGuard(label, knob) {
+  const ci = process.env.CI;
+  if (ci !== undefined && ci !== "" && ci !== "false") {
+    console.log(
+      `${label}: REFUSED — ${knob} is a local self-test knob and CI is set; ` +
+        "a Go-substituted run must never stand as TS evidence.",
+    );
+    return 2;
+  }
+  return null;
+}
+
+// An unknown server kind is a configuration error, never a silent
+// fall back to node: a typo'd knob would otherwise run a different
+// server than the operator asked for and report it as that run.
+// Returns the exit code to return, or null when the kind is valid.
+export function kindGuard(label, knob, kind, allowed) {
+  if (!allowed.includes(kind)) {
+    console.log(
+      `${label}: REFUSED — ${knob} must be ${allowed.join("|")}, got ${kind}.`,
+    );
+    return 2;
+  }
+  return null;
+}
+
 export async function freePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -385,6 +418,9 @@ export async function startSeededServer({
     LOCAL_BUCKET_BASE_PATH: seeded.bucketDir,
     ...extraEnv,
   });
+  if (kind !== "go" && kind !== "bun" && kind !== "node") {
+    throw new Error(`unknown seeded server kind: ${kind}`);
+  }
   const command =
     kind === "go"
       ? [goBin, []]

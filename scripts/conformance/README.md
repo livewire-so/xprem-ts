@@ -50,9 +50,13 @@ Postgres + the seed tool.
 - Harness self-validation knobs substitute the Go oracle for the TS
   side (judge Go-vs-Go precedent): `CONFORMANCE_MIXED_TS_KIND=go`
   (`mixed.mjs`), `CONFORMANCE_READY_KIND=go` (`runtime.mjs --expect
-  ready`), `eoas-e2e.mjs --runtime go`. CI never sets them; each
-  labels its output SELF-TEST and a pass is harness evidence only,
-  never TS or mixed-operation evidence.
+  ready`), `eoas-e2e.mjs --runtime go`. Each labels its output
+  SELF-TEST and a pass is harness evidence only, never TS or
+  mixed-operation evidence. The knobs are local-only: with `CI`
+  set the harness refuses (exit 2) rather than letting a
+  Go-substituted run stand as a green CI check, and an unknown
+  kind value is refused the same way instead of silently falling
+  back to node.
 
 ## Hosted gates still needing accounts/credentials
 

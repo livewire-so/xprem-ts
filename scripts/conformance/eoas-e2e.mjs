@@ -47,11 +47,13 @@ import {
   execFileP,
   fetchManifest,
   SEEDED_IOS_UPDATE_UUID,
+  kindGuard,
   makeWorkDir,
   notRun,
   parseArgs,
   removeWorkDir,
   repoRoot,
+  selfTestGuard,
   startSeededServer,
 } from "./lib.mjs";
 
@@ -194,6 +196,18 @@ async function eoasChecks(checker, base, workDir) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.runtime !== undefined) {
+    const badKind = kindGuard("eoas-e2e", "--runtime", args.runtime, [
+      "node",
+      "bun",
+      "go",
+    ]);
+    if (badKind !== null) return badKind;
+  }
+  if (args.runtime === "go") {
+    const refused = selfTestGuard("eoas-e2e", "--runtime go");
+    if (refused !== null) return refused;
+  }
   const workDir = makeWorkDir("eoas");
   const checker = new Checker("eoas-e2e");
   let server = null;
@@ -214,7 +228,7 @@ async function main() {
         console.log("eoas-e2e: SELF-TEST MODE — Go oracle substituted for TS; not TS evidence");
       }
       server = await startSeededServer({
-        kind: args.runtime === "bun" || args.runtime === "go" ? args.runtime : "node",
+        kind: args.runtime ?? "node",
         goBin: process.env.CONFORMANCE_GO_BIN,
         seeded,
         workDir,

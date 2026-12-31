@@ -70,9 +70,9 @@ is D-18; bounded-memory hashing on edge is D-9.
 |---|---|---|---|---|---|
 | Entry point | `cmd/api/main.ts` (node:http adapter) | `cmd/api/bun.ts` (`Bun.serve`) | `cmd/api/workers.ts` (fetch + scheduled) | `cmd/api/vercel.ts` (Node function, fetch form) | `cmd/api/supabase-edge.ts` (`Deno.serve`) |
 | Postgres driver | `platform/node/` implementation of the repository executor interface; driver per D-4 | `platform/bun/`; driver per D-4 | `platform/workers/` via Hyperdrive/connect; driver per D-4 | `platform/vercel/`; driver per D-4 | `platform/supabase-edge/` via Supavisor pooler; driver per D-4 |
-| Object storage | local filesystem + S3/GCS/Azure clients behind the object-store interface | same interface; local filesystem allowed | R2 binding or S3-compatible client; no filesystem persistence | S3/GCS/Azure clients; no filesystem persistence | S3-compatible client; no filesystem persistence |
-| Cache | in-memory local cache; Redis implementation where configured (D-18) | same | runtime-appropriate implementation behind the cache interface (D-18) | same | same |
-| Cron / jobs host | in-process scheduler in the entry composition | in-process scheduler | cron triggers -> `scheduled` handler | platform cron -> HTTP invocation | pg_cron / scheduled invocation |
+| Object storage | local filesystem + S3/GCS/Azure clients behind the object-store interface | same interface; local filesystem allowed | S3-compatible client only (no R2 binding is read); no filesystem persistence | S3/GCS/Azure clients; no filesystem persistence | S3-compatible client; no filesystem persistence |
+| Cache | in-memory local cache; Redis implementation where configured (D-18) | same | local only (D-18) | Redis or local (D-18) | local only (D-18) |
+| Cron / jobs host | in-process scheduler in the entry composition | in-process scheduler | cron triggers -> `scheduled` handler, waits for started jobs | platform cron -> HTTP invocation, `CRON_SECRET` required (fail-closed), waits for started jobs | unwired: `scheduledHandler` exists but no hosted scheduler can invoke it; jobs enqueue, do not execute |
 | Clock / RNG / ID | `systemClock` (`internal/types/clock.ts`) injected by entry | same | same | same | same |
 | Secrets / key storage | env, files, DB-sealed, cloud secret managers behind the key-store interface | same | bindings/secrets + DB-sealed | env + DB-sealed | env + DB-sealed |
 | Filesystem features | local object store, key files, dashboard assets | same | routed through object storage or unavailable per compatibility table | same | same |

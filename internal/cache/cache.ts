@@ -29,6 +29,11 @@ export interface Cache {
   sadd(key: string, members: string[], ttl: number | null): Promise<void>;
   scard(key: string): Promise<bigint>;
   incr(key: string, ttl: number): Promise<bigint>;
+  // close releases backend resources (Redis connections) at
+  // composition cleanup. Optional so test fakes and wrappers that
+  // own nothing need not implement it; the real local and Redis
+  // caches do. Not a Go surface: Go's process exit owns this.
+  close?: () => Promise<void>;
 }
 
 // normalizeTtlSeconds is the Go int conversion at the Cache boundary: a

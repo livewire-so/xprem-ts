@@ -209,6 +209,30 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// apiKeyProbeAllows interprets the getApiKeyAccess rows for the
+// F-1 community policy: the LEFT JOIN yields one row per branch
+// rule, or a single NULL-pattern row when the key has none. The
+// key is allowed only when at least one row exists (zero rows is
+// an unknown or revoked key) and every row proves no restriction:
+// allowed_ips unset/empty and no branch-rule pattern. Any
+// restriction row refuses the whole key, because this build
+// cannot enforce restrictions.
+export function apiKeyProbeAllows(
+  rows: ReadonlyArray<{
+    allowedIps: ReadonlyArray<string | null> | null;
+    pattern: string | null;
+  }>,
+): boolean {
+  if (rows.length === 0) {
+    return false;
+  }
+  return rows.every(
+    (row) =>
+      (row.allowedIps === null || row.allowedIps.length === 0) &&
+      row.pattern === null,
+  );
+}
+
 // composeApp runs the full Go sequence after the config phase:
 // seams, cache (real Redis connection when configured), bucket
 // migrations under their lock, database/stateless dependencies,
@@ -306,6 +330,11 @@ async function compose(
   if (cache === null) {
     throw new PortError("cache construction failed; refusing to boot");
   }
+  // Acquired first, released last (cleanups run in reverse): Redis
+  // connections close after jobs and the engine have drained.
+  addCleanup(async () => {
+    await cache.close?.();
+  });
 
   // --- Bucket + migrations (Go main, before InitDependencies) ---
   if (getEnv("STORAGE_MODE") === "local" && deps.localFs === undefined) {
@@ -453,14 +482,7 @@ async function compose(
             scope.signal,
             req.apiKeyId,
           );
-          if (rows.length === 0) {
-            return false;
-          }
-          return rows.every(
-            (row) =>
-              (row.allowedIps === null || row.allowedIps.length === 0) &&
-              row.pattern === null,
-          );
+          return apiKeyProbeAllows(rows);
         },
       ),
       // No appVisibility/visibleApps seam in DB mode: the RBAC stub
@@ -608,8 +630,12 @@ async function compose(
       jobsClient === null
         ? undefined
         : async () => {
+            // External runner: the platform invocation is what keeps
+            // the isolate alive, so the cycle must not resolve until
+            // the jobs it started have finished (H-1).
             await (jobsClient as JobsClient).pollOnce(
               new AbortController().signal,
+              { waitForJobs: true },
             );
           },
   };

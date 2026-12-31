@@ -52,10 +52,35 @@ CPU/connection-sensitive gates.
 
 Common preconditions: gate 1 (composition root) closed; migrations
 applied once from CI/Node as the single release job before first
-traffic (D-5) — edge entry points never run migrations;
+traffic (D-5) — edge entry points never run schema migrations;
 `JWT_SECRET` set; storage mode + bucket params valid (config refuses
 boot otherwise); signing keys provisioned per chosen key-storage
 mode; `BASE_URL` is the public origin.
+
+Bucket migrations are the exception to "edge never migrates":
+composition init runs them on every runtime, under a cache lock
+that is only as shared as the cache. On local-cache runtimes
+(Workers, Supabase Edge, any `CACHE_MODE=local` deployment) that
+lock is process/isolate-local and does not exclude other
+isolates. The release job must therefore also apply bucket
+migrations first — boot one Node/Bun instance (or one instance
+against shared Redis) against the target bucket and let it reach
+`/ready` — before edge traffic or scale-out. After that,
+composition init finds nothing pending. Racing first boot of
+multiple local-cache isolates against an unmigrated bucket is
+unsupported (freeze D-5 correction, PR #27 review).
+
+Edge composition failure is permanent per isolate/instance: if
+composition rejects (bad config, unreachable database, storage
+refusal), `/hc` keeps answering 200, `/ready` stays 503 with the
+boot body, the cause is logged once, and nothing retries —
+fixing the cause requires a new isolate/instance (redeploy or
+platform recycle), not waiting. Alert on `/ready` 503 persisting
+past the platform's normal cold-start window and read the single
+composition-failure log line; a health check on `/hc` alone will
+report a never-ready deployment as healthy. Node/Bun instead exit
+like Go's `log.Fatalf`, so the supervisor's restart policy is the
+retry there.
 
 Common smoke sequence (record status/body/timing each step):
 `/hc` 200 → `/ready` 200 → publish via unmodified eoas → manifest
@@ -68,9 +93,12 @@ refused. Then the conformance subset for that runtime.
 1. Create Hyperdrive config → Postgres **direct** connection
    (baseline per PLAN §4.4; query cache disabled initially so
    rollout/rollback/key-revocation reads are never stale).
-2. `wrangler.toml` from example: Hyperdrive binding, R2 binding,
-   cron trigger for periodic jobs, secrets via `wrangler secret`
-   (never `[vars]` for secrets).
+2. `wrangler.toml` from example: Hyperdrive binding,
+   `compatibility_flags = ["nodejs_compat"]` (required — the pg
+   driver factory is imported on every runtime), cron trigger for
+   periodic jobs, secrets via `wrangler secret` (never `[vars]`
+   for secrets). No R2 bucket binding: object storage is the
+   S3-compatible API with secret credentials, R2 included.
 3. Verify: pool max 1 + named statements behavior under churn;
    session-scoped features (advisory lock, LISTEN/NOTIFY) are not
    assumed through Hyperdrive — periodic single-fire rests on the
@@ -85,12 +113,21 @@ refused. Then the conformance subset for that runtime.
 1. Node runtime functions (not Edge runtime) per compatibility
    table; env vars in project settings; pooler connection string
    (transaction mode), pool max 1.
-2. Cron: platform cron → HTTP invocation with shared secret;
-   verify duplicate invocation does not double-fire periodic jobs.
+2. Cron: platform cron → HTTP invocation; `CRON_SECRET` must be
+   set in project settings or the cron path refuses every
+   invocation (401, fail-closed — the `x-vercel-cron` header
+   alone authenticates nothing). Verify duplicate invocation
+   does not double-fire periodic jobs, and that a hand-sent
+   `x-vercel-cron` request without the bearer token is refused.
 3. Verify: function duration/body-size limits on publish upload
    path; cold-start readiness semantics (`/ready` without a boot
    phase — record behavior); `x-forwarded-for` trusted only because
-   the platform overwrites it.
+   the platform overwrites it. `waitUntil` is not wired on this
+   runtime (platform exposes it only via `@vercel/functions`,
+   not a dependency here): supervised background work is
+   best-effort after the response; the cron cycle awaits its
+   jobs before responding, so job execution does not depend on
+   it.
 
 ### Supabase Edge + Supavisor
 
@@ -102,8 +139,13 @@ refused. Then the conformance subset for that runtime.
    deno-postgres pinned (`jsr:@db/postgres@0.19.5`).
 3. Verify: prepared statements under transaction pooling,
    timestamptz precision round-trip (open gate from `stage5.md`),
-   pg_cron or scheduled invocation for periodic jobs + single-fire
-   race, function CPU/wall limits on signing + hashing paths.
+   function CPU/wall limits on signing + hashing paths.
+   Periodic jobs do not execute on this runtime today: pg_cron
+   cannot invoke `scheduledHandler` (it reaches only SQL or an
+   HTTP call to the fetch URL, which is not dispatched as cron),
+   so enqueue works and execution waits for an authenticated
+   cron dispatch design. Supervised background work rides
+   `EdgeRuntime.waitUntil`.
 
 ### Node / Bun self-host
 

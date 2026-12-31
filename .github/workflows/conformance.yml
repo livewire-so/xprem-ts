@@ -45,9 +45,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      # Boot entries import no npm dependencies; the suite is
-      # stdlib-only. Workers/Deno CLIs are pinned inside the adapter
-      # and fetched via npx.
+      # The composition root imports the pg driver factory on every
+      # runtime (platform/postgres/pg-executor.ts), so boot needs the
+      # pinned dependencies installed even though the edge entries
+      # never reach a database locally. Workers/Deno CLIs are pinned
+      # inside the adapter and fetched via npx.
+      - name: Install pinned dependencies (pg runtime)
+        run: npm ci --ignore-scripts
       - name: Boot conformance (${{ matrix.runtime }})
         run: node scripts/conformance/runtime.mjs --runtime ${{ matrix.runtime }} --expect boot
 
@@ -64,6 +68,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - name: Install pinned dependencies
+        run: npm ci --ignore-scripts
       - name: Bounded-memory streaming proof (Node)
         run: node scripts/conformance/streaming.ts --mib 64
       - name: Bounded-memory streaming proof (Bun)

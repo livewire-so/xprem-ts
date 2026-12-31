@@ -54,11 +54,14 @@ function setup(): void {
 
 test("multipart body is Go-shaped with sorted headers", () => {
   setup();
+  // The exact header set putRawResponse builds, spelled as Go
+  // spells its map keys.
   const { boundary, body } = createMultipartResponse(
     [
-      ["Content-Type", "application/json"],
       ["Content-Disposition", 'form-data; name="manifest"'],
-      ["Content-Type", "application/json; charset=utf-8"],
+      ["Content-Type", "application/json"],
+      ["content-type", "application/json; charset=utf-8"],
+      ["expo-signature", 'sig="x", keyid="main"'],
     ],
     utf8Bytes('{"id":"x"}'),
   );
@@ -69,7 +72,8 @@ test("multipart body is Go-shaped with sorted headers", () => {
     "--" + boundary + "\r\n" +
       'Content-Disposition: form-data; name="manifest"\r\n' +
       "Content-Type: application/json\r\n" +
-      "Content-Type: application/json; charset=utf-8\r\n" +
+      "content-type: application/json; charset=utf-8\r\n" +
+      'expo-signature: sig="x", keyid="main"\r\n' +
       "\r\n" +
       '{"id":"x"}' +
       "\r\n--" + boundary + "--\r\n",
@@ -132,7 +136,7 @@ async function protocolService(app: AppConfig): Promise<ExpoProtocolService> {
   );
 }
 
-test("signed manifest response carries Expo-Signature over exact bytes", async () => {
+test("signed manifest response carries expo-signature over exact bytes", async () => {
   setup();
   const [publicKey, privateKey] = await generateRSAKeyPair();
   const app = new AppConfig({
@@ -158,8 +162,17 @@ test("signed manifest response carries Expo-Signature over exact bytes", async (
   );
   assert.equal(response.status, 200);
   const body = new TextDecoder().decode(await response.arrayBuffer());
-  // Go's multipart writer canonicalizes the part header key.
-  assert.match(body, /Expo-Signature: sig="[A-Za-z0-9+/=]+", keyid="main"/);
+  // Go's multipart writer writes the part header key exactly as
+  // spelled in the header map: lowercase expo-signature.
+  assert.match(body, /expo-signature: sig="[A-Za-z0-9+/=]+", keyid="main"/);
+  assert.ok(
+    body.includes(
+      "Content-Disposition: form-data; name=\"manifest\"\r\n" +
+        "Content-Type: application/json\r\n" +
+        "content-type: application/json; charset=utf-8\r\n" +
+        "expo-signature: sig=\"",
+    ),
+  );
   assert.ok(body.includes('{"id":"manifest-1"}'));
   // Same bytes, same signature (cache or recompute).
   const again = await service.putResponse(
@@ -227,25 +240,36 @@ test("signing failure is 500, never unsigned fallback", async () => {
   assert.ok(!(await response.text()).toLowerCase().includes("expo-signature"));
 });
 
-test("multipart canonicalizes header keys like Go textproto", () => {
+test("multipart preserves header key spelling, sorted by raw key", () => {
   setup();
+  // Go mime/multipart CreatePart writes map keys verbatim: no
+  // canonicalization, byte-order sort of the keys as spelled.
   const { body } = createMultipartResponse(
     [
       ["expo-signature", 'sig="x"'],
       ["X-CUSTOM-header", "v"],
       ["content-type", "application/json"],
+      ["Content-Type", "application/json"],
+      ["Content-Type", "application/json; charset=utf-8"],
     ],
     utf8Bytes("{}"),
   );
   const text = new TextDecoder().decode(body);
-  assert.ok(text.includes('Expo-Signature: sig="x"\r\n'));
-  assert.ok(text.includes("X-Custom-Header: v\r\n"));
-  assert.ok(text.includes("Content-Type: application/json\r\n"));
-  // Sorted by canonical key.
-  assert.ok(
-    text.indexOf("Content-Type") < text.indexOf("Expo-Signature") &&
-      text.indexOf("Expo-Signature") < text.indexOf("X-Custom-Header"),
-  );
+  assert.ok(text.includes('expo-signature: sig="x"\r\n'));
+  assert.ok(text.includes("X-CUSTOM-header: v\r\n"));
+  assert.ok(text.includes("content-type: application/json\r\n"));
+  assert.ok(!text.includes("Expo-Signature"));
+  // Byte order: capitalized keys first, then lowercase; repeated
+  // keys keep insertion order (stable sort).
+  const order = [
+    "Content-Type: application/json\r\n",
+    "Content-Type: application/json; charset=utf-8\r\n",
+    "X-CUSTOM-header: v\r\n",
+    "content-type: application/json\r\n",
+    'expo-signature: sig="x"\r\n',
+  ].map((line) => text.indexOf(line));
+  assert.ok(order.every((index) => index >= 0));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
 test("manifest-filters branch is structured-string escaped", async () => {

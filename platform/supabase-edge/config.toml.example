@@ -17,4 +17,14 @@ entrypoint = "../../cmd/api/supabase-edge.ts"
 # deno.json). Session-scoped features (advisory lock,
 # LISTEN/NOTIFY, prepared statements) must not be assumed;
 # periodic single-fire rests on the river_job unique index.
-# Periodic jobs: pg_cron or scheduled invocation of the function.
+#
+# Periodic jobs are NOT wired by this config: pg_cron can only
+# make an HTTP call (pg_net) or run SQL, and an HTTP call to this
+# function's fetch URL does not reach scheduledHandler — the
+# entry point deliberately does not dispatch cron from HTTP,
+# because no standard header distinguishes a scheduler call from
+# user traffic (cmd/api/supabase-edge.ts). Until a scheduler that
+# can invoke scheduledHandler exists (or an authenticated cron
+# dispatch is designed and reviewed), periodic jobs do not run on
+# this runtime: enqueue works, execution does not. Do not add a
+# pg_cron HTTP job expecting it to drive the queue.

@@ -18,7 +18,10 @@
 // header distinguishing a pg_cron HTTP call from user traffic, so
 // HTTP cron to the fetch URL is not dispatched; the scheduler must
 // invoke scheduledHandler (recorded in the stage-6 composition
-// amendment).
+// amendment), and no hosted scheduler can do that today, so
+// periodic execution is unwired on this runtime (see
+// platform/supabase-edge/config.toml.example). Supervised
+// background work rides EdgeRuntime.waitUntil when present.
 
 import { systemClock } from "../../internal/types/clock.ts";
 import { createSupabaseEdgePostgresDriverFactory } from "../../platform/supabase-edge/postgres.ts";
@@ -43,6 +46,14 @@ declare const Deno:
       ): unknown;
       env: { get(key: string): string | undefined };
     }
+  | undefined;
+
+// Supabase Edge Functions expose EdgeRuntime.waitUntil for work
+// that must outlive the response (the Workers ctx.waitUntil
+// analogue). It is absent under plain Deno (local conformance),
+// where the process outlives the request anyway.
+declare const EdgeRuntime:
+  | { waitUntil(promise: Promise<unknown>): void }
   | undefined;
 
 let app: App | null = null;
@@ -88,6 +99,10 @@ export const fetchHandler = (
           ? `[${peer.hostname}]:${peer.port}`
           : `${peer.hostname}:${peer.port}`,
     httpVersion: null,
+    waitUntil:
+      typeof EdgeRuntime !== "undefined"
+        ? (promise) => EdgeRuntime.waitUntil(promise)
+        : null,
   };
   return ensureApp().fetch(request, context);
 };

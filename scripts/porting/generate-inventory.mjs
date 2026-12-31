@@ -103,6 +103,7 @@ const TS_ONLY = [
   "cmd/api/bun.ts",
   "cmd/api/supabase-edge.ts",
   "cmd/api/vercel.ts",
+  "cmd/api/vercel.test.ts",
   "cmd/api/workers.ts",
   "platform/README.md",
   // D-21 marshal generator and generated pairs (stage-5 T1).
@@ -193,6 +194,9 @@ function tsOnlyNotes(path) {
   }
   if (path === "internal/types/clock.ts") {
     return "stage-4 injected clock contract (PORTING.md section 8); no upstream file counterpart";
+  }
+  if (path === "cmd/api/vercel.test.ts") {
+    return "stage-6 PR #27 review round: Vercel cron fail-closed without CRON_SECRET, constant-time bearer comparison";
   }
   if (path.startsWith("cmd/api/")) {
     return "stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts";
