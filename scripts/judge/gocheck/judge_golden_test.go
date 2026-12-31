@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"xprem/internal/crypto"
+	xcrypto "xprem/internal/crypto"
 	"xprem/internal/rollout"
 )
 
@@ -246,7 +246,7 @@ func TestSigningGoldenAgainstGoOriginal(t *testing.T) {
 				"pkcs1": key.PrivatePKCS1PEM,
 				"pkcs8": key.PrivatePKCS8PEM,
 			} {
-				got, err := crypto.SignRSASHA256(data, pemText)
+				got, err := xcrypto.SignRSASHA256(data, pemText)
 				if err != nil {
 					t.Errorf("%s/%s/%s: SignRSASHA256: %v", b.ID, key.KeyID, name, err)
 					continue
