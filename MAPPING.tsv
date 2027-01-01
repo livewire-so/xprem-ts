@@ -455,6 +455,7 @@ docker-compose.yml	docker-compose.yml	ported	mit	D0		6c8db842db761fffe1c75524762
 	docs/porting/stage10-residual-audit.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
 	docs/porting/stage10-review-residuals.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
 	docs/porting/stage10-ui-e2e.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
+	docs/porting/stage11-review-fixes.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
 	docs/porting/stage2.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
 	docs/porting/stage3-pilot-selection.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
 	docs/porting/stage3.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting stage report/ledger; no upstream counterpart
@@ -1255,17 +1256,22 @@ prometheus.yml	prometheus.yml	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b5
 	scripts/judge/fixtures/go-json.json	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/fixtures/rollout.json	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/fixtures/signing.json	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
+	scripts/judge/fuzz.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/generate-fixtures.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/gocheck/judge_golden_test.go	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/lib/fixture-integrity.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
+	scripts/judge/lib/fuzz.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/lib/golden.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/lib/mutations.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
+	scripts/judge/lib/ported.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/lib/reference.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
+	scripts/judge/lib/source-mutations.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/live.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/livekit/livekit.go	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/livekit/livekit_test.go	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/run.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/seed/main.go	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
+	scripts/judge/source-mutations.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/judge/stateful/stateful_test.go	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	judge toolkit (black-box/stateful/live verification); no upstream counterpart
 	scripts/porting/async-inventory.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 async-inventory lint gate
 	scripts/porting/check-async-inventory.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 async-inventory lint gate
