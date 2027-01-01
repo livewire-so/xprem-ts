@@ -24,6 +24,7 @@ import {
   nextPaginationToken,
   objectStoreClock,
   objectStoreDeps,
+  requireListedKeysWithinPrefix,
   requirePrefix,
   type BucketFile,
   type Store,
@@ -274,6 +275,7 @@ export class S3Store implements Store {
     requirePrefix(prefix);
     const client = this.client();
     const keys = await this.list(ctx, prefix);
+    requireListedKeysWithinPrefix(keys ?? [], prefix);
     await deleteS3Objects(ctx, client, this.bucket, keys ?? []);
   }
 

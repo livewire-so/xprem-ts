@@ -340,10 +340,15 @@ function rolloutService(repo: RolloutRepository | null): RolloutService {
       },
     },
   );
+  const updateRepo = {
+    getUpdate: async () =>
+      new Update({ appId: "app", branch: "main", updateId: "41" }),
+    getUpdateType: async () => "normal",
+  };
   return new RolloutService(
     repo,
     never as never,
-    never as never,
+    updateRepo as never,
     never as never,
   );
 }
@@ -445,6 +450,39 @@ test("rollout: revert claim failure does not republish", async () => {
     (err: unknown) =>
       err instanceof RolloutRequestError && err.status === 409,
   );
+});
+
+test("rollout: revert preflight refuses before clearing when control is gone", async () => {
+  const repo = new FakeRolloutRepo();
+  repo.active = [
+    new RolloutUpdate({
+      updateId: "42",
+      platform: "ios",
+      percentage: 5n,
+      controlUpdateId: "41",
+    }),
+  ];
+  const never = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("unexpected dependency call");
+      },
+    },
+  );
+  const service = new RolloutService(
+    repo,
+    never as never,
+    { getUpdate: async () => null } as never,
+    never as never,
+  );
+  await assert.rejects(
+    service.revertUpdateRollout(backgroundContext(), "app", "main", "1.0", null),
+    /control update 41 not found for rollout revert/,
+  );
+  // The percentage restriction stays in place: the broken update
+  // is not promoted to every device by a failed revert.
+  assert.equal(repo.cleared, 0);
 });
 
 test("update asset mapping shape sanity", () => {

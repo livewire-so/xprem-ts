@@ -1059,9 +1059,19 @@ test("SFV dictionary matches httpsfv v1.1.2 acceptance", () => {
   // Dates are integer seconds.
   assert.notEqual(parseSfvDictionary("keyid=@1234567890"), null);
   assert.equal(parseSfvDictionary("keyid=@1234567890.5"), null);
-  // Display strings: raw backslash refused, lowercase hex only,
-  // decoded bytes must be valid UTF-8.
-  assert.equal(parseSfvDictionary('keyid=%"a\\b"'), null);
+  // Display strings: raw backslash is an ordinary character
+  // (RFC 9651, httpsfv accepts), lowercase hex only, decoded
+  // bytes must be valid UTF-8.
+  assert.notEqual(parseSfvDictionary('keyid=%"a\\b"'), null);
+  // A valid display-string sibling must not force the original
+  // key: Go honors the requested keyid here.
+  assert.equal(
+    requestedSigningKey(['keyid="custom", other=%"a\\b"']),
+    "custom",
+  );
+  // Leading HTAB: httpsfv discards leading spaces only.
+  assert.equal(parseSfvDictionary('\tother, keyid="custom"'), null);
+  assert.equal(requestedSigningKey(['\tkeyid="custom"']), "main");
   assert.notEqual(parseSfvDictionary('keyid=%"a%5cb"'), null);
   assert.equal(parseSfvDictionary('keyid=%"a%5Cb"'), null);
   assert.equal(parseSfvDictionary('keyid=%"a%ff"'), null);
@@ -1073,6 +1083,34 @@ test("SFV dictionary matches httpsfv v1.1.2 acceptance", () => {
     "main",
   );
   assert.equal(requestedSigningKey(['keyid="custom"']), "custom");
+  // Malformed sibling members of every item category fail the
+  // whole dictionary (httpsfv parity): the custom keyid is never
+  // trusted on a partially-parsed header.
+  for (const sibling of [
+    "other;bad=",
+    "other=(a,b)",
+    "other=:YQ:",
+    "other=@1.5",
+    'other=%"%ff"',
+    "other=1234567890123.1",
+    "other=1234567890123456",
+    "other=a@b",
+    'other="unterminated',
+    "other=?2",
+  ]) {
+    assert.equal(
+      requestedSigningKey([`keyid="custom", ${sibling}`]),
+      "main",
+      sibling,
+    );
+  }
+  // Duplicate keyid keeps the last value, as httpsfv does; a
+  // trailing non-string keyid falls back to the original key.
+  assert.equal(
+    requestedSigningKey(['keyid="first", keyid="second"']),
+    "second",
+  );
+  assert.equal(requestedSigningKey(['keyid="first", keyid=token']), "main");
 });
 
 test("redirectResponse matches Go http.Redirect", async () => {

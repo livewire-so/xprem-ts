@@ -396,7 +396,9 @@ export function communityApiKeyAccessPolicy(
           { causes: [errCliAccessDenied, err] },
         );
       }
-      if (!unrestricted) {
+      // Strictly true: a truthy non-boolean from a miswired probe
+      // must refuse, never allow.
+      if (unrestricted !== true) {
         throw new PortError(
           "access denied: this API key carries access restrictions this deployment cannot enforce",
           { causes: [errCliAccessDenied] },

@@ -32,6 +32,7 @@ import {
   nextPaginationToken,
   objectStoreClock,
   objectStoreDeps,
+  requireListedKeysWithinPrefix,
   requirePrefix,
   type BucketFile,
   type Store,
@@ -410,6 +411,7 @@ export class AzureStore implements Store {
   async deletePrefix(ctx: AbortSignal, prefix: string): Promise<void> {
     requirePrefix(prefix);
     const keys = (await this.list(ctx, prefix)) ?? [];
+    requireListedKeysWithinPrefix(keys, prefix);
     await deleteKeysWithLimit(ctx, keys, (derived, key) =>
       this.delete(derived, key),
     );

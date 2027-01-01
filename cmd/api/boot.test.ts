@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { test } from "node:test";
 import { createApp, UNKNOWN_REQUEST_CONTEXT } from "./boot.ts";
 import type { CompositionRoot, RequestContext } from "./boot.ts";
@@ -198,6 +199,72 @@ test("node entry: IPv6 bind address serves probes", async () => {
     // environment's, not the adapter's; the URL-construction path is
     // covered by the bracketed host in toRequest.
     if ((err as NodeJS.ErrnoException).code !== "EADDRNOTAVAIL") throw err;
+  } finally {
+    await started.close();
+  }
+});
+
+test("node entry: duplicate header lines keep Go Get/Values semantics", async () => {
+  const started = startServer({
+    env: { port: "0", bindAddress: "127.0.0.1", preDotenvEnv: {} },
+    init: async () => ({
+      handler: async (req: Request) =>
+        new Response(
+          JSON.stringify({
+            clientId: req.headers.get("eas-client-id"),
+            useCliAuth: req.headers.get("use-cli-auth"),
+            expectSignature: req.headers.get("expo-expect-signature"),
+            forwardedFor: req.headers.get("x-forwarded-for"),
+            authorization: req.headers.get("authorization"),
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+      cleanup: async () => undefined,
+    }),
+    drainDeadlineMs: 200,
+  });
+  try {
+    await new Promise<void>((resolve) =>
+      started.server.once("listening", resolve),
+    );
+    const address = started.server.address();
+    assert.ok(address !== null && typeof address === "object");
+    const raw = await new Promise<string>((resolve, reject) => {
+      const socket = connect(address.port, "127.0.0.1", () => {
+        socket.write(
+          "GET /manifest HTTP/1.0\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            "EAS-Client-ID: device-a\r\n" +
+            "EAS-Client-ID: device-b\r\n" +
+            "Use-Cli-Auth: true\r\n" +
+            "Use-Cli-Auth: false\r\n" +
+            'expo-expect-signature: sig, keyid="first"\r\n' +
+            'expo-expect-signature: keyid="second"\r\n' +
+            "X-Forwarded-For: 198.51.100.1\r\n" +
+            "X-Forwarded-For: 203.0.113.9\r\n" +
+            "Authorization: Bearer first\r\n" +
+            "Authorization: Bearer second\r\n" +
+            "Connection: close\r\n\r\n",
+        );
+      });
+      let data = "";
+      socket.on("data", (chunk) => (data += chunk));
+      socket.on("end", () => resolve(data));
+      socket.on("error", reject);
+    });
+    const body = raw.slice(raw.indexOf("\r\n\r\n") + 4);
+    const seen = JSON.parse(body) as Record<string, string | null>;
+    // Go Header.Get: first line only, never the ", "-folded form.
+    assert.equal(seen.clientId, "device-a");
+    assert.equal(seen.useCliAuth, "true");
+    assert.equal(seen.authorization, "Bearer first");
+    // Go Header.Values joined: both dictionary lines survive.
+    assert.equal(
+      seen.expectSignature,
+      'sig, keyid="first", keyid="second"',
+    );
+    // The forwarding chain is the whole list.
+    assert.equal(seen.forwardedFor, "198.51.100.1, 203.0.113.9");
   } finally {
     await started.close();
   }

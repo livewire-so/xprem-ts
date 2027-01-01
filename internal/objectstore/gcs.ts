@@ -28,6 +28,7 @@ import {
   nextPaginationToken,
   objectStoreClock,
   objectStoreDeps,
+  requireListedKeysWithinPrefix,
   requirePrefix,
   type BucketFile,
   type Store,
@@ -102,8 +103,24 @@ export class GcsStore implements Store {
       throw err;
     }
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    // Cancellation must reach a stalled source: without it, put()
+    // waits on reader.read() forever, the resumable session is
+    // never aborted, and the partial upload stays outstanding.
+    // Cancelling the reader resolves the pending read as done;
+    // the aborted check below then routes to writer.abort().
+    const cancelOnAbort = (): void => {
+      void reader?.cancel().catch(() => undefined);
+    };
+    if (ctx.aborted) {
+      cancelOnAbort();
+    } else {
+      ctx.addEventListener("abort", cancelOnAbort, { once: true });
+    }
     try {
       reader = body.getReader();
+      if (ctx.aborted) {
+        cancelOnAbort();
+      }
       for (;;) {
         const { done, value } = await reader.read();
         if (done) {
@@ -111,6 +128,7 @@ export class GcsStore implements Store {
         }
         await writer.write(value);
       }
+      ctx.throwIfAborted();
     } catch (err) {
       // Abort, never close: closing would commit the partial
       // object. The body reader is cancelled so its producer
@@ -122,6 +140,8 @@ export class GcsStore implements Store {
       }
       await writer.abort().catch(() => undefined);
       throw err;
+    } finally {
+      ctx.removeEventListener("abort", cancelOnAbort);
     }
     await writer.close();
   }
@@ -144,6 +164,7 @@ export class GcsStore implements Store {
   async deletePrefix(ctx: AbortSignal, prefix: string): Promise<void> {
     requirePrefix(prefix);
     const keys = (await this.list(ctx, prefix)) ?? [];
+    requireListedKeysWithinPrefix(keys, prefix);
     await deleteKeysWithLimit(ctx, keys, (derived, key) =>
       this.delete(derived, key),
     );

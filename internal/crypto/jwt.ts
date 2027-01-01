@@ -279,9 +279,12 @@ function decodeJsonObjectSegment(
 // with int64(value), truncating fractional seconds toward zero.
 // A magnitude beyond int64 converts to the minimum int64 on the
 // Go platforms this port is judged against, so an exp of 1e30 is
-// far in the past (expired), never a far-future token, and an nbf
-// of 1e30 is already satisfied. Present-but-not-a-number (including
-// null) is ErrInvalidType; absent is null here.
+// far in the past (expired), never a far-future token. For nbf the
+// same wrap would read as already satisfied, silently dropping
+// the not-before constraint, so an out-of-range nbf is refused as
+// invalid instead (recorded divergence from Go, fail-closed).
+// Present-but-not-a-number (including null) is ErrInvalidType;
+// absent is null here.
 function numericDateSeconds(
   claims: JwtClaims,
   name: string,
@@ -293,6 +296,9 @@ function numericDateSeconds(
   }
   const truncated = Math.trunc(value);
   if (truncated >= 2 ** 63 || truncated < -(2 ** 63)) {
+    if (name === "nbf") {
+      throw jwtError(`${name} is invalid`, errInvalidType);
+    }
     return -(2n ** 63n);
   }
   return BigInt(truncated);

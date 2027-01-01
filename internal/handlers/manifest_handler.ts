@@ -397,7 +397,10 @@ export function parseSfvDictionary(
   const skipOws = (): void => {
     while (value[pos] === " " || value[pos] === "\t") pos++;
   };
-  skipOws();
+  // httpsfv discards leading spaces only (scanWhileSp): a leading
+  // HTAB is a syntax error there, so it is one here too. OWS around
+  // the member commas still admits HTAB, as in httpsfv.
+  while (value[pos] === " ") pos++;
   if (pos >= value.length) {
     return members;
   }
@@ -575,12 +578,12 @@ function parseSfvBareItem(
         end += 3;
         continue;
       }
-      // A raw backslash is refused: inside a display string it must
-      // be percent-encoded (%5c), never an escape introducer.
-      // httpsfv v1.1.2 accepts it raw, but the member is a
-      // DisplayString either way, so keyid negotiation still falls
-      // back to the original key exactly as Go does.
-      if (c === "\\") return null;
+      // A raw backslash is an ordinary display-string character
+      // (RFC 9651 section 4.2.10, and httpsfv v1.1.2 accepts it):
+      // refusing it would fail the whole dictionary when the
+      // display string is a sibling member and force keyid
+      // negotiation back to the original key where Go honors the
+      // requested one.
       const code = c.codePointAt(0) as number;
       if (code < 0x20 || code > 0x7e) return null;
       decoded.push(code);

@@ -520,6 +520,32 @@ export class RolloutService {
       runtimeVersion,
       expectedUpdateId,
     );
+    // Preflight every control update BEFORE clearing: clearing
+    // lifts the percentage restriction, so discovering a missing
+    // control afterwards would leave the rolled-out (possibly
+    // broken) update served to every device. A preflight failure
+    // leaves the rollout untouched. Recorded divergence from Go,
+    // which clears first as its concurrency claim; the claim
+    // below still guards the clear itself.
+    for (const activeRollout of activeRollouts) {
+      if (activeRollout.controlUpdateId !== null) {
+        const controlUpdate = await this.updateRepoInternal.getUpdate(
+          ctx.signal,
+          appId,
+          branchName,
+          runtimeVersion,
+          activeRollout.controlUpdateId,
+        );
+        if (controlUpdate === null) {
+          throw new PortError(
+            sprintf(
+              "control update %s not found for rollout revert",
+              activeRollout.controlUpdateId,
+            ),
+          );
+        }
+      }
+    }
     const rows = await repo.clearUpdateRollout(
       ctx.signal,
       appId,
@@ -533,10 +559,18 @@ export class RolloutService {
         messageText: "the rollout ended concurrently; reload and retry",
       });
     }
+    // Restoration runs on a bounded context detached from the
+    // caller: a client disconnect after the claim must not stop
+    // the republish half-way and leave the rolled-out update
+    // unrestricted.
+    const restoreCtx: ServiceContext = {
+      ...ctx,
+      signal: AbortSignal.timeout(60_000),
+    };
     for (let i = 0; i < activeRollouts.length; i++) {
       const activeRollout = activeRollouts[i];
       try {
-        await this.revertSingleRolloutUpdate(ctx, appId, branchName, runtimeVersion, activeRollout);
+        await this.revertSingleRolloutUpdate(restoreCtx, appId, branchName, runtimeVersion, activeRollout);
       } catch (err) {
         const remaining = activeRollouts.slice(i).map((r) => r.platform);
         throw new RolloutRequestError({

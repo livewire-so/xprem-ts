@@ -320,7 +320,7 @@ test("claims validation joins failures and exposes sentinels", async () => {
   );
 });
 
-test("NumericDate overflow and type rules match Go MapClaims", async () => {
+test("NumericDate overflow and type rules match Go MapClaims, nbf fail-closed", async () => {
   // exp beyond int64 converts to the minimum int64 in Go: expired,
   // never far-future.
   for (const exp of [1e30, 9.3e18]) {
@@ -329,12 +329,16 @@ test("NumericDate overflow and type rules match Go MapClaims", async () => {
       message: "token has invalid claims: token is expired",
     });
   }
-  // nbf beyond int64 is already satisfied.
+  // nbf beyond int64 must not wrap to already-satisfied: refused
+  // as invalid (recorded divergence from Go, fail-closed).
   const nbfHuge = await signRawToken(
     '{"alg":"HS256"}',
     `{"exp":${futureExp},"nbf":1e30}`,
   );
-  await decodeAndExtractJWTToken(secret, nbfHuge, { nowNs });
+  await assert.rejects(
+    decodeAndExtractJWTToken(secret, nbfHuge, { nowNs }),
+    /invalid type for claim: nbf is invalid/,
+  );
   // Present-but-null exp/nbf are invalid type, not missing.
   for (const claims of ['{"exp":null}', `{"exp":${futureExp},"nbf":null}`]) {
     const token = await signRawToken('{"alg":"HS256"}', claims);

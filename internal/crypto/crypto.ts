@@ -114,11 +114,43 @@ export function getBase64UrlEncoding(encodedString: string): string {
 // data is bytes, not string: Go's string carries arbitrary bytes
 // and a JS string cannot (PORTING.md section 9). Callers with text
 // UTF-8-encode explicitly (gostd utf8Bytes rejects lone surrogates).
+// Validated signing keys, bounded and keyed by the PEM fingerprint
+// (never the PEM itself). Parsing re-runs the synchronous BigInt
+// primality/CRT validation (~100 ms for a 2048-bit key), so a
+// signature-cache miss must not repeat it per request: concurrent
+// cold misses coalesce on one import, and a retired key falls out
+// by FIFO eviction. Callers still resolve the currently authorized
+// key before signing, so rotation/retirement stays effective; a
+// failed parse is never cached.
+const signingKeyCacheLimit = 8;
+const signingKeyCache = new Map<string, Promise<RsaPrivateKey>>();
+
+function validatedSigningKey(privateKeyPEM: string): Promise<RsaPrivateKey> {
+  const fingerprint = bytesToHex(sha256(utf8Bytes(privateKeyPEM)));
+  const cached = signingKeyCache.get(fingerprint);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const pending = parseRSAPrivateKeyPEM(privateKeyPEM);
+  signingKeyCache.set(fingerprint, pending);
+  pending.catch(() => {
+    if (signingKeyCache.get(fingerprint) === pending) {
+      signingKeyCache.delete(fingerprint);
+    }
+  });
+  while (signingKeyCache.size > signingKeyCacheLimit) {
+    const oldest = signingKeyCache.keys().next().value;
+    if (oldest === undefined) break;
+    signingKeyCache.delete(oldest);
+  }
+  return pending;
+}
+
 export async function signRSASHA256(
   data: Uint8Array,
   privateKeyPEM: string,
 ): Promise<string> {
-  const privateKey = await parseRSAPrivateKeyPEM(privateKeyPEM);
+  const privateKey = await validatedSigningKey(privateKeyPEM);
   let signature: ArrayBuffer;
   try {
     signature = await crypto.subtle.sign(
@@ -400,6 +432,16 @@ export async function parseRSAPrivateKeyPEM(
         causes: [innerErr],
       });
     }
+  }
+  // Go's rsa signing refuses keys below 1024 bits; WebCrypto
+  // acceptance varies by runtime, so the floor is enforced here,
+  // at parse-for-signing, covering every signing path that parses
+  // through this function. Recorded divergence: Go parses an
+  // undersized key and fails only when signing.
+  if (components.modulus.toString(2).length < 1024) {
+    throw new PortError(
+      "failed to parse private key: crypto/rsa: modulus must be at least 1024 bits",
+    );
   }
   const pkcs8Der = wrapPkcs8(derPkcs1PrivateKey(components));
   let cryptoKey: CryptoKey;

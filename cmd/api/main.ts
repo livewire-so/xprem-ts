@@ -183,12 +183,38 @@ function toRequest(
   signal: AbortSignal,
 ): Request {
   const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (Array.isArray(value)) {
-      for (const entry of value) headers.append(name, entry);
-    } else if (value !== undefined) {
+  // Duplicate header lines: req.headers has already folded or
+  // discarded repeats (joined with ", " for most names, first
+  // only for a fixed list, array for set-cookie), which changes
+  // Go Header.Get (first line) semantics for the custom headers
+  // this server reads -- a folded EAS-Client-ID buckets a device
+  // differently, a folded Use-Cli-Auth selects the wrong auth
+  // path. rawHeaders preserves every line, so first line wins,
+  // matching Go, except the two list headers whose consumers
+  // join lines themselves: expo-expect-signature (Go
+  // Header.Values joined with ", " in requestedSigningKey) and
+  // x-forwarded-for (the trusted-proxy chain is the whole list;
+  // first-line-only would let a spoofed first line hide the
+  // proxy-appended address from right-to-left counting -- a
+  // recorded divergence from Go's Get). Cookie joins with "; ",
+  // as Node's own header handling does.
+  const seen = new Set<string>();
+  for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i];
+    const value = req.rawHeaders[i + 1];
+    const lower = name.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
       headers.set(name, value);
+    } else if (lower === "expo-expect-signature" || lower === "x-forwarded-for") {
+      headers.set(name, `${headers.get(name)}, ${value}`);
+    } else if (lower === "cookie") {
+      headers.set(name, `${headers.get(name)}; ${value}`);
+    } else if (lower === "set-cookie") {
+      headers.append(name, value);
     }
+    // Every other repeat is dropped: Go Header.Get reads the
+    // first line only.
   }
   const method = req.method ?? "GET";
   // The Request URL is a carrier for method/headers/body only; the
