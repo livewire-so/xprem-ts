@@ -37,6 +37,7 @@ go_path	ts_path	status	license	difficulty	divergence	last_synced_sha	notes
 	.github/workflows/release-eoas.yml	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	port CI workflow; no upstream counterpart
 .github/workflows/release.yml	.github/workflows/release.yml	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-9 shard E: already TS-era (distribution gate, Docker VERSION stamp, Helm packaging, npm downgrade guard); stage9 release matrix split is shard A work and does not change this row's disposition
 	.github/workflows/ui-e2e.yml	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	port CI workflow; no upstream counterpart
+	.github/workflows/upstream-sync.yml	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	port CI workflow; no upstream counterpart
 .gitignore	.gitignore	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-8 disposition: keep-as-is verified present, no translation owed
 AI_POLICY.md	AI_POLICY.md	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-8 disposition: keep-as-is verified present, no translation owed
 CODE_OF_CONDUCT.md	CODE_OF_CONDUCT.md	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-8 disposition: keep-as-is verified present, no translation owed
@@ -1364,6 +1365,8 @@ prometheus.yml	prometheus.yml	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b5
 	scripts/porting/postgres-contract/run.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	postgres contract harness; no upstream counterpart
 	scripts/porting/postgres-contract/selftest.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	postgres contract harness; no upstream counterpart
 	scripts/porting/postgres-contract/start-pgbouncer.sh	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	postgres contract harness; no upstream counterpart
+	scripts/porting/prepare-upstream-sync.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
+	scripts/porting/prepare-upstream-sync.test.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/regrade-difficulty.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/rulebook-lint-baseline.tsv	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/spike-bounded-hash.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart

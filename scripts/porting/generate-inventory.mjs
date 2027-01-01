@@ -207,6 +207,7 @@ const TS_ONLY = [
   ".github/workflows/release-dry-run.yml",
   ".github/workflows/release-eoas.yml",
   ".github/workflows/ui-e2e.yml",
+  ".github/workflows/upstream-sync.yml",
   // port-only root/app configuration.
   "PORTING.md",
   "apps/eoas/vitest.config.mjs",
@@ -377,6 +378,8 @@ const TS_ONLY = [
   "scripts/porting/spike-bounded-hash.mjs",
   "scripts/porting/spike-signing.mjs",
   "scripts/porting/spike-streaming.mjs",
+  "scripts/porting/prepare-upstream-sync.mjs",
+  "scripts/porting/prepare-upstream-sync.test.mjs",
   "scripts/porting/upstream-diff.mjs",
   "scripts/porting/upstream-diff.test.mjs",
   // pilot throwaway translations (PORTING.md section 12: exempt, evidence only).

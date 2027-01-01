@@ -8,15 +8,32 @@ cycles, and sync pull requests are approved by a human.
 
 ## Cadence
 
-- **Weekly check** of upstream `main` against the last synchronized commit.
-  A check with no changes is still recorded (dated report under
-  `docs/porting/`, e.g. `upstream-check-YYYYMMDD.md`) so "checked, nothing
-  new" is distinguishable from "not checked".
+- **Weekly check** of upstream `main` against the last synchronized commit,
+  automated by `.github/workflows/upstream-sync.yml` (Mondays 01:00 UTC =
+  10:00 KST, plus `workflow_dispatch`). It is fully deterministic — no AI
+  call. With no new commits it exits quietly (run summary only). With new
+  commits it runs the detector via
+  `scripts/porting/prepare-upstream-sync.mjs`, commits the impact report
+  (`docs/porting/upstream-sync-report.md`) and draft `pending` ledger rows
+  on branch `upstream-sync/<upstream-short-sha>`, and opens a **draft** PR
+  carrying the commit list, security/SQL/ee flags, and the manual porting
+  checklist. An already-open PR for that branch is left untouched, so a
+  human porting on it is never force-pushed over. The workflow never moves
+  the pin, the last-synchronized commit, or the `upstream` mirror branch;
+  those move when the sync PR merges. Known limitation: PRs opened with
+  `GITHUB_TOKEN` do not trigger other workflows, so CI runs only after a
+  human pushes a commit or closes/reopens the PR (stated in its checklist).
+- **Relation to the agent weekly check**: the workflow is the first-line
+  detector and PR factory. The separate agent-side weekly check remains the
+  human-facing layer — it notices the draft PR (especially
+  `[security]`-titled ones), reports impact in chat, and drives the actual
+  classification/translation. If the workflow silently breaks, the agent
+  check is the backstop that distinguishes "checked, nothing new" from
+  "not checked".
 - **Security emergency path**: an upstream security fix or advisory does not
-  wait for the weekly check (see pre-approval scope below).
-- A CI canary should periodically run the detector against upstream `main`
-  HEAD and fail loudly on exit code 2, so mapping breakage surfaces before
-  the weekly check rather than during it.
+  wait for the weekly check (see pre-approval scope below). The workflow
+  only flags security-relevant subjects in the PR title/body; the emergency
+  synchronization itself stays the procedure below.
 
 ## Running a check
 
@@ -87,7 +104,8 @@ same PR that applies (or deliberately does not apply) the change:
 upstream_sha<TAB>decision<TAB>reason<TAB>pr
 ```
 
-- `decision` is `applied`, `skipped`, or `rejected`.
+- `decision` is `applied`, `skipped`, or `rejected`. The automation seeds
+  `pending` draft rows; classification replaces every `pending` before merge.
 - `reason` states the classification and, for skipped/rejected, why — the
   point of the ledger is that rejected changes are not re-litigated each
   cycle. For security commits, say so explicitly in the reason.
