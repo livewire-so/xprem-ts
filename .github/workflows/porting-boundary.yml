@@ -51,4 +51,4 @@ jobs:
           node --test scripts/porting/check-floating-promises.test.mjs
           node scripts/porting/check-floating-promises.mjs
       - name: Upstream diff detector tests
-        run: node --test scripts/porting/upstream-diff.test.mjs
+        run: node --test scripts/porting/upstream-diff.test.mjs scripts/porting/prepare-upstream-sync.test.mjs

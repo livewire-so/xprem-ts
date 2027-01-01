@@ -1,0 +1,104 @@
+# Weekly upstream check + synchronization PR, fully deterministic (no AI).
+#
+# Fetches mercuretechnologies/xprem main, compares it against the last
+# synchronized commit in UPSTREAM.md, and:
+#   - no new commits  -> exits quietly (summary only);
+#   - new commits     -> runs scripts/porting/upstream-diff.mjs, commits the
+#     impact report + draft SYNC_LEDGER.tsv rows on branch
+#     upstream-sync/<upstream-short-sha>, and opens a DRAFT PR with the
+#     commit list, security/SQL/ee flags, and the manual porting checklist.
+#     If an open PR already exists for that branch, it is left untouched
+#     (a human may already be porting on it).
+#
+# The pin, the last-synchronized commit, and the `upstream` mirror branch
+# are never moved here; they move when the sync PR merges
+# (docs/porting/upstream-sync.md). Security-flagged commits only change the
+# PR title/body flags — the emergency synchronization itself stays a human
+# procedure with its own pre-approval scope.
+#
+# Known limitation: PRs opened with GITHUB_TOKEN do not trigger other
+# workflows, so CI does not run on the sync PR until a human pushes a
+# commit or closes/reopens it. This is stated in the PR checklist.
+name: Upstream sync check
+
+on:
+  schedule:
+    # Mondays 01:00 UTC = 10:00 KST.
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+    inputs:
+      from_sha:
+        description: 'Override the last-synchronized baseline (testing only; empty = UPSTREAM.md)'
+        required: false
+        type: string
+      upstream_ref:
+        description: 'Upstream branch to compare against'
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch upstream
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          git fetch --no-tags https://github.com/mercuretechnologies/xprem \
+            "+refs/heads/${UPSTREAM_REF}:refs/remotes/upstream/main"
+      - name: Detect and prepare sync PR content
+        id: prep
+        env:
+          FROM_SHA: ${{ inputs.from_sha }}
+        run: |
+          args=(--to refs/remotes/upstream/main
+                --report-out docs/porting/upstream-sync-report.md
+                --body-out /tmp/upstream-sync-pr-body.md)
+          if [ -n "$FROM_SHA" ]; then args+=(--from "$FROM_SHA"); fi
+          node scripts/porting/prepare-upstream-sync.mjs "${args[@]}"
+      - name: Open draft sync PR
+        if: steps.prep.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_SHORT: ${{ steps.prep.outputs.from_short }}
+          TO_SHORT: ${{ steps.prep.outputs.to_short }}
+          NEW_COMMITS: ${{ steps.prep.outputs.new_commits }}
+          SECURITY_COMMITS: ${{ steps.prep.outputs.security_commits }}
+        run: |
+          branch="upstream-sync/${TO_SHORT}"
+          existing=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [ -n "$existing" ]; then
+            echo "Open sync PR already exists, leaving it untouched: $existing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add docs/porting/upstream-sync-report.md SYNC_LEDGER.tsv
+          git commit -m "upstream sync: draft report for ${FROM_SHORT}..${TO_SHORT}"
+          git push origin "$branch"
+          title="upstream sync: ${FROM_SHORT}..${TO_SHORT} (${NEW_COMMITS} commits)"
+          if [ "$SECURITY_COMMITS" != "0" ]; then title="[security] $title"; fi
+          url=$(gh pr create --draft --base main --head "$branch" \
+            --title "$title" --body-file /tmp/upstream-sync-pr-body.md)
+          echo "Opened draft sync PR: $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Summary (no changes)
+        if: steps.prep.outputs.changed != 'true'
+        run: |
+          echo "No upstream changes since ${{ steps.prep.outputs.from_short }}. Nothing to synchronize." >> "$GITHUB_STEP_SUMMARY"
