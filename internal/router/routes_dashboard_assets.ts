@@ -107,7 +107,10 @@ export function registerDashboardAssets(
         });
         return new Response(`window.env = ${env};`, {
           status: 200,
-          headers: { "Content-Type": "application/javascript" },
+          headers: {
+            "Content-Type": "application/javascript",
+            "X-Content-Type-Options": "nosniff",
+          },
         });
       }
       if (scope.path === "/dashboard") {
@@ -156,7 +159,10 @@ export function registerDashboardAssets(
           if (body === null) return httpNotFound();
           return new Response(new Uint8Array(body).buffer, {
             status: 200,
-            headers: { "Content-Type": contentTypeForExtension(ext) },
+            headers: {
+              "Content-Type": contentTypeForExtension(ext),
+              "X-Content-Type-Options": "nosniff",
+            },
           });
         }
       }
@@ -184,9 +190,22 @@ export async function serveIndexWithBaseHref(
   const href = htmlEscapeString(publicHref("/dashboard") + "/");
   const text = new TextDecoder("utf-8", { fatal: false }).decode(body);
   const replaced = text.replace("<head>", `<head><base href="${href}">`);
+  // The SPA holds session tokens in localStorage and hosts the OAuth
+  // consent screen, so the index must never be framed (clickjacking
+  // an approval) and must not leak its URL (which can carry OAuth
+  // request parameters) through Referer. frame-ancestors is the only
+  // CSP directive set here: a fuller policy needs the deployment's
+  // API origin and is an operator/proxy decision, recorded in
+  // docs/porting/stage10-review-residuals.md.
   return new Response(replaced, {
     status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "frame-ancestors 'none'",
+      "X-Frame-Options": "DENY",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    },
   });
 }
 

@@ -111,7 +111,6 @@ export function SelectedAppProvider({ children }: { children: ReactNode }) {
       isLoading: appsQuery.isLoading,
       error: appsQuery.error,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [apps, selectedAppId, setSelectedAppId, refreshApps, appsQuery.isLoading, appsQuery.error]
   );
 

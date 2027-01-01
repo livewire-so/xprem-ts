@@ -2,6 +2,12 @@
 # Procedure and gate criteria: docs/porting/stage6-hosting.md
 # Secrets (JWT_SECRET, storage credentials, DB_KEYS_MASTER_KEY_B64)
 # go through `wrangler secret put`, never into this file or [vars].
+# DB_URL is also a secret and is REQUIRED for DB mode: mode
+# selection is DB_URL presence on every runtime, and the Hyperdrive
+# binding alone does not select it. Without DB_URL the composition
+# root takes the stateless branch and refuses to boot unless the
+# flat-env app config is set instead (fail-closed, but not the
+# deployment this example describes).
 
 name = "xprem-ts"
 main = "../../cmd/api/workers.ts"
