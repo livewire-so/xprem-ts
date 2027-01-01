@@ -51,6 +51,20 @@ export interface PgExecutorOptions {
   maxLifetimeSeconds?: number;
   preparedStatements?: boolean;
   applicationName?: string;
+  // ephemeralClients gives every checkout its own pool and client and
+  // ends both on release: no client is ever reused by a later
+  // checkout. Required where a socket belongs to the invocation that
+  // created it (Workers): a pooled client opened while composing the
+  // app hangs when a later request queries it, because the runtime
+  // will not perform that socket's I/O on behalf of another request.
+  // The server-side pooler (Hyperdrive) owns reuse there, so nothing
+  // is lost. Timer-based pool recycling is also dropped in this mode
+  // (see poolConfig): a client that lives for one checkout needs no
+  // lifetime or idle timer, and pg-pool's lifetime timer calls
+  // .unref() on the setTimeout handle, which is a number -- not a
+  // Timeout -- under workerd, so the connect callback threw and the
+  // checkout never settled.
+  ephemeralClients?: boolean;
   poolFactory?: PoolFactory;
   cancelPoolFactory?: PoolFactory;
   // Observes idle-client failures (see guardPoolErrors). The pool has
@@ -189,12 +203,19 @@ function statementName(text: string): string {
 }
 
 function poolConfig(options: PgExecutorOptions): Record<string, unknown> {
+  const ephemeral = options.ephemeralClients === true;
   const config = {
     connectionString: options.connectionString,
-    max: options.max,
-    min: options.min,
-    idleTimeoutMillis: options.idleTimeoutMillis,
-    maxLifetimeSeconds: options.maxLifetimeSeconds,
+    max: ephemeral ? 1 : options.max,
+    min: ephemeral ? 0 : options.min,
+    // Ephemeral clients are ended on release, so idle/lifetime
+    // recycling has nothing to recycle; passing the timers through
+    // would also re-arm pg-pool's .unref() lifetime timer, which
+    // throws under workerd (see ephemeralClients). A configured
+    // DB_MAX_CONN_LIFETIME is therefore satisfied by construction:
+    // no connection outlives its checkout.
+    idleTimeoutMillis: ephemeral ? undefined : options.idleTimeoutMillis,
+    maxLifetimeSeconds: ephemeral ? undefined : options.maxLifetimeSeconds,
     application_name: options.applicationName ?? "xprem",
     options: "-c DateStyle=ISO -c IntervalStyle=postgres",
     types: pgTypeParsers(),
@@ -283,17 +304,36 @@ async function cancelQuery(
 class Connection {
   private readonly client: PgClientLike;
   private readonly options: PgExecutorOptions;
+  // dispose ends the checkout's own pool in ephemeral mode; null when
+  // the client returns to a shared pool for reuse.
+  private readonly dispose: (() => Promise<void>) | null;
   broken?: Error;
   abandoned = false;
 
-  constructor(client: PgClientLike, options: PgExecutorOptions) {
+  constructor(
+    client: PgClientLike,
+    options: PgExecutorOptions,
+    dispose: (() => Promise<void>) | null = null,
+  ) {
     this.client = client;
     this.options = options;
+    this.dispose = dispose;
   }
 
-  release(): void {
+  async release(): Promise<void> {
     if (this.broken) this.client.release(this.broken);
     else this.client.release();
+    // Awaited by query/transaction so the socket's close is observed
+    // inside the invocation that opened it instead of racing the
+    // runtime's freeze after the response. An end failure after a
+    // completed query must not fail that query: the client is
+    // already discarded either way, so it is reported like an idle
+    // client error and absorbed.
+    if (this.dispose !== null) {
+      await this.dispose().catch((err: unknown) => {
+        this.options.onIdleClientError?.(dbError(err));
+      });
+    }
   }
 
   async run(text: string, params: unknown[] = [], signal?: AbortSignal): Promise<QueryResult> {
@@ -511,23 +551,74 @@ async function runTransaction<T>(
 }
 
 export class PgPoolExecutor implements PostgresPoolHandle {
-  private readonly pool: PgPoolLike;
+  // Null in ephemeral mode: there is no shared pool to reuse, each
+  // checkout builds its own (see ephemeralClients).
+  private readonly pool: PgPoolLike | null;
   private readonly options: PgExecutorOptions;
+  // Disposals of ephemeral pools with a checkout in flight, so
+  // close() can end them instead of leaving their sockets to the
+  // runtime. Each disposal is memoized: release, a late checkout
+  // and close() may all reach for the same pool, and pg-pool
+  // rejects a second end().
+  private readonly activeDisposals = new Set<() => Promise<void>>();
   private closing?: Promise<void>;
 
   constructor(options: PgExecutorOptions) {
     this.options = options;
-    this.pool = guardPoolErrors(
-      (options.poolFactory ?? makePool)(poolConfig(options)),
-      options,
-    );
+    this.pool = options.ephemeralClients === true
+      ? null
+      : guardPoolErrors(
+        (options.poolFactory ?? makePool)(poolConfig(options)),
+        options,
+      );
   }
 
   private async checkout(signal?: AbortSignal): Promise<Connection> {
+    const ephemeral = this.pool === null;
+    const pool = this.pool ?? guardPoolErrors(
+      (this.options.poolFactory ?? makePool)(poolConfig(this.options)),
+      this.options,
+    );
+    let disposal: Promise<void> | null = null;
+    const disposePool = (): Promise<void> => disposal ??= (async () => {
+      this.activeDisposals.delete(disposePool);
+      await pool.end();
+    })();
+    const dispose = ephemeral ? disposePool : null;
+    if (dispose !== null) this.activeDisposals.add(dispose);
     try {
-      const client = await interruptible(signal, () => this.pool.connect(), (late) => late.release());
-      return new Connection(client, this.options);
+      const client = await interruptible(
+        signal,
+        () => pool.connect(),
+        (late) => {
+          // Aborted while connecting: the late client belongs to a
+          // checkout nobody owns now, so return/destroy it and end
+          // its ephemeral pool without an observer to await it.
+          late.release();
+          if (dispose !== null) {
+            void dispose().catch((err: unknown) => {
+              this.options.onIdleClientError?.(dbError(err));
+            });
+          }
+        },
+      );
+      return new Connection(client, this.options, dispose);
     } catch (err) {
+      if (dispose !== null) {
+        if (signal?.aborted && err === contextError(signal)) {
+          // Aborted while connecting: ending the pool waits for the
+          // in-flight connect, which is exactly what the abort must
+          // not wait for. The late-client handler above releases
+          // the client into the ending pool when it arrives.
+          void dispose().catch((disposeErr: unknown) => {
+            this.options.onIdleClientError?.(dbError(disposeErr));
+          });
+        } else {
+          // A failed connect must not leak the ephemeral pool: no
+          // client will ever be released from it.
+          await dispose().catch(() => undefined);
+        }
+      }
       if (signal?.aborted && err === contextError(signal)) throw err;
       throw dbError(err);
     }
@@ -538,7 +629,7 @@ export class PgPoolExecutor implements PostgresPoolHandle {
     try {
       return await connection.run(text, params, signal);
     } finally {
-      connection.release();
+      await connection.release();
     }
   }
 
@@ -547,7 +638,7 @@ export class PgPoolExecutor implements PostgresPoolHandle {
     try {
       return await runTransaction(connection, 0, fn, options);
     } finally {
-      connection.release();
+      await connection.release();
     }
   }
 
@@ -556,7 +647,12 @@ export class PgPoolExecutor implements PostgresPoolHandle {
   }
 
   close(): Promise<void> {
-    return this.closing ??= this.pool.end().catch((err: unknown) => { throw dbError(err); });
+    return this.closing ??= (async () => {
+      await Promise.all([
+        ...(this.pool === null ? [] : [this.pool.end()]),
+        ...[...this.activeDisposals].map((dispose) => dispose()),
+      ]);
+    })().catch((err: unknown) => { throw dbError(err); });
   }
 }
 

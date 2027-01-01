@@ -93,6 +93,15 @@ export const fetchHandler = (
   request: Request,
   info?: DenoServeInfo,
 ): Promise<Response> => {
+  const app = ensureApp();
+  // Same boot contract as the Workers entry: composition outlives
+  // the first response, so register it with EdgeRuntime.waitUntil
+  // or the isolate may freeze mid-composition and /ready never
+  // flips. Absent EdgeRuntime (plain Deno) the process outlives
+  // the request anyway.
+  if (!app.isReady() && typeof EdgeRuntime !== "undefined") {
+    EdgeRuntime.waitUntil(app.ready.catch(() => undefined));
+  }
   const peer = info?.remoteAddr;
   const context: RequestContext = {
     rawTarget: null,
@@ -108,7 +117,7 @@ export const fetchHandler = (
         ? (promise) => EdgeRuntime.waitUntil(promise)
         : null,
   };
-  return ensureApp().fetch(request, context);
+  return app.fetch(request, context);
 };
 
 // One external-runner pollOnce cycle for the platform scheduler

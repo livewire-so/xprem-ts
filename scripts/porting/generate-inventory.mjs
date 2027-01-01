@@ -105,6 +105,7 @@ const TS_ONLY = [
   "cmd/api/vercel.ts",
   "cmd/api/vercel.test.ts",
   "cmd/api/workers.ts",
+  "cmd/api/workers.test.ts",
   "platform/README.md",
   // D-21 marshal generator and generated pairs (stage-5 T1).
   "scripts/porting/generate-marshal.mjs",
@@ -464,6 +465,9 @@ function tsOnlyNotes(path) {
   }
   if (path === "cmd/api/vercel.test.ts") {
     return "stage-6 PR #27 review round: Vercel cron fail-closed without CRON_SECRET, constant-time bearer comparison";
+  }
+  if (path === "cmd/api/workers.test.ts") {
+    return "Workers entry boot wiring: composition registered with ctx.waitUntil so /ready can flip (local runtime measurement 2027-01-01)";
   }
   if (path.startsWith("cmd/api/")) {
     return "stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts";
