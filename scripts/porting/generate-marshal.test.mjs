@@ -574,7 +574,7 @@ test("judge go-json vectors against the marshal primitives", () => {
     expected("float64-format"),
   );
   assert.equal(
-    "[" + [0.1, 0.333333333333, 1.5]
+    "[" + [0.1, 0.333333333333, 1.5, -4033553.17633543, 3.992493366651398e+36]
       .map((v) => jsonEncodeFloat(v, 32)).join(",") + "]",
     expected("float32-format"),
   );

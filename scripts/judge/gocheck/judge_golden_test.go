@@ -393,7 +393,7 @@ func goJSONValues() map[string]any {
 			math.Copysign(0, -1), 123456789.123456789,
 			math.SmallestNonzeroFloat64, math.MaxFloat64, -2.5e-10,
 		},
-		"float32-format":  []float32{0.1, 0.333333333333, 1.5},
+		"float32-format":  []float32{0.1, 0.333333333333, 1.5, -4033553.17633543, 3.992493366651398e+36},
 		"float-nan-error": math.NaN(),
 		"float-inf-error": math.Inf(1),
 		"raw-message-compacted": struct {
