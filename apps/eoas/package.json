@@ -98,6 +98,7 @@
   "files": [
     "/bin",
     "/dist",
-    "/THIRD_PARTY_NOTICES"
+    "/THIRD_PARTY_NOTICES",
+    "/LICENSE"
   ]
 }

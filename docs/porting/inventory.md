@@ -8,7 +8,7 @@ repository root.
 ## Totals
 
 - Tracked files at pin: 1092
-- Mapping rows (including port-only artifacts): 1466
+- Mapping rows (including port-only artifacts): 1473
 - Go test files: 239
 - SQL files: 55 (Postgres SQL migrations 49, Go migrations 3, ClickHouse migrations 4, sqlc named queries 176)
 - Environment/config keys inventoried: 107 (defaults in inventory.json)
@@ -19,16 +19,16 @@ repository root.
 
 | License | Files | LOC |
 | --- | --- | --- |
-| asset | 114 | 87170 |
+| asset | 114 | 83681 |
 | ee | 266 | 0 |
-| mit | 712 | 108471 |
+| mit | 712 | 108491 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 106856 |
-| D1 | 403 | 52572 |
+| D0 | 505 | 103386 |
+| D1 | 403 | 52573 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
 
@@ -39,18 +39,18 @@ repository root.
 | .cursor | 3 | 164 |
 | .cursor-plugin | 1 | 23 |
 | .dockerignore | 1 | 14 |
-| .github | 23 | 5772 |
+| .github | 23 | 2283 |
 | .gitignore | 1 | 58 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
-| CONTRIBUTING.md | 1 | 39 |
-| Dockerfile | 1 | 95 |
+| CONTRIBUTING.md | 1 | 43 |
+| Dockerfile | 1 | 96 |
 | Dockerfile-dev | 1 | 29 |
-| LICENSE.md | 1 | 32 |
+| LICENSE.md | 1 | 45 |
 | Makefile | 1 | 91 |
 | README.md | 1 | 140 |
 | SECURITY.md | 1 | 44 |
-| apps | 355 | 54997 |
+| apps | 355 | 54999 |
 | cmd | 1 | 82 |
 | config | 4 | 1891 |
 | docker-compose.yml | 1 | 58 |
@@ -73,10 +73,10 @@ repository root.
 
 | Status | Files | LOC |
 | --- | --- | --- |
-| excluded | 87 | 18184 |
+| excluded | 91 | 18184 |
 | generated | 4 | 7728 |
-| pending | 5 | 3657 |
-| ported | 730 | 166072 |
+| pending | 1 | 168 |
+| ported | 730 | 166092 |
 | stub | 266 | 0 |
 
 ## Apps
@@ -84,9 +84,9 @@ repository root.
 | App | Files | LOC | ee files | Package | Version |
 | --- | --- | --- | --- | --- | --- |
 | dashboard | 215 | 22244 | 88 | dashboard | 0.0.0 |
-| eoas | 68 | 19948 | 0 | eoas | 2.3.0 |
+| eoas | 68 | 19949 | 0 | eoas | 2.3.0 |
 | example-app | 61 | 11672 | 0 | example-app | 1.0.0 |
-| control-center | 10 | 1127 | 0 | @xprem/control-center | 0.1.0 |
+| control-center | 10 | 1128 | 0 | @xprem/control-center | 0.1.0 |
 | updates-debugger | 1 | 6 | 0 |  |  |
 
 ## ee dependency points (MIT Go code importing ee)
@@ -109,9 +109,10 @@ Full list with line numbers: `inventory.json` (`ee_dependency_points`,
 - sqlc: 176 named queries in
   2 query files;
   31 CREATE TABLE statements.
-- ee originals remain in the tree at stage 0 (266 files).
-  Distribution is gated on their replacement by clean-room stubs;
-  `check-ee-boundary.mjs --distribution` fails while they remain.
+- ee files at the pin: 266. In this tree they are
+  clean-room stubs (stage 8); `check-ee-boundary.mjs --distribution`
+  passes with 0 ee originals. Public distribution remains gated on
+  `legal-review-checklist.md`.
 
 ## External surface
 

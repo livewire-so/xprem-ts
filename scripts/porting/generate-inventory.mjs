@@ -208,7 +208,15 @@ const TS_ONLY = [
   // porting stage reports and ledgers.
   "docs/porting/difficulty-regrade.md",
   "docs/porting/gap-inventory.md",
+  "docs/porting/clean-room-provenance.md",
   "docs/porting/legal-review-checklist.md",
+  "docs/porting/publish-namespace-options.md",
+  // stage-12 legal shard: license notices (legal item 3).
+  "THIRD_PARTY_NOTICES.md",
+  "apps/eoas/LICENSE",
+  "apps/control-center/LICENSE",
+  "apps/dashboard/public/THIRD_PARTY_NOTICES.txt",
+  "helm/LICENSE.md",
   "docs/porting/mit-parity-residual.md",
   "docs/porting/stage1-judge.md",
   "docs/porting/stage10-ci-residuals.md",
@@ -1062,9 +1070,10 @@ Full list with line numbers: \`inventory.json\` (\`ee_dependency_points\`,
 - sqlc: ${inventory.sql.sqlc_named_queries} named queries in
   ${inventory.sql.query_files.length} query files;
   ${inventory.sql.create_table_statements} CREATE TABLE statements.
-- ee originals remain in the tree at stage 0 (${byLicense.ee.files} files).
-  Distribution is gated on their replacement by clean-room stubs;
-  \`check-ee-boundary.mjs --distribution\` fails while they remain.
+- ee files at the pin: ${byLicense.ee.files}. In this tree they are
+  clean-room stubs (stage 8); \`check-ee-boundary.mjs --distribution\`
+  passes with 0 ee originals. Public distribution remains gated on
+  \`legal-review-checklist.md\`.
 
 ## External surface
 
@@ -1091,16 +1100,19 @@ distribution.
 
 ## License boundary
 
-- Every directory named \`ee/\` at any depth (for example \`ee/\` and
-  \`apps/dashboard/src/ee/\`) is under the Mercure Technologies Enterprise
-  Edition License (see \`ee/LICENSE\` in the upstream tree). Everything
-  else is MIT (see \`LICENSE.md\`).
+- In the upstream tree, every directory named \`ee/\` at any depth (for
+  example \`ee/\` and \`apps/dashboard/src/ee/\`) is under the Mercure
+  Technologies Enterprise Edition License; everything else is MIT. This
+  distribution is MIT-only (see \`LICENSE.md\`): ee paths here contain
+  clean-room stubs, enterprise features are not included, and no
+  commercial license is granted. Third-party material keeps its own
+  license (see \`THIRD_PARTY_NOTICES.md\`).
 - Classification rule used by the generator: a file is \`ee\` if any path
   segment is exactly \`ee\`; binary/test-fixture/lockfile files outside
   \`ee/\` are \`asset\`; all other files are \`mit\`. Third-party material
   inside the MIT tree keeps its own license (for example
   \`internal/bsdiff/LICENSE\`, test fixture licenses, fonts, logos, and npm
-  dependencies, whose license inventory is a stage-8 deliverable). Test
+  dependencies; inventory in \`THIRD_PARTY_NOTICES.md\`). Test
   private keys under \`test/keys/\` and example-app certs are fixtures and
   are never distributed.
 - The ee license allows free production use of some features (for example
@@ -1131,9 +1143,11 @@ ${table(byLicense, ["License", "Files", "LOC"])}
   or text content reference ee code. MIT and third-party license notices
   must ship inside every distribution artifact (Docker image, npm package,
   templates).
-- Stage-0 state: ee originals remain in the tree and nothing here is
-  distributable yet. \`check-ee-boundary.mjs --distribution\` fails while
-  any ee original remains; distribution is gated on stub replacement.
+- Current state: ee originals were replaced by clean-room stubs in
+  stage 8 and \`check-ee-boundary.mjs --distribution\` passes with 0 ee
+  originals. Public distribution is still gated on the legal review
+  in \`legal-review-checklist.md\` (substitution clause, provenance
+  sufficiency, namespace/trademark), not on stub replacement.
 
 ## ee dependency points and community fallback
 

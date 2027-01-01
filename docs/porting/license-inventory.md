@@ -8,16 +8,19 @@ distribution.
 
 ## License boundary
 
-- Every directory named `ee/` at any depth (for example `ee/` and
-  `apps/dashboard/src/ee/`) is under the Mercure Technologies Enterprise
-  Edition License (see `ee/LICENSE` in the upstream tree). Everything
-  else is MIT (see `LICENSE.md`).
+- In the upstream tree, every directory named `ee/` at any depth (for
+  example `ee/` and `apps/dashboard/src/ee/`) is under the Mercure
+  Technologies Enterprise Edition License; everything else is MIT. This
+  distribution is MIT-only (see `LICENSE.md`): ee paths here contain
+  clean-room stubs, enterprise features are not included, and no
+  commercial license is granted. Third-party material keeps its own
+  license (see `THIRD_PARTY_NOTICES.md`).
 - Classification rule used by the generator: a file is `ee` if any path
   segment is exactly `ee`; binary/test-fixture/lockfile files outside
   `ee/` are `asset`; all other files are `mit`. Third-party material
   inside the MIT tree keeps its own license (for example
   `internal/bsdiff/LICENSE`, test fixture licenses, fonts, logos, and npm
-  dependencies, whose license inventory is a stage-8 deliverable). Test
+  dependencies; inventory in `THIRD_PARTY_NOTICES.md`). Test
   private keys under `test/keys/` and example-app certs are fixtures and
   are never distributed.
 - The ee license allows free production use of some features (for example
@@ -30,9 +33,9 @@ distribution.
 
 | License | Files | LOC |
 | --- | --- | --- |
-| asset | 114 | 87170 |
+| asset | 114 | 83681 |
 | ee | 266 | 0 |
-| mit | 712 | 108471 |
+| mit | 712 | 108491 |
 
 ## Distribution allowlist
 
@@ -52,9 +55,11 @@ distribution.
   or text content reference ee code. MIT and third-party license notices
   must ship inside every distribution artifact (Docker image, npm package,
   templates).
-- Stage-0 state: ee originals remain in the tree and nothing here is
-  distributable yet. `check-ee-boundary.mjs --distribution` fails while
-  any ee original remains; distribution is gated on stub replacement.
+- Current state: ee originals were replaced by clean-room stubs in
+  stage 8 and `check-ee-boundary.mjs --distribution` passes with 0 ee
+  originals. Public distribution is still gated on the legal review
+  in `legal-review-checklist.md` (substitution clause, provenance
+  sufficiency, namespace/trademark), not on stub replacement.
 
 ## ee dependency points and community fallback
 
