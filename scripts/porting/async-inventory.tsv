@@ -1064,6 +1064,7 @@ internal/router/wire.ts	authorize	io
 internal/router/wire.ts	authorize#2	io
 internal/router/wire.ts	authorize#3	io
 internal/router/wire.ts	<anonymous>#2	io
+internal/router/wire.ts	<anonymous>#3	io
 internal/router/wire.ts	readFile	io
 internal/router/wire.ts	cleanup	io
 internal/secretcache/secretcache.ts	get	composition
