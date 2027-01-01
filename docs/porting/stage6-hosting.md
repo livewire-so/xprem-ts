@@ -241,3 +241,19 @@ read-only AnyViewer dashboard views in stateless mode
 In DB mode there is no visibility seam, so AnyViewer dashboard
 views refuse dashboard sessions too (fail-closed); do not add a
 seam against a shared multi-tenant database.
+
+Operator opt-in for a single-tenant DB deployment: setting
+`SINGLE_TENANT_DASHBOARD=true` asserts the database belongs to
+this deployment alone (same assertion shape as stateless mode,
+boot-logged as a warning). Only then does DB mode install the
+visibility seam and let the community RBAC fallback judge the
+principal: `fallbackAdminOnly` routes require an admin account,
+`fallbackAnyMember` routes accept any logged-in account. Without
+the assertion the fail-closed behavior above is unchanged. Never
+set it against a shared multi-tenant database: every dashboard
+account would see and administer every app in it. Local
+real-environment verification (2027-01-01) found the default
+DB-mode dashboard cannot bootstrap at all (app creation succeeds,
+then branch/channel/API-key/certificate routes all refuse 403 and
+the app list answers 500), which is what this opt-in exists for;
+multi-tenant deployments still need the ee build.
