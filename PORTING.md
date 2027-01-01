@@ -1505,6 +1505,25 @@ and connection layer are ported.
   | `platform/supabase-edge/` (Deno) | `node:*`/`npm:` specifiers without conformance proof, filesystem persistence | Deno web-standard surface |
   | everywhere | new dependency without gap-inventory entry (§1), `JSON.stringify` for signed/hashed bodies (§4), `===` on secrets (§9), floating promises (§6) | ported encoder, constant-time compare, supervised tasks |
   *Verify:* `lint` import/API boundary per directory; `conformance`.
+- **Rule:** The grep-checkable subset of this rulebook is a CI gate, not
+  a review hope *(stage-11)*: `scripts/porting/check-rulebook-lint.mjs`
+  enforces sections 1, 5, and 12 (barrels, import boundary and `.ts`
+  extensions, plain-`Error`/non-`Error` throws, `.sentinel`, `code`
+  string matching, one `PortError`, forbidden APIs by location,
+  `TODO(port)`/`any`/`@ts-ignore`/`@ts-expect-error` caps, erasable
+  syntax, `String.raw` non-ASCII) on mirrored/test/entry/platform
+  scopes; apps and pilot throwaway code stay out of scope.
+  Pre-existing violations are frozen as exact per-file counts in
+  `scripts/porting/rulebook-lint-baseline.tsv`: growth fails, and a
+  shrink fails until the baseline is updated in the same change, so a
+  fixed count cannot silently return. Likewise
+  `scripts/porting/check-mapping.mjs` gates `MAPPING.tsv` reverse
+  completeness: every tracked file has a row, every non-excluded
+  `ts_path` exists (consolidated test suites are recorded via
+  `TS_PATH_OVERRIDES` in the generator, excluded-but-untranslated
+  files have an empty `ts_path`), and every non-`ported` row carries
+  a `divergence` entry. *Verify:* `lint` (both checkers run in the
+  porting-boundary workflow).
 - **Rule:** ee clean room. `ee/**` at any depth (including dashboard
   `src/ee`) is not ported and its original source is never read by whoever
   writes the replacement — not in context, not via search, not via review.

@@ -28,3 +28,17 @@ jobs:
           else
             node scripts/porting/check-ee-boundary.mjs --baseline-ref origin/main
           fi
+      # Stage-11 shard B gates: MAPPING.tsv reverse completeness
+      # (orphans / fictional ts_path), PORTING.md rulebook lint with
+      # exact-count baseline ratchet, and the upstream-diff detector
+      # tests (acronym caller expansion, truncation, manual flags).
+      - name: Mapping reverse completeness
+        run: |
+          node --test scripts/porting/check-mapping.test.mjs
+          node scripts/porting/check-mapping.mjs
+      - name: Rulebook lint (PORTING.md sections 1, 5, 12)
+        run: |
+          node --test scripts/porting/check-rulebook-lint.test.mjs
+          node scripts/porting/check-rulebook-lint.mjs
+      - name: Upstream diff detector tests
+        run: node --test scripts/porting/upstream-diff.test.mjs

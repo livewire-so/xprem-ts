@@ -4,7 +4,10 @@
   "scripts": {
     "test:gostd": "node --test internal/gostd/*.test.ts",
     "test:entry": "node --test cmd/api/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:mapping": "node scripts/porting/check-mapping.mjs",
+    "check:lint": "node scripts/porting/check-rulebook-lint.mjs",
+    "test:porting": "node --test scripts/porting/upstream-diff.test.mjs scripts/porting/check-mapping.test.mjs scripts/porting/check-rulebook-lint.test.mjs"
   },
   "type": "module",
   "devDependencies": {
