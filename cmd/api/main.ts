@@ -177,8 +177,187 @@ function requestContext(req: IncomingMessage): RequestContext {
   };
 }
 
+// requestBodyStream adapts the socket body to a web stream
+// without Readable.toWeb: cancelling a toWeb stream while
+// posted bytes are still buffered on the IncomingMessage
+// leaves its internal data listener attached, and the next
+// chunk enqueues into the already-closed controller, throwing
+// ERR_INVALID_STATE out of the socket's data path and killing
+// the process. That is reachable by any handler that answers
+// without reading the body behind cancelling middleware --
+// dashboard-disabled POST /auth/login (404) behind the
+// read-deadline middleware is the observed case. Here every
+// enqueue/close/error is guarded by the stream state, so a
+// late chunk after cancel is dropped, never thrown.
+//
+// Cancel drains instead of destroying: the cancel can land
+// before the response is written (middleware finally blocks
+// run ahead of writeResponse), and destroying the request
+// would take the socket -- and the response -- with it. Go's
+// server discards up to 256 KiB of unread body to reuse the
+// connection and closes it past that; the same budget decides
+// reuse here. Past the budget the close is graceful: the
+// response carries Connection: close when the declared length
+// already proves the budget will be exceeded (the only point
+// where the header can still be set), the socket half-closes
+// after the response, and inbound bytes keep being discarded
+// until the body ends or a deadline passes, so the client
+// sees its answer and a FIN instead of a reset. The deadline
+// bounds how long a sender can hold the socket by trickling
+// a body nobody is reading.
+const maxUnreadBodyDiscardBytes = 256 * 1024;
+const unreadBodyDiscardDeadlineMs = 10_000;
+
+function requestBodyStream(
+  req: IncomingMessage,
+  res: ServerResponse,
+): ReadableStream<Uint8Array> {
+  let state: "open" | "ended" | "cancelled" = "open";
+  let discarded = 0;
+  let closeScheduled = false;
+  let discardTimer: ReturnType<typeof setTimeout> | null = null;
+  let controller: ReadableStreamDefaultController<Uint8Array> | null =
+    null;
+  const clearDiscardTimer = (): void => {
+    if (discardTimer !== null) {
+      clearTimeout(discardTimer);
+      discardTimer = null;
+    }
+  };
+  const scheduleCloseAfterResponse = (): void => {
+    if (closeScheduled) return;
+    closeScheduled = true;
+    // Tell the client not to reuse this connection, as Go
+    // does when it gives up discarding: without the header a
+    // keep-alive agent can write its next request into the
+    // closing socket and eat a reset.
+    if (!res.headersSent) res.setHeader("connection", "close");
+    const halfClose = (): void => {
+      req.socket.end();
+    };
+    if (res.writableEnded) {
+      halfClose();
+    } else {
+      res.once("finish", halfClose);
+      res.once("close", halfClose);
+    }
+  };
+  const dropChunk = (chunk: Buffer): void => {
+    discarded += chunk.byteLength;
+    if (discarded > maxUnreadBodyDiscardBytes) {
+      scheduleCloseAfterResponse();
+    }
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      start(streamController) {
+        controller = streamController;
+        req.on("data", (chunk: Buffer) => {
+          if (state === "cancelled") {
+            dropChunk(chunk);
+            return;
+          }
+          if (state !== "open" || controller === null) return;
+          try {
+            controller.enqueue(chunk);
+          } catch {
+            // Controller closed under us (cancel raced the
+            // chunk): fall into discard mode, never throw out
+            // of the socket's data path.
+            state = "cancelled";
+            dropChunk(chunk);
+            return;
+          }
+          if (
+            controller.desiredSize !== null &&
+            controller.desiredSize <= 0
+          ) {
+            req.pause();
+          }
+        });
+        req.on("end", () => {
+          clearDiscardTimer();
+          if (state === "cancelled" && closeScheduled) {
+            // Whole body discarded and the write side already
+            // half-closed: finish the close now that no unread
+            // bytes remain to turn it into a reset.
+            req.destroy();
+            return;
+          }
+          if (state !== "open") return;
+          state = "ended";
+          try {
+            controller?.close();
+          } catch {
+            // Already closed by a racing cancel.
+          }
+        });
+        req.on("error", (err: Error) => {
+          // The listener itself is load-bearing even after
+          // cancel/end: an unlistened IncomingMessage error
+          // throws and kills the process.
+          clearDiscardTimer();
+          if (state !== "open") return;
+          state = "ended";
+          try {
+            controller?.error(err);
+          } catch {
+            // Already closed by a racing cancel.
+          }
+        });
+        req.on("close", () => {
+          clearDiscardTimer();
+          // Client disconnect mid-body: fail pending reads
+          // instead of leaving the handler waiting on a body
+          // that will never arrive. A complete body closes
+          // through "end" above.
+          if (state !== "open" || req.complete) return;
+          state = "ended";
+          try {
+            controller?.error(new Error("request aborted"));
+          } catch {
+            // Already closed by a racing cancel.
+          }
+        });
+        req.pause();
+      },
+      pull() {
+        if (state === "open") req.resume();
+      },
+      cancel() {
+        if (state !== "open") return;
+        state = "cancelled";
+        discarded = 0;
+        // A declared length past the discard budget proves
+        // the connection cannot be reused while the response
+        // headers can still say so.
+        const declared = Number(req.headers["content-length"]);
+        if (
+          Number.isFinite(declared) &&
+          declared > maxUnreadBodyDiscardBytes
+        ) {
+          scheduleCloseAfterResponse();
+        }
+        discardTimer = setTimeout(() => {
+          discardTimer = null;
+          if (res.writableEnded) {
+            req.destroy();
+          } else {
+            res.once("finish", () => req.destroy());
+            res.once("close", () => req.destroy());
+          }
+        }, unreadBodyDiscardDeadlineMs);
+        discardTimer.unref?.();
+        req.resume();
+      },
+    },
+    new ByteLengthQueuingStrategy({ highWaterMark: 64 * 1024 }),
+  );
+}
+
 function toRequest(
   req: IncomingMessage,
+  res: ServerResponse,
   bindAddress: string,
   signal: AbortSignal,
 ): Request {
@@ -244,7 +423,7 @@ function toRequest(
   }
   // Stream the body through; buffering whole uploads at the entry
   // point would break the bounded-memory rule (PORTING.md section 15).
-  const body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+  const body = requestBodyStream(req, res);
   const init = { method, headers, body, duplex: "half", signal };
   return new Request(url, init as unknown as RequestInit);
 }
@@ -342,7 +521,7 @@ export function startServer(options?: {
     let dispatched: Promise<Response>;
     try {
       dispatched = app.fetch(
-        toRequest(req, env.bindAddress, scope.signal),
+        toRequest(req, res, env.bindAddress, scope.signal),
         requestContext(req),
       );
     } catch {

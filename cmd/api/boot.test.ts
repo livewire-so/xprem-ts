@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { request } from "node:http";
+import { Agent, request } from "node:http";
 import { connect } from "node:net";
 import { test } from "node:test";
 import { createApp, UNKNOWN_REQUEST_CONTEXT } from "./boot.ts";
 import type { CompositionRoot, RequestContext } from "./boot.ts";
+import { newBodyLimitMiddleware } from "../../internal/middleware/body_limit_middleware.ts";
+import { newRequestScope } from "../../internal/middleware/http.ts";
+import { newReadDeadlineMiddleware } from "../../internal/middleware/read_deadline_middleware.ts";
 import { startServer } from "./main.ts";
 
 const ctx = (rawTarget: string | null): RequestContext => ({
@@ -266,6 +269,98 @@ test("node entry: duplicate header lines keep Go Get/Values semantics", async ()
     // The forwarding chain is the whole list.
     assert.equal(seen.forwardedFor, "198.51.100.1, 203.0.113.9");
   } finally {
+    await started.close();
+  }
+});
+
+test("node entry: unread body cancelled after a 404 does not crash the process", async () => {
+  // Dashboard-disabled shape: /auth/login sits behind the
+  // read-deadline and body-limit middleware, and the handler
+  // answers 404 without reading the body. The deadline
+  // middleware then cancels its reader on the entry point's
+  // body stream while the posted bytes are still buffered on
+  // the socket; that cancel must neither throw out of the
+  // socket's data path (ERR_INVALID_STATE, process death) nor
+  // eat the 404, and the connection must stay usable.
+  const chain = newReadDeadlineMiddleware(10_000_000_000n)(
+    newBodyLimitMiddleware(64n << 10n)(
+      async () =>
+        new Response("Dashboard is disabled\n", { status: 404 }),
+    ),
+  );
+  const started = startServer({
+    env: { port: "0", bindAddress: "127.0.0.1", preDotenvEnv: {} },
+    init: async () => ({
+      handler: async (req: Request) => {
+        // The read path through the same adapter: a handler
+        // that does consume the body sees it whole.
+        if (new URL(req.url).pathname === "/echo") {
+          return new Response(await req.text());
+        }
+        return chain(req, newRequestScope({ signal: req.signal }));
+      },
+      cleanup: async () => undefined,
+    }),
+    drainDeadlineMs: 500,
+  });
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  try {
+    await new Promise<void>((resolve) =>
+      started.server.once("listening", resolve),
+    );
+    const address = started.server.address();
+    assert.ok(address !== null && typeof address === "object");
+    const post = (body: string, path = "/auth/login"): Promise<RawResult> =>
+      new Promise((resolve, reject) => {
+        const req = request(
+          {
+            host: "127.0.0.1",
+            port: address.port,
+            path,
+            method: "POST",
+            agent,
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              "content-length": Buffer.byteLength(body),
+            },
+          },
+          (res) => {
+            let data = "";
+            res.on("data", (chunk) => (data += chunk));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                location: null,
+                body: data,
+              }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(body);
+      });
+    const login = "email=a%40b.c&password=secret";
+    const first = await post(login);
+    assert.equal(first.status, 404);
+    assert.match(first.body, /Dashboard is disabled/);
+    // Same keep-alive socket: the unread body was discarded,
+    // not left to poison the next request.
+    const second = await post(login);
+    assert.equal(second.status, 404);
+    // Far past the discard budget the connection closes after
+    // the response (Go parity), but gracefully: the client
+    // still sees its 404, not a reset, and the next request
+    // succeeds on a fresh connection.
+    const large = await post("x".repeat(1024 * 1024));
+    assert.equal(large.status, 404);
+    const after = await post(login);
+    assert.equal(after.status, 404);
+    const echoBody = "y".repeat(200 * 1024);
+    const echo = await post(echoBody, "/echo");
+    assert.equal(echo.status, 200);
+    assert.equal(echo.body, echoBody);
+  } finally {
+    agent.destroy();
     await started.close();
   }
 });
