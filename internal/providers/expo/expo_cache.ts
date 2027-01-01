@@ -18,6 +18,7 @@ import type { Auth } from "../../types/types.ts";
 export type { Auth };
 import { sha256HexOfString } from "../../gostd/crypto_sha256.ts";
 import { systemClock, type Clock } from "../../types/clock.ts";
+import { PortError } from "../../types/errors.ts";
 
 // FetchLike is the outbound-HTTP seam (PORTING.md section 11): the global
 // fetch by default, a fixture in tests. Callers pass redirect:"manual"
@@ -48,7 +49,21 @@ export interface ExpoProviderDeps {
   // config.GetAppConfig(appId).AccessToken override for tests/composition;
   // default reads config/apps.ts.
   getAccessToken?: (appId: string) => string;
+  // Bound on one GraphQL request (stage-10 audit A-3). Absent:
+  // defaultGraphQLTimeoutMs. A non-positive or non-finite value
+  // refuses at init rather than silently unbounding the lookup.
+  graphQLTimeoutMs?: number;
 }
+
+// defaultGraphQLTimeoutMs bounds every Expo GraphQL request.
+// Go sets no deadline, so a hung api.expo.dev hung stateless
+// dashboard reads with it (stage7-gates finding 2: branches
+// unanswered past 12s). Five seconds is far past a healthy
+// GraphQL round-trip and short enough that a dashboard read
+// fails closed -- cached fallback or an explicit error --
+// instead of hanging. Recorded divergence in
+// docs/porting/compatibility.md.
+export const defaultGraphQLTimeoutMs = 5000;
 
 export interface ResolvedExpoProviderDeps {
   version: string;
@@ -57,6 +72,7 @@ export interface ResolvedExpoProviderDeps {
   clock: Clock;
   logPrintf: (message: string) => void;
   getAccessToken: ((appId: string) => string) | null;
+  graphQLTimeoutMs: number;
 }
 
 let initialized = false;
@@ -74,11 +90,20 @@ let deps: ResolvedExpoProviderDeps = {
   clock: systemClock,
   logPrintf: (message) => console.error(message),
   getAccessToken: null,
+  graphQLTimeoutMs: defaultGraphQLTimeoutMs,
 };
 
 // initExpoProvider is the composition-root seam; call once at startup
 // (tests may call again to swap fixtures).
 export function initExpoProvider(next: ExpoProviderDeps): void {
+  if (
+    next.graphQLTimeoutMs !== undefined &&
+    (!Number.isFinite(next.graphQLTimeoutMs) || next.graphQLTimeoutMs <= 0)
+  ) {
+    throw new PortError(
+      "expo provider: graphQLTimeoutMs must be a positive finite number",
+    );
+  }
   initialized = true;
   deps = {
     version: next.version ?? buildVersion,
@@ -94,6 +119,7 @@ export function initExpoProvider(next: ExpoProviderDeps): void {
     clock: next.clock ?? systemClock,
     logPrintf: next.logPrintf ?? ((message) => console.error(message)),
     getAccessToken: next.getAccessToken ?? null,
+    graphQLTimeoutMs: next.graphQLTimeoutMs ?? defaultGraphQLTimeoutMs,
   };
 }
 

@@ -183,6 +183,10 @@ const TS_ONLY = [
   "scripts/conformance/streaming.ts",
   "scripts/conformance/suite.mjs",
   "scripts/conformance/vercel-shim.mjs",
+  // Stage-10 gate-16 staged-upload cleanup job (audit A-1):
+  // TS-only production behaviour, no upstream counterpart.
+  "internal/jobs/staged_upload_cleanup.test.ts",
+  "internal/jobs/staged_upload_cleanup.ts",
 ];
 
 function tsOnlyNotes(path) {
@@ -206,6 +210,9 @@ function tsOnlyNotes(path) {
   }
   if (path.startsWith("scripts/conformance/") || path === ".github/workflows/conformance.yml") {
     return "stage-6 conformance harness; black-box gate, no upstream file counterpart";
+  }
+  if (path.startsWith("internal/jobs/staged_upload_cleanup")) {
+    return "stage-10 gate-16 staged-upload cleanup job + retention tests (audit A-1); TS-only production behaviour, no upstream counterpart";
   }
   if (path.startsWith("platform/")) {
     return "stage-4 platform layout and isolation rules; implementations land per runtime";
