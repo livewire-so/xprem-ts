@@ -519,6 +519,16 @@ internal/jobs/client.ts	jobsCancel	io
 internal/jobs/client.ts	migrateRiverSchema	io
 internal/jobs/client.ts	applyRiverMigrations	io
 internal/jobs/client.ts	<anonymous>	io
+internal/jobs/staged_upload_cleanup.ts	listPrefixes	io
+internal/jobs/staged_upload_cleanup.ts	listKeys	io
+internal/jobs/staged_upload_cleanup.ts	deleteCandidate	io
+internal/jobs/staged_upload_cleanup.ts	reapStagedKeys	io
+internal/jobs/staged_upload_cleanup.ts	reapPendingKeys	io
+internal/jobs/staged_upload_cleanup.ts	scanUpdateStaged	io
+internal/jobs/staged_upload_cleanup.ts	scanSourcemaps	io
+internal/jobs/staged_upload_cleanup.ts	scanStore	io
+internal/jobs/staged_upload_cleanup.ts	runStagedUploadCleanup	io
+internal/jobs/staged_upload_cleanup.ts	work	io
 internal/jobs/tracker.ts	succeed	composition
 internal/jobs/tracker.ts	skip	composition
 internal/jobs/tracker.ts	persistNow	composition

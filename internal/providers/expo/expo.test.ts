@@ -27,6 +27,8 @@ import {
   validateAuth,
 } from "./expo.ts";
 import {
+  defaultGraphQLTimeoutMs,
+  expoProviderDeps,
   initExpoProvider,
   invalidateChannelMapping,
   type FetchLike,
@@ -91,7 +93,11 @@ class FakeCache implements Cache {
   }
 }
 
-function setup(fetch: FetchLike, cache: Cache | null = null): void {
+function setup(
+  fetch: FetchLike,
+  cache: Cache | null = null,
+  graphQLTimeoutMs?: number,
+): void {
   resetConfigForTest();
   initConfigDefaults(() => "");
   setTestModeForTest(true);
@@ -101,7 +107,31 @@ function setup(fetch: FetchLike, cache: Cache | null = null): void {
     cache,
     getAccessToken: (appId) => (appId === "app-1" ? "server-token" : ""),
     logPrintf: () => {},
+    graphQLTimeoutMs,
   });
+}
+
+// hangingFetch never answers; like the real fetch it rejects
+// when the request signal aborts.
+function hangingFetch(): { fetch: FetchLike; calls: () => number } {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    fetch: (_input, init) => {
+      calls++;
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal === undefined) return;
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    },
+  };
 }
 
 test("fetchBranches returns branch names and sends operationName in test mode", async () => {
@@ -555,4 +585,85 @@ test("strict envelope decode: wrong-typed field is a decode error", async () => 
   assert.equal(seen[1].method, "GET");
   assert.equal(seen[1].headers["Authorization"], undefined);
   assert.equal(seen[1].headers["Expo-Session"], undefined);
+});
+
+// Stage-10 audit A-3: a hung provider must fail closed at the
+// timeout bound instead of hanging stateless dashboard reads.
+test("provider timeout defaults to 5s and rejects invalid bounds", () => {
+  setup(fakeFetch(() => jsonResponse({})).fetch);
+  assert.equal(defaultGraphQLTimeoutMs, 5000);
+  assert.equal(expoProviderDeps().graphQLTimeoutMs, 5000);
+  assert.throws(
+    () => setup(fakeFetch(() => jsonResponse({})).fetch, null, 0),
+    /graphQLTimeoutMs must be a positive finite number/,
+  );
+  assert.throws(
+    () =>
+      setup(
+        fakeFetch(() => jsonResponse({})).fetch,
+        null,
+        Number.POSITIVE_INFINITY,
+      ),
+    /graphQLTimeoutMs must be a positive finite number/,
+  );
+});
+
+test("a hung provider lookup times out fail-closed on read paths", async () => {
+  const hanging = hangingFetch();
+  setup(hanging.fetch, null, 25);
+  const started = Date.now();
+  await assert.rejects(
+    fetchBranches("app-1"),
+    /expo GraphQL request timed out after 25ms/,
+  );
+  assert.ok(Date.now() - started < 2000, "bounded well under the hang");
+  await assert.rejects(
+    fetchBranchesMapping("app-1"),
+    /expo GraphQL request timed out after 25ms/,
+  );
+});
+
+test("a hung provider lookup fails auth closed, never as a match", async () => {
+  const hanging = hangingFetch();
+  setup(hanging.fetch, null, 25);
+  // Self-username resolution answers "" on timeout...
+  assert.equal(await fetchSelfUsername("app-1"), "");
+  // ...so credential validation refuses instead of comparing
+  // two unresolved usernames.
+  await assert.rejects(
+    validateAuth("app-1", { token: "caller-token", sessionSecret: null }),
+    /timed out after 25ms|could not resolve/,
+  );
+});
+
+test("fetchAppName timeout falls back and negative-caches", async () => {
+  const hanging = hangingFetch();
+  const cache = new FakeCache();
+  setup(hanging.fetch, cache, 25);
+  assert.equal(
+    await fetchAppName(neverAbortingSignal(), "app-1"),
+    "",
+  );
+  assert.equal(hanging.calls(), 1);
+  // Second read is served by the negative cache: no second hang.
+  assert.equal(
+    await fetchAppName(neverAbortingSignal(), "app-1"),
+    "",
+  );
+  assert.equal(hanging.calls(), 1);
+});
+
+test("a caller abort is not relabelled as a provider timeout", async () => {
+  const hanging = hangingFetch();
+  setup(hanging.fetch, null, 60_000);
+  const controller = new AbortController();
+  const pending = makeGraphQLRequest(
+    controller.signal,
+    "query { me { id } }",
+    null,
+    { token: "server-token", sessionSecret: null },
+    {},
+  );
+  controller.abort(new Error("caller went away"));
+  await assert.rejects(pending, /caller went away/);
 });

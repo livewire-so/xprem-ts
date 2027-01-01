@@ -1,0 +1,14 @@
+{
+  "name": "dashboard-ui-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Real-browser dashboard E2E harness (stage 10). See docs/porting/stage10-ui-e2e.md.",
+  "scripts": {
+    "test": "node run.mjs",
+    "test:stateless": "node run.mjs --stateless-only"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

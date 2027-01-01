@@ -23,6 +23,26 @@ export default tseslint.config(
         'warn',
         { allowConstantExport: true },
       ],
+      // Underscore-prefixed parameters are deliberate signature
+      // preservation: clean-room stub components keep the props type
+      // of the surface they replace and name the unused parameter
+      // _props. Renaming them away would churn 41 stub files to say
+      // less. Variables (not parameters) stay fully checked.
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_' },
+      ],
+    },
+  },
+  {
+    // Context modules export their provider component together with
+    // the consumer hook, and the ui primitives export their variant
+    // helpers beside the component (shadcn shape). Splitting either
+    // would churn every import site for a dev-only fast-refresh
+    // nicety; the rule stays on everywhere else.
+    files: ['src/components/ui/**/*.{ts,tsx}', 'src/**/*Context.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
     },
   },
 )

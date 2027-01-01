@@ -249,6 +249,28 @@ function fatal(message: string): never {
   return configLogger().fatalf("%s", message);
 }
 
+// redactDbUrlForLog masks the credential parts of a database URL
+// before it reaches a log line: userinfo, password query parameters,
+// and keyword/value DSN password fields. Go logs the raw DB_URL on
+// the invalid-URL fatal; a mistyped URL still carries the real
+// password, and boot logs are routinely shipped off-box, so this is
+// a deliberate hardening divergence (same direction as the BASE_URL
+// userinfo redaction in internal/bucket/upload.ts).
+export function redactDbUrlForLog(raw: string): string {
+  return raw
+    .replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/?#]*@/u, "$1***@")
+    .replace(/([?&](?:password|passwd|pwd)=)[^&#]*/giu, "$1***")
+    .replace(/(^|\s)(password\s*=\s*)('[^']*'|\S+)/giu, "$1$2***");
+}
+
+// scrubDbUrl removes any verbatim copy of the configured DB URL
+// from a driver error message before it is logged, replacing it
+// with the redacted form.
+function scrubDbUrl(message: string, dbUrl: string): string {
+  if (dbUrl === "") return message;
+  return message.split(dbUrl).join(redactDbUrlForLog(dbUrl));
+}
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -415,7 +437,7 @@ async function compose(
 
   if (dbUrl !== "") {
     if (!isValidDbUrl(dbUrl)) {
-      fatal(`Invalid database URL: ${dbUrl}`);
+      fatal(`Invalid database URL: ${redactDbUrlForLog(dbUrl)}`);
     }
     try {
       validateMasterKey();
@@ -432,7 +454,9 @@ async function compose(
     try {
       engine = await newPostgresEngine(ctx, loadDbConfigFromEnv());
     } catch (err) {
-      return fatal(`Database initialization failed: ${errorMessage(err)}`);
+      return fatal(
+        `Database initialization failed: ${scrubDbUrl(errorMessage(err), dbUrl)}`,
+      );
     }
     engineRef = engine;
     addCleanup(() => engine.close());

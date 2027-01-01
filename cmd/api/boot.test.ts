@@ -40,6 +40,31 @@ test("boot probes judge on the raw target, ServeMux-cleaned", async () => {
   assert.equal(encoded.status, 200);
 });
 
+test("boot redirect escapes decoded markup and controls (no reflected XSS)", async () => {
+  const app = pendingApp();
+  // Decoded path: /./"><svg onload=alert(1)> -- the cleaned form must
+  // reach neither the Location header nor the HTML body verbatim.
+  const res = await app.fetch(
+    new Request("http://x/hc"),
+    ctx("/./%22%3E%3Csvg%20onload=alert(1)%3E?x=1&y=2"),
+  );
+  assert.equal(res.status, 301);
+  const location = res.headers.get("location") ?? "";
+  assert.ok(!location.includes('"'), location);
+  assert.ok(!location.includes("<"), location);
+  const body = await res.text();
+  assert.ok(!body.includes("<svg"), body);
+  assert.ok(body.includes("&amp;y=2"), body);
+  // Decoded CRLF must not split the Location header or throw.
+  const crlf = await app.fetch(
+    new Request("http://x/hc"),
+    ctx("/./%0d%0aSet-Cookie:%20evil"),
+  );
+  assert.equal(crlf.status, 301);
+  assert.ok(!(crlf.headers.get("location") ?? "").includes("\r"));
+  assert.equal(crlf.headers.get("set-cookie"), null);
+});
+
 test("boot handler without raw target uses normalized path (edge)", async () => {
   const app = pendingApp();
   const res = await app.fetch(

@@ -99,6 +99,10 @@ import {
   type UploadHandler,
 } from "../handlers/upload_handler.ts";
 import type { Client as JobsClient } from "../jobs/client.ts";
+import {
+  registerStagedUploadCleanupWorker,
+  stagedUploadCleanupPeriodicJob,
+} from "../jobs/staged_upload_cleanup.ts";
 import { newMcpHandler, type McpHandler } from "../mcp/handler.ts";
 import { newMcpService } from "../mcp/service.ts";
 import {
@@ -165,6 +169,7 @@ import {
   newRolloutService,
   type RolloutRepository,
 } from "../services/rollout_service.ts";
+import { requireStore } from "../bucket/bucket.ts";
 import type { BlobStore } from "../bucket/blobs.ts";
 import type { PatchStore } from "../bucket/patches.ts";
 import type { UpdateStore } from "../bucket/updates.ts";
@@ -664,6 +669,25 @@ export function initDependencies(
   if (jobsClient !== null) {
     registerExpoImportWorker(jobsClient.workers(), expoImportService);
     registerBsDiffWorker(jobsClient.workers(), bsDiffService);
+    // Gate-16 staged-upload cleanup (stage-10 audit A-1): the
+    // daily periodic reaper for abandoned staged uploads. It
+    // scans the updates store (staged uploads, CAS promote
+    // scratch, and source-map scratch when maps share that
+    // location) plus the source-map store when it is a separate
+    // location; duplicate store identities scan once. Stateless
+    // mode has no jobs client and therefore no reaper.
+    const cleanupStores = [
+      requireStore(deps.updateStore.objectStore, "UpdateStore"),
+    ];
+    if (deps.sourcemapStore) {
+      cleanupStores.push(
+        requireStore(deps.sourcemapStore.objectStore, "SourcemapStore"),
+      );
+    }
+    registerStagedUploadCleanupWorker(jobsClient.workers(), {
+      stores: cleanupStores,
+    });
+    jobsClient.addPeriodic(stagedUploadCleanupPeriodicJob());
   }
 
   // Shared across handlers; with Redis configured, also across

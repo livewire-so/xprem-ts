@@ -30,9 +30,9 @@ distribution.
 
 | License | Files | LOC |
 | --- | --- | --- |
-| asset | 114 | 87070 |
+| asset | 114 | 87170 |
 | ee | 266 | 0 |
-| mit | 712 | 108452 |
+| mit | 712 | 108471 |
 
 ## Distribution allowlist
 

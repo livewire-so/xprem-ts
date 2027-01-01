@@ -5,7 +5,9 @@ name: Conformance
 # real-Redis conformance, periodic single-fire on real Postgres,
 # and the seeded gates (ready suite with the frozen black-box
 # sequence + publish flow, eoas unmodified E2E, Go<->TS mixed
-# operation on one database).
+# operation on one database, and -- since stage 10 -- the
+# Go<->TS concurrent mixed-race harness; adoption evidence and
+# failure triage in docs/porting/stage10-mixed-race.md).
 #
 # The seeded gates require the TS composition root to complete
 # initialization (/ready 200). Until that wiring lands they fail at
@@ -219,3 +221,21 @@ jobs:
         run: node scripts/conformance/eoas-e2e.mjs
       - name: Go<->TS mixed operation on one database (no-restore return)
         run: node scripts/conformance/mixed.mjs
+      # Stage-10 adoption (docs/porting/stage10-mixed-race.md):
+      # 14 clean local runs across stage 9 and stage 10 (16/16
+      # each, 7-10s per run on a 2-vCPU host), tolerated
+      # pk_updates (SQLSTATE 23505) collisions at most 1 per
+      # raced section, no other 5xx, no invariant violation.
+      # The harness criterion is unchanged: only the exact known
+      # collision signatures inside the concurrent sections are
+      # tolerated, with success floors and state invariants
+      # still required. Deliberately no automatic retry -- a
+      # retry would mask exactly the race regressions this gate
+      # exists to catch; a red step is triaged per the stage-10
+      # doc (infra signature vs invariant failure) and re-run
+      # manually only for the former. The step timeout bounds a
+      # hang well inside the job timeout; measured runtime is
+      # two orders of magnitude below it.
+      - name: Go<->TS concurrent mixed operation on one database (race)
+        timeout-minutes: 10
+        run: node scripts/conformance/mixed-race.mjs
