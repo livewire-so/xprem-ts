@@ -1,2 +1,3 @@
 upstream_sha	decision	reason	pr
 6c8db842db761fffe1c755247623b8df1b59048c	applied	initial pin for the TypeScript port (stage 0)	
+b70d1c3d19cab1de9f2a63a328c1236af282b708	pending	draft: awaiting classification (auto-generated)	
