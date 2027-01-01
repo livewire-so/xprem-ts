@@ -13,6 +13,8 @@ cmd/api/compose.ts	<anonymous>	io
 cmd/api/compose.ts	<anonymous>#2	io
 cmd/api/compose.ts	appVisibility	io
 cmd/api/compose.ts	visibleApps	io
+cmd/api/compose.ts	appVisibility#2	io
+cmd/api/compose.ts	visibleApps#2	io
 cmd/api/compose.ts	handler	io
 cmd/api/compose.ts	<anonymous>#3	io
 cmd/api/compose.ts	get	io

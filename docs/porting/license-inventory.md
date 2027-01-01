@@ -35,7 +35,7 @@ distribution.
 | --- | --- | --- |
 | asset | 114 | 83681 |
 | ee | 266 | 0 |
-| mit | 712 | 108491 |
+| mit | 712 | 108499 |
 
 ## Distribution allowlist
 
