@@ -590,9 +590,9 @@
    ]
   },
   {
-   "expected": "[0.1,0.33333334,1.5]",
+   "expected": "[0.1,0.33333334,1.5,-4033553.2,3.9924935e+36]",
    "id": "float32-format",
-   "note": "float32 marshals at 32-bit precision (shortest float32 round-trip).",
+   "note": "float32 marshals at 32-bit precision (shortest float32 round-trip; last two pin the Ryu closest/margin tie choice, fuzz seed 42).",
    "value": [
     {
      "$type": "float32",
@@ -605,6 +605,14 @@
     {
      "$type": "float32",
      "value": "1.5"
+    },
+    {
+     "$type": "float32",
+     "value": "-4033553.17633543"
+    },
+    {
+     "$type": "float32",
+     "value": "3.992493366651398e+36"
     }
    ]
   },

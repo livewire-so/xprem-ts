@@ -56,10 +56,23 @@ jobs:
           node scripts/porting/generate-pgdb.mjs --check
       - name: Token ledger row completeness
         run: node scripts/porting/check-token-ledger.mjs
+      # Golden vectors run against the ported TS modules (primary
+      # subject) plus the reference cross-check; mutations wrap the
+      # ported subject. Fuzz explores the pure functions around the
+      # fixed vectors; source-mutations mutate copies of the port
+      # files and require the judge/fuzz harness to go red.
       - name: Golden vectors and mutation self-check (Node)
         run: node scripts/judge/run.mjs
       - name: Golden vectors and mutation self-check (Bun)
         run: bun scripts/judge/run.mjs
+      - name: Property fuzz of ported pure functions (Node)
+        run: node scripts/judge/fuzz.mjs
+      - name: Property fuzz of ported pure functions (Bun)
+        run: bun scripts/judge/fuzz.mjs
+      - name: Source-level mutation testing of the port (Node)
+        run: node scripts/judge/source-mutations.mjs
+      - name: Source-level mutation testing of the port (Bun)
+        run: bun scripts/judge/source-mutations.mjs
       - name: Black-box differential runner self-test
         run: node scripts/judge/blackbox-selftest.mjs
       - name: Golden fixtures against the Go original
@@ -172,22 +185,24 @@ jobs:
           chmod +x "$JUDGE_ORACLE_BIN"
           mkdir -p /tmp/judge-bin
           go build -o "$JUDGE_SEED_BIN" ./scripts/judge/seed
+      # The live judge boots the TS server (Go-vs-TS black-box,
+      # seq3-ts, fault-ts) and the D2 harnesses below do too, so the
+      # pinned pg driver is installed before any of them run.
+      - name: Install pinned dependencies (pg runtime for TS-booting harnesses)
+        run: npm ci --ignore-scripts
       # The stateful suite creates its own owned database from the admin
       # URL and drops it with its ownership token; no pre-created shared
       # test database is used or mutated.
       - name: Stateful judge sequences (rollout promotion rollback, publish verification)
         run: go test ./scripts/judge/stateful/ -count=1 -v
-      - name: Live judge (seeded Go-vs-Go black-box x2, unauthorized publish)
+      - name: Live judge (Go-vs-Go and Go-vs-TS black-box x2 each, unauthorized publish Go+TS, TS fault sequences)
         run: node scripts/judge/live.mjs
       # Stage-10 shard D2 seeded residuals (A-9/A-16/A-17). These
       # harnesses boot the TS server and judge wire behaviour plus
-      # seeded-database state, so they need the pinned pg driver
-      # installed and the conformance env spelling of the same
-      # admin URL / seed tool / oracle this job already owns.
-      # conformance.yml is another shard's file; the seeded gate
-      # here is the same Postgres + seed + oracle shape.
-      - name: Install pinned dependencies (pg runtime for TS-booting harnesses)
-        run: npm ci --ignore-scripts
+      # seeded-database state, with the conformance env spelling of
+      # the same admin URL / seed tool / oracle this job already
+      # owns. conformance.yml is another shard's file; the seeded
+      # gate here is the same Postgres + seed + oracle shape.
       # Pin the client major to the service server major (16): a
       # newer pg_dump emits SET transaction_timeout, which a 16
       # server rejects, and pg_restore --exit-on-error then fails

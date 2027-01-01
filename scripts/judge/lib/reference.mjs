@@ -359,6 +359,108 @@ export function goJsonEncodeStringBytes(bytes, { escapeHTML = true } = {}) {
   return out + '"';
 }
 
+
+// Shortest decimal that round-trips through float32, chosen the way
+// Go's strconv (Ryu) chooses it: among the shortest decimals that
+// round-trip, the closest to the exact binary value wins; an exact
+// distance tie goes to the candidate with the larger margin to the
+// rounding-interval bounds (midpoints to the neighbouring float32
+// values), then to the even last digit. JS toPrecision picks the
+// larger digit on ties and got e.g. float32(-4033553.17633543)
+// wrong (-4033553.3 where Go prints -4033553.2; fuzz seed 42).
+// Distances and margins are compared exactly with BigInt scaling.
+function float32ShortestDecimal(value) {
+  const sign = value < 0 ? -1 : 1;
+  const abs = Math.abs(value);
+  // Exact binary decomposition of a positive float64: m * 2^e.
+  const decompose = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    const bits = view.getBigUint64(0);
+    const expBits = Number((bits >> 52n) & 0x7ffn);
+    const fraction = bits & ((1n << 52n) - 1n);
+    return expBits === 0
+      ? [fraction, -1074]
+      : [fraction | (1n << 52n), expBits - 1075];
+  };
+  const [mantissa, binExp] = decompose(abs);
+  // Neighbouring float32 values for the rounding interval.
+  const view32 = new DataView(new ArrayBuffer(4));
+  view32.setFloat32(0, abs);
+  const bits32 = view32.getUint32(0);
+  const fromBits32 = (bits) => {
+    view32.setUint32(0, bits);
+    return view32.getFloat32(0);
+  };
+  const prev = bits32 > 0 ? fromBits32(bits32 - 1) : 0;
+  const next = fromBits32(bits32 + 1);
+  // Interval bounds as exact [mantissa, exponent] pairs: midpoints
+  // to the neighbours. Above the largest float32 the upper bound is
+  // abs + (abs - prev) / 2 (the overflow midpoint).
+  const midpoint = (a, b) => {
+    const [ma, ea] = decompose(a);
+    const [mb, eb] = decompose(b);
+    const e = Math.min(ea, eb);
+    return [(ma << BigInt(ea - e)) + (mb << BigInt(eb - e)), e - 1];
+  };
+  const lowerBound = midpoint(prev, abs);
+  const upperBound = Number.isFinite(next)
+    ? midpoint(abs, next)
+    : (() => {
+        const [ma, ea] = decompose(abs);
+        const [mp, ep] = decompose(prev);
+        const e = Math.min(ea, ep);
+        const gap = (ma << BigInt(ea - e)) - (mp << BigInt(ep - e));
+        const halfGapExp = e - 1;
+        const e2 = Math.min(ea, halfGapExp);
+        return [(ma << BigInt(ea - e2)) + (gap << BigInt(halfGapExp - e2)), e2];
+      })();
+
+  for (let precision = 1; precision <= 9; precision++) {
+    const [mantissaText, expText] = abs.toExponential(precision - 1).split("e");
+    const center = BigInt(mantissaText.replace(".", ""));
+    const scale = Number(expText) - precision + 1;
+    // Common exact scaling for this precision: every quantity below
+    // (decimal candidates, abs, bounds) times
+    // 10^max(0,-scale) * 2^max(0,-minExp) is an integer.
+    const minExp = Math.min(binExp, lowerBound[1], upperBound[1]);
+    const decFactor = 10n ** BigInt(Math.max(0, -scale));
+    const binFactor = 2n ** BigInt(Math.max(0, -minExp));
+    const scaledDecimal = (d) =>
+      d * 10n ** BigInt(scale + Math.max(0, -scale)) * binFactor;
+    const scaledBinary = ([m, e]) =>
+      m * 2n ** BigInt(e + Math.max(0, -minExp)) * decFactor;
+    const scaledAbs = scaledBinary([mantissa, binExp]);
+    const scaledLower = scaledBinary(lowerBound);
+    const scaledUpper = scaledBinary(upperBound);
+    let best = null;
+    for (let delta = -2n; delta <= 2n; delta++) {
+      const d = center + delta;
+      if (d <= 0n) continue;
+      const candidate = Number(d.toString() + "e" + scale);
+      if (Math.fround(candidate) !== abs) continue;
+      const scaled = scaledDecimal(d);
+      const distance = scaled > scaledAbs ? scaled - scaledAbs : scaledAbs - scaled;
+      const margin = scaled - scaledLower < scaledUpper - scaled
+        ? scaled - scaledLower
+        : scaledUpper - scaled;
+      if (
+        best === null || distance < best.distance ||
+        (distance === best.distance &&
+          (margin > best.margin ||
+            (margin === best.margin && d % 2n === 0n && best.d % 2n !== 0n)))
+      ) {
+        best = { d, distance, margin };
+      }
+    }
+    if (best !== null) {
+      return sign * Number(best.d.toString() + "e" + scale);
+    }
+  }
+  // 9 digits always round-trip through float32.
+  throw new Error("json: unsupported value: float32 formatting failed");
+}
+
 export function goJsonEncodeFloat(value, bitSize = 64) {
   if (Number.isNaN(value) || !Number.isFinite(value)) {
     throw new Error("json: unsupported value: " + String(value));
@@ -368,20 +470,26 @@ export function goJsonEncodeFloat(value, bitSize = 64) {
   let num = value;
   if (bitSize === 32) {
     num = Math.fround(value);
-    if (Object.is(num, -0)) return "-0";
-    // Shortest decimal that round-trips through float32, as Go's
-    // strconv.AppendFloat(..., 32) produces.
-    for (let precision = 1; precision <= 17; precision++) {
-      const candidate = Number(num.toPrecision(precision));
-      if (Math.fround(candidate) === num) {
-        num = candidate;
-        break;
-      }
+    // A finite float64 outside float32 range converts to +-Inf in
+    // Go and is a Marshal error; one that underflows to zero
+    // marshals as 0/-0. (Found by the fuzz differential: the
+    // reference previously produced "undefined.e-1" for underflow
+    // and silently encoded overflow.)
+    if (!Number.isFinite(num)) {
+      throw new Error("json: unsupported value: " + (num > 0 ? "+Inf" : "-Inf"));
     }
+    if (num === 0) return Object.is(num, -0) ? "-0" : "0";
+    num = float32ShortestDecimal(num);
   }
   const abs = Math.abs(num);
-  // Go: fmt 'f' when 1e-6 <= |x| < 1e21, else 'e' with exponent cleanup.
-  if (abs >= 1e-6 && abs < 1e21) {
+  // Go: fmt 'f' when 1e-6 <= |x| < 1e21, else 'e' with exponent
+  // cleanup. For float32 the threshold comparison itself is done in
+  // float32, so float32(1e-6) prints in f form even though its
+  // widened float64 value is slightly below 1e-6.
+  const thresholdAbs = bitSize === 32 ? Math.fround(Math.abs(value)) : abs;
+  const low = bitSize === 32 ? Math.fround(1e-6) : 1e-6;
+  const high = bitSize === 32 ? Math.fround(1e21) : 1e21;
+  if (thresholdAbs >= low && thresholdAbs < high) {
     return expandToFixed(num);
   }
   return expandToExponential(num);

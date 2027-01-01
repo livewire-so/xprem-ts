@@ -1,7 +1,20 @@
-# Judge harness (stage 1: judge-first)
+# Judge harness (stage 1: judge-first; stage 11: port-connected)
 
 Machine judge for the TypeScript port, built before translation starts.
-No external dependencies: Node 24 or Bun standard library only.
+No external dependencies beyond the repo's pinned `pg` driver (live
+judge TS server and fault sequences): Node 24 or Bun standard library
+otherwise.
+
+Since stage 11 the golden vectors execute against the **ported
+TypeScript modules** (`lib/ported.mjs` imports them directly:
+bucketing, signing, and the Go-JSON encoder primitives composed the
+way generated marshal functions compose them). The reference
+implementation (`lib/reference.mjs`) is a cross-check oracle, not the
+subject. Shapes with no port counterpart are reported as excluded
+checks with reasons, never as passes: the uint64 boundary conversion
+(no exported port function; pinned via named/bulk bucket values and
+the fuzz differential), `escapeHTML=false` (no port call site), and
+invalid-UTF-8 map keys (not representable as JS string keys).
 
 ## The three layers (and failure categories)
 
@@ -51,8 +64,12 @@ option used by negative controls, never through a judging run.
 ## Running
 
 ```sh
-node scripts/judge/run.mjs            # golden vectors + mutation self-check
+node scripts/judge/run.mjs            # golden (port + reference) + mutation self-check
 bun  scripts/judge/run.mjs            # same, under Bun
+node scripts/judge/fuzz.mjs           # property fuzz of the ported pure functions
+bun  scripts/judge/fuzz.mjs           # same, under Bun (deterministic seed)
+node scripts/judge/source-mutations.mjs  # mutate port source copies, require red
+bun  scripts/judge/source-mutations.mjs
 node scripts/judge/blackbox-selftest.mjs   # runner self-test, local throwaway servers
 bun  scripts/judge/blackbox-selftest.mjs
 node scripts/judge/blackbox.mjs --a http://localhost:3000 --b http://localhost:3001 \
@@ -62,7 +79,7 @@ JUDGE_A_URL=... JUDGE_B_URL=... JUDGE_KEY_REGISTRY_JSON='[...]' \
 node scripts/judge/generate-fixtures.mjs           # deterministic regen
 node scripts/judge/generate-fixtures.mjs --check   # verify, write nothing
 node scripts/judge/generate-fixtures.mjs --rotate-keys  # mint NEW signing keys
-# Live judge (real Go servers + Postgres; see "Live judge" below).
+# Live judge (Go oracle + TS server + Postgres; see "Live judge" below).
 # The reference server is a prebuilt oracle binary supplied by the
 # caller; live.mjs never builds server source and is NOT RUN without it:
 JUDGE_PG_ADMIN_URL=postgres://postgres:postgres@localhost:5432/judge_admin?sslmode=disable \
@@ -73,8 +90,13 @@ JUDGE_PG_ADMIN_URL=postgres://postgres:postgres@localhost:5432/judge_admin?sslmo
     go test ./scripts/judge/stateful/ -count=1 -v
 ```
 
-`run.mjs` exits 0 only when every golden check passes **and** every mutation
-is detected. `blackbox.mjs` exit codes: `0` identical and conforming,
+`run.mjs` exits 0 only when the port passes every golden check that has
+a port counterpart, the reference passes every check, **and** every
+mutation of the ported subject is detected. `fuzz.mjs` is deterministic
+(default seed/scale are what CI runs; `--seed`/`--scale`/`--section`
+explore adversarially, and a failure at any seed is a real failure).
+`source-mutations.mjs` exits 0 only when every mutated port source copy
+is detected and every unmutated control stays green. `blackbox.mjs` exit codes: `0` identical and conforming,
 `1` differences, `2` NOT RUN (missing target, missing registry key, or
 fixture-integrity failure), `3` target unreachable.
 
@@ -102,11 +124,39 @@ substituted from `JUDGE_APP_ID`, `JUDGE_CHANNEL`, `JUDGE_RUNTIME`,
 `JUDGE_CLIENT_ID`, `JUDGE_BRANCH`, `JUDGE_MAIN_KEY_ID`,
 `JUDGE_SECONDARY_KEY_ID` (defaults in the fixture).
 
-## Live judge (stage-1 gates 1-2)
+## Live judge (stage-1 gates 1-2, stage-11 port gates)
 
 `live.mjs` plus `stateful/` close the two stage-1 gates that need a real
 server. CI runs both in the `live-judge` job of
 `.github/workflows/judge.yml` (Go 1.26 + Postgres 16 service container).
+With no option, `live.mjs` runs everything: gate 1 Go-vs-Go x2, gate 1
+Go-vs-TS x2 (the port as side B, `node cmd/api/main.ts`), sequence 3
+against both servers, and the TS fault sequences. `--gate1`,
+`--gate1-ts`, `--seq3`, `--seq3-ts`, `--fault-ts` select subsets.
+
+**Go-vs-TS black-box.** Identical seeding and absolute assertions as
+Go-vs-Go; the 32 cases must pass differentially and per side, twice
+from fresh state with identical per-case results. The one legitimate
+post-boot state divergence is shape-checked, not ignored: the Go
+server's River job queue writes leader/queue bookkeeping rows at boot
+and the port does not use River tables, so those two tables must be
+exactly Go-side rows vs TS-side empty while every other table and
+bucket object is identical.
+
+**TS fault sequences** (`--fault-ts`). Staged-publish failure
+retention over HTTP (stateful sequence 2's first failure point): a
+directory where the accepted `expoConfig.json` belongs makes
+`markUpdateAsUploaded` fail with 500; the staged upload must survive
+byte-identical, the update stays unchecked and invisible, and the
+retry after removing the fault publishes the same staged upload.
+Channel-rollout promotion rollback (stateful sequence 1) is driven at
+the service level — the ported `RolloutService` over the ported
+Postgres repository, as the Go suite drives the Go service — because
+in DB-mode community deployments the permission-gated dashboard route
+refuses every principal by design (D-17), so HTTP cannot reach the
+promotion transaction. A trigger fails the rollout-row delete after
+the repoint executed; state must be identical to before, and the
+retry must delete the rollout row and repoint only `channels.branch_id`.
 
 **Gate 1 — seeded Go-vs-Go black-box.** `seed/` (Go, over `livekit/`)
 migrates and seeds a fresh database and local bucket directory
@@ -355,10 +405,9 @@ ignore-surf-block mutations. The extended seed itself is verified: two
 independently seeded Postgres databases produce identical seed
 summaries and identical normalized DB/bucket snapshots, including the
 rollout and surf-blocked channel rows and the fixed-UUID rollout row
-(2026-12-31). The HTTP expectations are **not yet live-verified** — the
-32-case sequence must pass `live.mjs` against the Go oracle before it is
-claimed live-proven, and a mismatch there is a fixture/seed bug to fix,
-not a port result. Header/status/body expectations follow
+(2026-12-31). The HTTP expectations are live-verified: the 32-case sequence passes
+`live.mjs` Go-vs-Go and, since stage 11, Go-vs-TS (32/32 both cycles),
+so a mismatch is a port result, not a fixture question. Header/status/body expectations follow
 `internal/handlers/manifest_handler.go` and `branch_list_handler.go`,
 `internal/services/expo_protocol_service.go` (`writeResponse` /
 `putRawResponse`: protocol/sfv/cache headers, `expo-manifest-filters` only
@@ -418,9 +467,35 @@ byte-for-byte.
 
 ## Mutation self-verification
 
-`lib/mutations.mjs` breaks one rule at a time in the reference
-implementation and requires the golden judge to go red; an undetected
-mutation fails `run.mjs`. Current mutations (18): salt separator `:`→`|`,
+`lib/mutations.mjs` breaks one rule at a time in the **ported subject**
+(wrappers around `lib/ported.mjs`) and requires the golden judge to go
+red; an undetected mutation fails `run.mjs`. Each mutation runs only
+the suite that pins its rule and stops at the first red check.
+
+`lib/source-mutations.mjs` goes one level deeper: it copies a port
+source file, applies one textual mutation (hash separator, comparator,
+endianness, signing hash, JSON escape/threshold/map sort, header
+dictionary sort/escape/bound, SFV key case, empty-keyid fail-open,
+failed-id cap, UUID casing, branch-pattern anchor overlap), imports
+the mutated module with its relative imports rewritten to the original
+tree, and requires the golden judge or the fuzz harness pointed at
+that module to go red. An unmutated copy runs the same detection first
+as a control. A mutation whose find string no longer occurs exactly
+once fails the harness — re-aim it, never drop it silently.
+
+`lib/fuzz.mjs` explores around the fixed vectors with a deterministic
+seeded PRNG: bucketing vs the reference formula (monotonicity, range,
+unclamped percentages, >2^53 salt ids), JSON encoding vs the reference
+encoder (generated values, floats from raw bit patterns in both
+widths, notation thresholds, RawMessage, integer ranges), SFV
+dictionary round-trips and fail-closed keyid negotiation on garbage,
+header-dictionary encode/parse round-trips, failed-id list invariants,
+branch-pattern matching vs an independent DP glob oracle, and signing
+random bodies against the reference signature with tamper/cross-key
+negatives. Fuzzing found reference-encoder bugs (float32
+overflow/underflow, and the shortest-decimal tie choice), fixed in
+`lib/reference.mjs` and pinned in the `float32-format` golden case;
+the port already matched Go in both. Current mutations (18): salt separator `:`→`|`,
 comparator `<`→`<=`, empty client admitted, uint64→float conversion via
 top-53-bits, little-endian uint64, update-salt row id via `Number`
 (>2^53 rounding), one signed byte flipped, RSA-PSS instead of PKCS#1 v1.5,
@@ -485,29 +560,33 @@ these fixtures are treated as ground truth:
    widths/invalid-UTF-8 strings/astral and integer keys) and compares
    bytes, including expected Marshal errors. Sole exclusion:
    `string-lone-surrogates` (JS-only state, see above).
-4. **Black-box:** boot the Go server and the port on identically seeded
-   Postgres fixture databases (seed contract above, including both signing
-   keys), run `blackbox.mjs` with `--key-registry` carrying both public
-   keys, and require exit 0. Until the port exists, `live.mjs` runs
-   Go-vs-Go (two instances, same seed, twice) to prove the sequence itself
-   is deterministic and the absolute expectations match the Go original's
-   wire behaviour — done, see "Live judge" above; the port side replaces
-   one Go instance when it exists.
+4. **Black-box:** `live.mjs` boots the Go oracle and the TS server on
+   identically seeded Postgres fixture databases and runs the frozen
+   32-case sequence Go-vs-TS twice (identical per-case results), in
+   addition to the original Go-vs-Go determinism proof, sequence 3
+   against both servers, and the TS fault sequences. The judge job
+   also runs the golden/fuzz/source-mutation harnesses under Node and
+   Bun.
 
 ## Files
 
 | Path | Role |
 | --- | --- |
-| `run.mjs` | Entry point: golden + mutations |
-| `lib/reference.mjs` | Reference bucketing / signing / Go-JSON encoder |
-| `lib/golden.mjs` | Golden checks against fixtures |
-| `lib/mutations.mjs` | Mutation definitions and detection run |
+| `run.mjs` | Entry point: golden (port + reference) + mutations |
+| `fuzz.mjs` | Entry point: property fuzz of ported pure functions |
+| `source-mutations.mjs` | Entry point: source-level mutation testing |
+| `lib/ported.mjs` | Ported-subject adapter (imports the TS port) |
+| `lib/reference.mjs` | Reference bucketing / signing / Go-JSON encoder (oracle) |
+| `lib/golden.mjs` | Golden checks against fixtures, per subject |
+| `lib/mutations.mjs` | Wrapper mutations of the ported subject |
+| `lib/fuzz.mjs` | Seeded property/fuzz sections and oracles |
+| `lib/source-mutations.mjs` | Textual port-source mutations + controls |
 | `lib/fixture-integrity.mjs` | Fixture versions, required IDs, cardinalities |
 | `blackbox.mjs` | Differential + protocol + invariant runner (library + CLI) |
 | `blackbox-selftest.mjs` | Runner self-test on throwaway local servers |
 | `generate-fixtures.mjs` | Deterministic regen / `--check` / `--rotate-keys` |
 | `gocheck/judge_golden_test.go` | Go cross-check of all golden fixtures |
-| `live.mjs` | Live judge orchestrator: gate-1 Go-vs-Go x2, gate-2 sequence 3 |
+| `live.mjs` | Live judge: gate-1 Go-vs-Go/Go-vs-TS x2, sequence 3 Go+TS, TS fault sequences |
 | `livekit/livekit.go` | Deterministic seed + DB/bucket snapshot comparison (Go) |
 | `livekit/livekit_test.go` | Seed-normalization / DB-ownership unit proofs |
 | `seed/main.go` | Seed/snapshot CLI driven by `live.mjs` |
