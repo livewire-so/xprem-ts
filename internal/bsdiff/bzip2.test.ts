@@ -31,9 +31,10 @@ function lcg(n: number, seed: number): Uint8Array {
 }
 
 function rep(pat: string, n: number): Uint8Array {
+  const patBytes = new TextEncoder().encode(pat);
   const b = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    b[i] = pat.charCodeAt(i % pat.length);
+    b[i] = patBytes[i % patBytes.length];
   }
   return b;
 }

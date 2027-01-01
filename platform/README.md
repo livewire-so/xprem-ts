@@ -30,6 +30,15 @@ stage-6 gate; local fake-client tests do not prove it.
 - Partial-compatibility layers are not a portability strategy:
   `nodejs_compat`, `npm:` specifiers, and Bun's Node surface each
   prove themselves per API in `conformance` before use.
+- No runtime imports another runtime's directory (stage 12, lint
+  gate): `platform/<runtime>/` and the `cmd/api` entry points may
+  import their own runtime plus the shared `platform/postgres/`
+  and `platform/node-compat/`. The latter is the one home for code
+  written against the `node:*` surface Node and Bun both implement
+  (local filesystem, Redis TCP/TLS transport, migration runner);
+  `platform/node/`, `platform/bun/`, and `platform/vercel/` hold
+  only re-export wrappers for it, so the shared surface is named
+  once instead of Bun reaching into `platform/node/`.
 - A platform implementation must not change observable behavior
   behind the interface: same bytes, same errors (translated to the
   section 5 sentinels at the same layer Go translates them), same
@@ -47,6 +56,7 @@ stage-6 gate; local fake-client tests do not prove it.
 platform/
   README.md          this file
   postgres/          shared node-postgres executor core (no node:*)
+  node-compat/       shared node:* surface (Node + Bun; no Bun.*/Deno.*)
   node/              Node.js implementations (node:* allowed)
   bun/               Bun implementations (web-standard first)
   workers/           Cloudflare Workers (bindings, waitUntil)

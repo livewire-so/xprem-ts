@@ -50,7 +50,7 @@ function parseIPv4(s: string): Uint8Array {
       if (digits === 1 && value === 0) {
         throw new ParseFailure("IPv4 field has octet with leading zero");
       }
-      value = value * 10 + (rest.charCodeAt(digits) - 0x30);
+      value = value * 10 + Number(rest[digits]);
       digits++;
       if (value > 255) {
         throw new ParseFailure("IPv4 field has value >255");

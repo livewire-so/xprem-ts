@@ -10,7 +10,7 @@
 // filled the buffer.
 
 import { PortError } from "../types/errors.ts";
-import { headerSize, magic, maxSize } from "./bsdiff.ts";
+import { headerSize, magicBytes, maxSize } from "./bsdiff.ts";
 import { Bzip2Reader } from "./bzip2.ts";
 
 // errCorruptPatch is returned by patch for anything that is not a
@@ -185,8 +185,8 @@ export function patch(old: Uint8Array, patchBytes: Uint8Array): Uint8Array {
 }
 
 function hasMagic(patchBytes: Uint8Array): boolean {
-  for (let i = 0; i < magic.length; i++) {
-    if (patchBytes[i] !== magic.charCodeAt(i)) {
+  for (let i = 0; i < magicBytes.length; i++) {
+    if (patchBytes[i] !== magicBytes[i]) {
       return false;
     }
   }

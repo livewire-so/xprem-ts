@@ -92,12 +92,13 @@ test("platform isolation: Bun global in platform/node fails", (t) => {
   assert.match(r.stderr, /bun-global count 1/);
 });
 
-test("throw plain Error is baselined, throw string is forbidden", (t) => {
+test("throw plain Error and throw string are forbidden outright", (t) => {
   let r = run(makeRepo(t, {
     "internal/a/a.ts": "export function f() { throw new Error('x'); }\n",
   }));
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /throw-plain-error internal\/a\/a\.ts: count 1 not in baseline/);
+  assert.match(r.stderr, /throw-plain-error count 1, cap 0/);
+  assert.match(r.stderr, /plain-error-construction count 1, cap 0/);
 
   r = run(makeRepo(t, {
     "internal/a/a.ts": "export function f() { throw 'x'; }\n",
@@ -116,4 +117,96 @@ test("TODO(port) in a ported file fails the cap", (t) => {
   const r = run(root);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /todo-port count 1, per-file cap 0/);
+});
+
+test("stage-12 rules: plain Error construction, Result<T,E>, radix, cause identity", (t) => {
+  let r = run(makeRepo(t, {
+    "internal/a/a.ts": "export const e = new Error('x');\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /plain-error-construction count 1/);
+
+  r = run(makeRepo(t, {
+    "internal/a/a.ts": "export type R = Result<number, string>;\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /result-type count 1/);
+
+  // A bare mirrored Go struct named Result is not the convention.
+  r = run(makeRepo(t, {
+    "internal/a/a.ts": "export class Result { ok = true; }\n",
+  }));
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run(makeRepo(t, {
+    "internal/a/a.ts": "export const n = parseInt('42');\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /parse-int-radix count 1/);
+
+  r = run(makeRepo(t, {
+    "internal/a/a.ts": "export const n = parseInt('42', 10);\n",
+  }));
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run(makeRepo(t, {
+    "internal/a/a.ts":
+      "export function f(err: Error, sentinel: Error) { return err.cause === sentinel; }\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /cause-identity-match count 1/);
+
+  // Existence checks in the helpers themselves are not identity.
+  r = run(makeRepo(t, {
+    "internal/a/a.ts":
+      "export function f(err: Error) { return err.cause !== undefined; }\n",
+  }));
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test("stage-12 rules: charCodeAt and clock reads are zero, tests included", (t) => {
+  let r = run(makeRepo(t, {
+    "internal/a/a.test.ts": "export const n = 'x'.charCodeAt(0);\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /char-code-at count 1/);
+
+  r = run(makeRepo(t, {
+    "internal/a/a.ts": "export const now = new Date();\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /date-construction count 1/);
+});
+
+test("platform isolation: cross-runtime imports fail, shared dirs pass", (t) => {
+  let r = run(makeRepo(t, {
+    "platform/bun/x.ts": "import { y } from '../node/y.ts';\nexport const z = y;\n",
+    "platform/node/y.ts": "export const y = 1;\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /platform-cross-import count 1/);
+
+  r = run(makeRepo(t, {
+    "platform/bun/x.ts":
+      "import { y } from '../node-compat/y.ts';\nexport const z = y;\n",
+    "platform/node-compat/y.ts": "export const y = 1;\n",
+    "cmd/api/bun.ts":
+      "import { y } from '../../platform/bun/x.ts';\nexport const w = y;\n",
+  }));
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run(makeRepo(t, {
+    "cmd/api/bun.ts":
+      "import { y } from '../../platform/node/y.ts';\nexport const w = y;\n",
+    "platform/node/y.ts": "export const y = 1;\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /platform-cross-import count 1/);
+
+  // The shared surface itself must stay runtime-neutral.
+  r = run(makeRepo(t, {
+    "platform/node-compat/y.ts": "export const y = Bun.file('x');\n",
+  }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /bun-global count 1/);
 });

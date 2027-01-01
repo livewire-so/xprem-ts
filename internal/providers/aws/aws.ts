@@ -919,7 +919,7 @@ async function containerCredentials(options: AwsTransportDeps): Promise<Credenti
   let url: URL;
   try {
     if (relative && (!relative.startsWith("/") || relative.startsWith("//"))) {
-      throw new Error();
+      throw new PortError("");
     }
     url = relative ? new URL("http://169.254.170.2" + relative) : new URL(full);
     const allowedHttp = ["localhost", "[::1]", "169.254.170.2", "169.254.170.23", "[fd00:ec2::23]"].includes(url.hostname)
@@ -927,7 +927,7 @@ async function containerCredentials(options: AwsTransportDeps): Promise<Credenti
     if (url.username || url.password || url.hash ||
         (relative && url.origin !== "http://169.254.170.2") ||
         !(url.protocol === "https:" || (url.protocol === "http:" && allowedHttp))) {
-      throw new Error();
+      throw new PortError("");
     }
   } catch {
     throw new PortError("invalid AWS container credentials endpoint");
@@ -1291,7 +1291,7 @@ async function readSecretInternal(secretName: string): Promise<string> {
   try {
     const endpoint = new URL(rawEndpoint);
     if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password ||
-        endpoint.search || endpoint.hash) throw new Error();
+        endpoint.search || endpoint.hash) throw new PortError("");
     endpoint.pathname = endpoint.pathname.replace(/\/?$/, "/");
     url = endpoint.href;
   } catch {

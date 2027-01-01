@@ -96,8 +96,9 @@ test("patch applies the reference patch", () => {
 test("diff patch bytes match Go goldens", { timeout: 120000 }, () => {
   const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
   const rep = (pat: string, n: number): Uint8Array => {
+    const patBytes = enc(pat);
     const b = new Uint8Array(n);
-    for (let i = 0; i < n; i++) b[i] = pat.charCodeAt(i % pat.length);
+    for (let i = 0; i < n; i++) b[i] = patBytes[i % patBytes.length];
     return b;
   };
   const lcg = (n: number, seed: number): Uint8Array => {

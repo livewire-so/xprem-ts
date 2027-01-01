@@ -536,13 +536,20 @@ function sortMapKeys(value: unknown): unknown {
   return value;
 }
 
+// ToolOutputValidationError is the server-bug failure
+// validateToolOutput raises. It is a PortError by the section-5
+// convention, but its detail is internal: toolErrorResult masks
+// this class explicitly instead of returning it verbatim.
+export class ToolOutputValidationError extends PortError {}
+
 // toolErrorResult renders a handler/validation failure the way Go's SDK
 // does: an isError result whose text is the error message. A PortError is
 // returned verbatim under the seam contract on Deps — its message is the
 // client-facing refusal by construction, never a wrapper embedding an
-// internal cause; anything else is logged and masked.
+// internal cause; anything else (including the server-bug
+// ToolOutputValidationError) is logged and masked.
 function toolErrorResult(name: string, err: unknown): McpToolResult {
-  if (err instanceof PortError) {
+  if (err instanceof PortError && !(err instanceof ToolOutputValidationError)) {
     return {
       content: [{ type: "text", text: err.message }],
       isError: true,
@@ -577,8 +584,9 @@ export function validateToolArguments(
 // validateToolOutput is applySchema's output half: the round-tripped
 // structured content must satisfy the declared output schema. A failure
 // is a server bug (the handler built a value its own schema refuses), not
-// a caller error, so it throws a plain Error and the caller sees the
-// masked internal-failure text while the detail is logged — divergence
+// a caller error, so it throws ToolOutputValidationError and the
+// caller sees the masked internal-failure text while the detail is
+// logged — divergence
 // from Go, where the SDK surfaces its validation error; the observable
 // difference only appears on a path that indicates a broken handler.
 export function validateToolOutput(
@@ -593,7 +601,7 @@ export function validateToolOutput(
       'validating "structuredContent": ',
     );
   } catch (err) {
-    throw new Error(
+    throw new ToolOutputValidationError(
       "tool output does not match its output schema: " +
         (err instanceof Error ? err.message : String(err)),
     );

@@ -28,6 +28,14 @@
 import { PortError } from "../types/errors.ts";
 import { quote } from "./strconv.ts";
 
+// Inverse of the Latin-1 byte view Regexp.replaceAll builds with
+// String.fromCharCode: byte b is the character U+00b. A table, not
+// UTF-16 unit arithmetic and not TextEncoder (which would UTF-8
+// encode bytes >= 0x80 and break byte preservation).
+const LATIN1_BYTE = new Map(
+  Array.from({ length: 256 }, (_, b) => [String.fromCharCode(b), b]),
+);
+
 export interface TranslatedPattern {
   source: string;
   flags: string;
@@ -651,7 +659,7 @@ export class Regexp {
     const replaced = this.replaceAllString(toLatin1(src), toLatin1(repl));
     const out = new Uint8Array(replaced.length);
     for (let i = 0; i < replaced.length; i++) {
-      out[i] = replaced.charCodeAt(i) & 0xff;
+      out[i] = LATIN1_BYTE.get(replaced[i]) as number;
     }
     return out;
   }

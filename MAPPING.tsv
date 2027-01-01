@@ -1208,9 +1208,14 @@ keys/.keep	keys/.keep	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	st
 mcp.json	mcp.json	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-9 shard E: keep-as-is verified against TS MCP surface; xprem server URL is operator-supplied and the /mcp route exists (routes_mcp.ts), docs MCP unchanged
 	platform/README.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/bun/localFs.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
+	platform/bun/migrations.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/bun/postgres.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/bun/redisSocket.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/bun/redisSocket.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
+	platform/node-compat/localFs.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
+	platform/node-compat/migrations.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
+	platform/node-compat/redisSocket.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
+	platform/node-compat/redisTestServer.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/node/README-deploy.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/node/localFs.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/node/migrations.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
@@ -1219,7 +1224,6 @@ mcp.json	mcp.json	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-
 	platform/node/postgres.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/node/redisSocket.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/node/redisSocket.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
-	platform/node/redisTestServer.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/postgres/README-deploy.md	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/postgres/pg-executor.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/postgres/pg-executor.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
@@ -1230,6 +1234,7 @@ mcp.json	mcp.json	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b59048c	stage-
 	platform/supabase-edge/postgres.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/supabase-edge/redisSocket.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/vercel/postgres.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
+	platform/vercel/redisSocket.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/vercel/vercel.json.example	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 platform layout and isolation rules; implementations land per runtime
 	platform/workers/cloudflare-sockets.d.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
 	platform/workers/postgres.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 platform adapter (postgres/redis sockets per runtime)
@@ -1285,6 +1290,8 @@ prometheus.yml	prometheus.yml	ported	mit	D0		6c8db842db761fffe1c755247623b8df1b5
 	scripts/porting/check-async-inventory.test.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 wave-2 async-inventory lint gate
 	scripts/porting/check-db-contract.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/check-ee-boundary.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-0 porting artifact
+	scripts/porting/check-floating-promises.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
+	scripts/porting/check-floating-promises.test.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/check-mapping.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/check-mapping.test.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart
 	scripts/porting/check-rulebook-lint.mjs	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	porting tooling; no upstream counterpart

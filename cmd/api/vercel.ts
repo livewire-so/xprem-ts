@@ -32,8 +32,9 @@
 // load-bearing. The cron path does not depend on it because the
 // scheduled cycle awaits its jobs before responding.
 
+import { utf8Bytes } from "../../internal/gostd/strings.ts";
 import { systemClock } from "../../internal/types/clock.ts";
-import { connectRedisSocket } from "../../platform/node/redisSocket.ts";
+import { connectRedisSocket } from "../../platform/vercel/redisSocket.ts";
 import { createVercelPostgresDriverFactory } from "../../platform/vercel/postgres.ts";
 import { createApp } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
@@ -81,12 +82,19 @@ export function cronAuthorized(
   secret: string,
 ): boolean {
   if (secret === "" || authorization === null) return false;
-  const expected = `Bearer ${secret}`;
-  let diff = authorization.length ^ expected.length;
-  const length = Math.max(authorization.length, expected.length);
+  let given: Uint8Array;
+  let expected: Uint8Array;
+  try {
+    given = utf8Bytes(authorization);
+    expected = utf8Bytes(`Bearer ${secret}`);
+  } catch {
+    // A lone surrogate has no UTF-8 form; it cannot be the secret.
+    return false;
+  }
+  let diff = given.length ^ expected.length;
+  const length = Math.max(given.length, expected.length);
   for (let i = 0; i < length; i++) {
-    diff |=
-      (authorization.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
+    diff |= (given[i] ?? 0) ^ (expected[i] ?? 0);
   }
   return diff === 0;
 }

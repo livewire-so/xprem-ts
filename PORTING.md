@@ -786,9 +786,22 @@ must not be parsed; `error.name` equals the class name.
   `mutation` (swap in `Promise.all` → red).
 - **Rule:** No floating promises. Every promise is awaited, returned, or
   explicitly handed to a supervised background mechanism with error
-  handling. *Why:* unhandled rejections crash Node, vanish on edge
-  runtimes, and lose writes silently. *Verify:* `lint`
-  (no-floating-promises) as a merge gate.
+  handling. An async function passed where a void callback is expected
+  is the same defect (its rejection has no observer). *Why:* unhandled
+  rejections crash Node, vanish on edge runtimes, and lose writes
+  silently. *Verify:* `lint` as a merge gate
+  *(stage-12)*: `scripts/porting/check-floating-promises.mjs` implements
+  the `@typescript-eslint/no-floating-promises` /
+  `no-misused-promises` semantics that are unambiguous — floating
+  expression statements (logical/conditional leaves included) and
+  async arguments to void-callback parameters — on the pinned
+  TypeScript compiler API, instead of adding an ESLint stack as a new
+  dependency (section 12). Assignments (stored for a later observer),
+  terminal `.catch(...)` / `.then(onOk, onErr)` chains, and `void`
+  (the explicit supervised-background acknowledgement, matching
+  typescript-eslint's `ignoreVoid` default; the supervision itself is
+  reviewed) do not fire. Test files are out of scope: `node:test`'s
+  `test()` returns a runner-supervised promise.
 - **Rule:** CPU-bound work must not block the event loop beyond runtime
   limits (Workers CPU time). Where Go parallelizes with goroutines for CPU,
   the TS design states its chunking/offload explicitly instead of assuming
@@ -1499,24 +1512,45 @@ and connection layer are ported.
   |---|---|---|
   | mirrored | `node:*`, `Buffer`, `process.*`, `Bun.*`, `Deno.*`, `AsyncLocalStorage`, `localeCompare`/`Intl.Collator`, `Math.random`, direct `Date.now`/`crypto.randomUUID`, `eval`/`new Function`, dynamic `import()` of non-literal specifiers | web-standard APIs; injected clock/RNG/ID (§8); `platform/` interfaces |
   | `platform/node/` | `Bun.*`, `Deno.*`, Workers globals | `node:*` |
-  | `platform/bun/` | Node-only APIs without a Bun conformance proof; `Bun.*` optimizations that change observable behavior | web-standard first, `Bun.*` behind the same interface |
+  | `platform/bun/` | Node-only APIs without a Bun conformance proof; `Bun.*` optimizations that change observable behavior; importing `platform/node/` (or any other runtime's directory) | web-standard first, `Bun.*` behind the same interface; shared Node-API code via `platform/node-compat/` |
+  | `platform/node-compat/` | `Bun.*`, `Deno.*`, Workers globals, importing any runtime directory | the `node:*` surface Node and Bun both implement (filesystem, TCP/TLS, migration runner), behind per-runtime re-export wrappers in `platform/node/`, `platform/bun/`, `platform/vercel/` |
   | `platform/workers/` | `node:*` without `nodejs_compat` proof per API, filesystem, raw TCP except via Hyperdrive/connect APIs, long CPU loops | bindings (R2/Hyperdrive), `waitUntil` |
   | `platform/vercel/` | edge-runtime-only assumptions in the Node-function path | Node APIs within function limits |
   | `platform/supabase-edge/` (Deno) | `node:*`/`npm:` specifiers without conformance proof, filesystem persistence | Deno web-standard surface |
   | everywhere | new dependency without gap-inventory entry (§1), `JSON.stringify` for signed/hashed bodies (§4), `===` on secrets (§9), floating promises (§6) | ported encoder, constant-time compare, supervised tasks |
   *Verify:* `lint` import/API boundary per directory; `conformance`.
 - **Rule:** The grep-checkable subset of this rulebook is a CI gate, not
-  a review hope *(stage-11)*: `scripts/porting/check-rulebook-lint.mjs`
-  enforces sections 1, 5, and 12 (barrels, import boundary and `.ts`
-  extensions, plain-`Error`/non-`Error` throws, `.sentinel`, `code`
-  string matching, one `PortError`, forbidden APIs by location,
-  `TODO(port)`/`any`/`@ts-ignore`/`@ts-expect-error` caps, erasable
-  syntax, `String.raw` non-ASCII) on mirrored/test/entry/platform
-  scopes; apps and pilot throwaway code stay out of scope.
-  Pre-existing violations are frozen as exact per-file counts in
-  `scripts/porting/rulebook-lint-baseline.tsv`: growth fails, and a
-  shrink fails until the baseline is updated in the same change, so a
-  fixed count cannot silently return. Likewise
+  a review hope *(stage-11, extended stage-12)*:
+  `scripts/porting/check-rulebook-lint.mjs` enforces sections 1, 2, 3,
+  5, 8, and 12 (barrels, import boundary and `.ts` extensions, no
+  `charCodeAt` in any port code including tests — UTF-16 units are
+  never a byte or rune source; `codePointAt` is the rune form and
+  `TextEncoder`/`utf8Bytes` the byte form, with documented Latin-1
+  byte views inverted through a table, never unit arithmetic —
+  plain-`Error` construction or throw and non-`Error` throws,
+  `.sentinel`, `code` string matching, direct `.cause` identity
+  matching, generic `Result<T, E>`, one `PortError`, direct clock
+  reads (`Date.now`, argument-less `new Date()`), `parseInt` without
+  radix, forbidden APIs by location, platform runtime isolation —
+  no runtime directory or entry point imports another runtime's
+  directory; shared code lives in `platform/postgres/` or
+  `platform/node-compat/` — `TODO(port)`/`any`/`@ts-ignore`/
+  `@ts-expect-error` caps, erasable syntax, `String.raw` non-ASCII)
+  on mirrored/test/entry/platform scopes; apps and pilot throwaway
+  code stay out of scope. Rules that need type information live in
+  their own checker (floating/misused promises, section 6). What
+  stays review-only, deliberately: `JSON.stringify` on signed/hashed
+  bodies and message-substring branching both have legitimate
+  protocol/driver-text uses a grep cannot separate from the
+  forbidden ones, and `===` on secrets needs data-flow, not text.
+  Violations that predate a rule are frozen as exact per-file counts
+  in `scripts/porting/rulebook-lint-baseline.tsv`: growth fails, and
+  a shrink fails until the baseline is updated in the same change,
+  so a fixed count cannot silently return. The stage-11 baseline
+  (plain-`Error` throws, `charCodeAt`, bun→node imports) was fixed
+  in stage 12 and the baseline ratcheted to zero entries; new rules
+  land at zero or with a reviewed baseline entry, never silent
+  growth. Likewise
   `scripts/porting/check-mapping.mjs` gates `MAPPING.tsv` reverse
   completeness: every tracked file has a row, every non-excluded
   `ts_path` exists (consolidated test suites are recorded via

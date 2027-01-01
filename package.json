@@ -7,7 +7,8 @@
     "typecheck": "tsc --noEmit",
     "check:mapping": "node scripts/porting/check-mapping.mjs",
     "check:lint": "node scripts/porting/check-rulebook-lint.mjs",
-    "test:porting": "node --test scripts/porting/upstream-diff.test.mjs scripts/porting/check-mapping.test.mjs scripts/porting/check-rulebook-lint.test.mjs"
+    "check:promises": "node scripts/porting/check-floating-promises.mjs",
+    "test:porting": "node --test scripts/porting/upstream-diff.test.mjs scripts/porting/check-mapping.test.mjs scripts/porting/check-rulebook-lint.test.mjs scripts/porting/check-floating-promises.test.mjs"
   },
   "type": "module",
   "devDependencies": {

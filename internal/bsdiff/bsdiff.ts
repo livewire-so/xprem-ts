@@ -10,12 +10,14 @@
 // keeps them far below 2^53.
 
 import { bytesCompare } from "../gostd/bytes.ts";
+import { utf8Bytes } from "../gostd/strings.ts";
 import { PortError } from "../types/errors.ts";
 import { compressBzip2 } from "./bzip2.ts";
 import { qsufsort } from "./qsufsort.ts";
 import { newKgramIndex } from "./sparse.ts";
 
 export const magic = "BSDIFF40";
+export const magicBytes = utf8Bytes(magic);
 export const headerSize = 32;
 // maxSize keeps suffix array indices within int32 and stops a corrupt
 // header from requesting an absurd allocation.
@@ -178,9 +180,7 @@ function diffInternal(
   const extraBz = compressBzip2(eb);
 
   const patch = new Uint8Array(headerSize + ctrlBz.length + diffBz.length + extraBz.length);
-  for (let i = 0; i < magic.length; i++) {
-    patch[i] = magic.charCodeAt(i);
-  }
+  patch.set(magicBytes);
   const header = new Uint8Array(24);
   offtout(BigInt(ctrlBz.length), header, 0);
   offtout(BigInt(diffBz.length), header, 8);

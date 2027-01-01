@@ -17,6 +17,7 @@
 
 import { getBindAddress, getPort } from "../../config/config.ts";
 import { systemClock } from "../../internal/types/clock.ts";
+import { PortError } from "../../internal/types/errors.ts";
 import {
   nodeDashboardAssets,
   nodeLocalFileSystem,
@@ -27,9 +28,10 @@ import {
 import { createBunPostgresDriverFactory } from "../../platform/bun/postgres.ts";
 import { connectRedisSocket } from "../../platform/bun/redisSocket.ts";
 // Schema migrations read the SQL units through node:fs, which Bun
-// provides on its Node-compatibility surface (stage-6 conformance
-// item, like the pg driver and the local filesystem above).
-import { runNodeDbMigrations } from "../../platform/node/migrations.ts";
+// provides on its Node-compatibility surface (platform/node-compat/,
+// stage-6 conformance item, like the pg driver and the local
+// filesystem above).
+import { runNodeDbMigrations } from "../../platform/bun/migrations.ts";
 import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
 import {
@@ -94,7 +96,7 @@ function bunComposeDeps(): ComposeDeps {
     postgresDriverFactory: createBunPostgresDriverFactory(),
     runDbMigrations: async (ctx, engine) => {
       if (engine.db === null) {
-        throw new Error("database engine has no pool for migrations");
+        throw new PortError("database engine has no pool for migrations");
       }
       await runNodeDbMigrations(ctx, engine.db);
     },
