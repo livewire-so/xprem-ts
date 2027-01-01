@@ -36,6 +36,7 @@ import type { BlobStore, PatchStore } from "./storage.ts";
 import type { ChannelRepository } from "./channel_service.ts";
 import { ChannelResolution, Update } from "../types/types.ts";
 import { resetCacheForTest } from "../cache/cache.ts";
+import { resetSigningKeyLoadWarningsForTest } from "../keyStore/signing_keys.ts";
 import { ClientUpdateResolution } from "./update_service.ts";
 import { ManifestResponseEntry } from "./update_service.ts";
 import type { UpdateRepository, UpdateService } from "./update_service.ts";
@@ -341,4 +342,53 @@ test("metrics failure does not kill the poll", async () => {
   );
   assert.equal(decision.update, null);
   assert.equal(decision.branchName, "main");
+});
+
+test("F-5 judge fixture: key configured but unreadable is manifest 500, never unsigned, with one warning", async () => {
+  const logLines: string[] = [];
+  resetConfigForTest();
+  resetSigningKeyLoadWarningsForTest();
+  initConfigDefaults(() => "", {
+    logger: {
+      printf: (format, ...args) => {
+        logLines.push([format, ...args].join(" "));
+      },
+      fatalf: (format) => {
+        throw new Error(format);
+      },
+    },
+  });
+  resetServicesDepsForTest();
+  initServicesDeps({ log: () => {}, print: () => {} });
+  // The keyId is configured ("main") and a private source is set,
+  // but the source cannot be loaded (invalid base64). This is the
+  // F-5 shape: the answer must be a 500 with no signature header,
+  // never an unsigned 200 manifest.
+  const app = new AppConfig({
+    id: "app-unreadable-key",
+    name: "app",
+    keys: new KeysConfig({
+      mode: keysModeEnvironment,
+      publicB64: base64StdEncode(utf8Bytes("public-pem")),
+      privateB64: "!!!not-base64!!!",
+    }),
+  });
+  const service = await protocolService(app);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await service.putResponse(
+      backgroundContext(),
+      new ManifestRequestParams({
+        appId: "app-unreadable-key",
+        protocolVersion: 1n,
+        signingKeyId: "main",
+      }),
+      utf8Bytes('{"id":"x"}'),
+      "manifest",
+    );
+    assert.equal(response.status, 500);
+    assert.ok(!(await response.text()).toLowerCase().includes("expo-signature"));
+  }
+  const warnings = logLines.filter((line) => line.includes("[SIGNING KEY]"));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /app-unreadable-key/);
 });

@@ -184,8 +184,8 @@ async function commitAppChange(projectDir, gitEnv, marker) {
   });
 }
 
-function distHashes(projectDir) {
-  const dist = join(projectDir, "dist");
+function distHashes(projectDir, subdir = "dist") {
+  const dist = join(projectDir, subdir);
   const out = [];
   const walk = (dir, prefix) => {
     for (const name of readdirSync(dir).sort()) {
@@ -259,8 +259,52 @@ async function main() {
       "-m", message,
     ];
 
-    // Publish v1 (real export, both platforms).
+    // Warm-up export (stage-10 A-12): a cold Metro cache produced
+    // different bundle bytes on the first export than on the warm
+    // second one, so the unchanged publish created a new update and
+    // the republish picker then selected that extra update (first
+    // local run 3/14, second run 14/14). Run the exact export eoas
+    // publish runs (same platforms, same TMPDIR cache, same
+    // EXPO_NO_DOTENV) once into a throwaway directory first, so
+    // publish v1 is already the warm-cache bytes and the unchanged
+    // publish below is a strict no-change assertion again -- no
+    // re-run-once guidance needed. A warm-up failure fails the
+    // harness; it is never skipped silently.
     let started = Date.now();
+    let warmupError = null;
+    try {
+      await execFileP(
+        join(projectDir, "node_modules", ".bin", "expo"),
+        [
+          "export",
+          "--output-dir", "dist-warmup",
+          // eoas publish defaults dumpSourcemap on; without it
+          // Hermes bakes a random temp path into the bytecode and
+          // no two exports hash the same, and warming the cache
+          // for the no-sourcemap transform does not warm the
+          // sourcemap transform publish actually runs (measured:
+          // warm-up without this flag still left v1 != unchanged).
+          "--dump-sourcemap",
+          "--platform", "ios",
+          "--platform", "android",
+        ],
+        { cwd: projectDir, env: { ...env, EXPO_NO_DOTENV: "1" } },
+      );
+    } catch (error) {
+      warmupError = error;
+    }
+    console.log(
+      `  INFO warm-up export took ${Math.round((Date.now() - started) / 1000)}s` +
+        (warmupError ? `, failed: ${warmupError.message}` : ""),
+    );
+    checker.check("warm-up export exits 0 (cold-cache byte stability)",
+      warmupError === null,
+      warmupError ? String(warmupError.stderr ?? warmupError.message).slice(-800) : "");
+    console.log(`  INFO dist after warm-up: ${distHashes(projectDir, "dist-warmup")}`);
+    rmSync(join(projectDir, "dist-warmup"), { recursive: true, force: true });
+
+    // Publish v1 (real export, both platforms).
+    started = Date.now();
     const publishV1 = await runEoas(projectDir, publishArgs("conformance v1"), env);
     console.log(`  INFO eoas publish v1 took ${Math.round((Date.now() - started) / 1000)}s, exit ${publishV1.code}`);
     checker.check("eoas publish v1 (ios+android, real export) exits 0",

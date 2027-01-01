@@ -11,6 +11,7 @@ import {
   type AppConfig,
   type KeysMode,
 } from "../../config/apps.ts";
+import { configLogger } from "../../config/config.ts";
 import { sealAESGCM, unsealAESGCM } from "../crypto/crypto.ts";
 import { errorf } from "../gostd/fmt.ts";
 import { stringFromUtf8, utf8Bytes } from "../gostd/strings.ts";
@@ -71,6 +72,43 @@ export async function readPrivateKey(
   return readKey(app, keyId, false, readSecretFn);
 }
 
+// Operator alarm for a configured signing key that cannot be loaded
+// (stage-6 security review F-5 remainder). The read paths collapse a
+// load failure to the empty key (mainPublicKey/mainPrivateKey) and
+// the manifest path fails closed with a 500, but without this line a
+// key that silently reads as "not configured" can downgrade an app
+// to unsigned if the keyId is also lost, with no alarm. One warning
+// per (app, key, half, mode) per process: a manifest poll must not
+// turn a broken key source into a log flood, and the first line is
+// the actionable one. Key material and secret names are never
+// logged; the app/key/mode triple is enough to find the source.
+const signingKeyLoadWarned = new Set<string>();
+
+export function resetSigningKeyLoadWarningsForTest(): void {
+  signingKeyLoadWarned.clear();
+}
+
+function warnSigningKeyLoadFailure(
+  app: AppConfig,
+  keyId: string,
+  wantPublicKey: boolean,
+  mode: KeysMode,
+): void {
+  const half = wantPublicKey ? "public" : "private";
+  const tuple = [app.id, keyId, half, mode].join("|");
+  if (signingKeyLoadWarned.has(tuple)) {
+    return;
+  }
+  signingKeyLoadWarned.add(tuple);
+  configLogger().printf(
+    "⚠️  [SIGNING KEY] configured %s signing key for app %s (key %s, mode %s) could not be loaded; requests needing it fail closed (manifest 500, never unsigned). Check the key source.",
+    half,
+    app.id,
+    keyId,
+    mode,
+  );
+}
+
 export async function readKey(
   app: AppConfig,
   keyId: string,
@@ -85,22 +123,35 @@ export async function readKey(
     ? signingKey.keys.publicKeySource()
     : signingKey.keys.privateKeySource();
   let keyPem = "";
-  switch (signingKey.keys.mode) {
-    case keysModeLocal:
-      keyPem = await readPemFile(source);
-      break;
-    case keysModeEnvironment:
-      keyPem = decodeB64(source);
-      break;
-    case keysModeDatabase:
-      keyPem = await unseal(source, sealedKeyAad(app.id, keyId, wantPublicKey));
-      break;
-    case keysModeAwssm:
-    case keysModeGcpsm:
-      keyPem = await readSecretFn(signingKey.keys.mode, source);
-      break;
+  try {
+    switch (signingKey.keys.mode) {
+      case keysModeLocal:
+        keyPem = await readPemFile(source);
+        break;
+      case keysModeEnvironment:
+        keyPem = decodeB64(source);
+        break;
+      case keysModeDatabase:
+        keyPem = await unseal(source, sealedKeyAad(app.id, keyId, wantPublicKey));
+        break;
+      case keysModeAwssm:
+      case keysModeGcpsm:
+        keyPem = await readSecretFn(signingKey.keys.mode, source);
+        break;
+    }
+  } catch (err) {
+    // A configured source that throws (sealed blob that does not
+    // open, secret manager refusal) is the F-5 alarm case; an empty
+    // source is simply unconfigured and stays silent.
+    if (source !== "") {
+      warnSigningKeyLoadFailure(app, keyId, wantPublicKey, signingKey.keys.mode);
+    }
+    throw err;
   }
   if (keyPem === "") {
+    if (source !== "") {
+      warnSigningKeyLoadFailure(app, keyId, wantPublicKey, signingKey.keys.mode);
+    }
     throw errorf("could not load the app signing key");
   }
   return keyPem;

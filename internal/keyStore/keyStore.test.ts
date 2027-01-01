@@ -40,6 +40,7 @@ import {
   privateSigningKey,
   readPublicKey,
   readableSecret,
+  resetSigningKeyLoadWarningsForTest,
   sealKeyPair,
   sealedKeyAad,
 } from "./signing_keys.ts";
@@ -50,14 +51,22 @@ const masterKeyB64 = base64StdEncode(masterKey);
 
 let env: Map<string, string>;
 let files: Map<string, string>;
+let logLines: string[];
 
 function setup(overrides: Record<string, string> = {}): void {
   resetConfigForTest();
   resetKeyStoreDepsForTest();
   env = new Map(Object.entries(overrides));
   files = new Map();
+  logLines = [];
+  resetSigningKeyLoadWarningsForTest();
   initConfigDefaults((key) => env.get(key) ?? "", {
-    logger: { printf: () => {}, fatalf: (format) => { throw new Error(format); } },
+    logger: {
+      printf: (format, ...args) => {
+        logLines.push([format, ...args].join(" "));
+      },
+      fatalf: (format) => { throw new Error(format); },
+    },
   });
   initKeyStoreDeps({
     readFile: async (path) => {
@@ -416,6 +425,55 @@ test("readPemFile distinguishes open and read failures", async () => {
       "Error opening key file: open /keys/public.pem: no such file or directory",
     ]);
     assert.equal(await readPemFile(""), "");
+  } finally {
+    teardown();
+  }
+});
+
+test("F-5: configured-but-unreadable signing key warns once; unconfigured stays silent", async () => {
+  setup();
+  try {
+    // Unconfigured: empty source reads as "" with no alarm.
+    const bare = appWithKeys("app-bare", new KeysConfig({ mode: keysModeEnvironment }));
+    assert.equal(await mainPrivateKey(bare), "");
+    assert.equal(logLines.filter((line) => line.includes("[SIGNING KEY]")).length, 0);
+
+    // Configured but unreadable (invalid base64): still "" on the
+    // read path, but the operator alarm fires exactly once per
+    // (app, key, half, mode) however often the poll retries.
+    const broken = appWithKeys(
+      "app-broken",
+      new KeysConfig({
+        mode: keysModeEnvironment,
+        publicB64: base64StdEncode(utf8Bytes("public-pem")),
+        privateB64: "!!!not-base64!!!",
+      }),
+    );
+    assert.equal(await mainPrivateKey(broken), "");
+    assert.equal(await mainPrivateKey(broken), "");
+    await assert.rejects(() => privateSigningKey(broken, "main"));
+    const warnings = logLines.filter((line) => line.includes("[SIGNING KEY]"));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /app-broken/);
+    assert.match(warnings[0], /private/);
+    assert.match(warnings[0], /never unsigned/);
+    // The key material itself is never in the alarm.
+    assert.ok(!warnings[0].includes("not-base64"));
+
+    // A local key whose file is missing alarms the same way.
+    const missingFile = appWithKeys(
+      "app-missing-file",
+      new KeysConfig({
+        mode: keysModeLocal,
+        publicPath: "/keys/absent-public.pem",
+        privatePath: "/keys/absent-private.pem",
+      }),
+    );
+    assert.equal(await mainPublicKey(missingFile), "");
+    assert.equal(
+      logLines.filter((line) => line.includes("[SIGNING KEY]")).length,
+      2,
+    );
   } finally {
     teardown();
   }
