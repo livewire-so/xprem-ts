@@ -16,20 +16,16 @@ name: eoas E2E (heavy fixture)
 # CONFORMANCE_PG_ADMIN_URL + CONFORMANCE_SEED_BIN. No eoas patch,
 # no upstream checkout.
 #
-# First-run caveat: this workflow has not yet executed on a CI
-# runner; the first dispatch/scheduled run is the confirmation.
-# Stage-9 shard D re-ran both harnesses locally against Postgres
-# 16.4 (2027-01-01): eoas-e2e 8/8, eoas-publish 14/14 on the
-# second run (2m11s wall including the 33s fixture install). The
-# first local publish run failed the unchanged-publish check: the
-# cold-cache first export produced different bundle bytes than the
-# warm second export, so a new update was created and the pty
-# republish picker then selected that extra update (3/14 checks).
-# If the first CI run fails exactly that way (dist hash INFO lines
-# differ between publish v1 and the unchanged publish), re-run the
-# job once before treating it as a regression; a repeat failure on
-# a warm cache is a real defect. See
-# docs/porting/stage9-eoas-ledger.md for the first-run checklist.
+# History: stage-9 shard D re-ran both harnesses locally against
+# Postgres 16.4 (2027-01-01): eoas-e2e 8/8, eoas-publish 14/14 on
+# the second run. The first local publish run failed the
+# unchanged-publish check because a cold Metro cache produced
+# different bundle bytes on the first export than on the warm
+# second one. Stage-10 A-12 retired the old re-run-once guidance:
+# eoas-publish.mjs now runs a warm-up export (the exact export
+# eoas publish runs) before publish v1, so the unchanged publish
+# is a strict no-change assertion. A failure there is a real
+# defect, not a cold-cache artifact to re-run away.
 
 on:
   workflow_dispatch:

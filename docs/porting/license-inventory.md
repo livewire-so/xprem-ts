@@ -32,7 +32,7 @@ distribution.
 | --- | --- | --- |
 | asset | 114 | 87170 |
 | ee | 266 | 0 |
-| mit | 712 | 108440 |
+| mit | 712 | 108471 |
 
 ## Distribution allowlist
 

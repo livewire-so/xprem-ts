@@ -16,7 +16,7 @@
     },
     "mit": {
       "files": 712,
-      "loc": 108440
+      "loc": 108471
     }
   },
   "by_difficulty": {
@@ -26,7 +26,7 @@
     },
     "D1": {
       "files": 403,
-      "loc": 52541
+      "loc": 52572
     },
     "D2": {
       "files": 113,
@@ -148,7 +148,7 @@
     },
     "scripts": {
       "files": 1,
-      "loc": 70
+      "loc": 101
     },
     "skills": {
       "files": 4,
@@ -182,7 +182,7 @@
     },
     "ported": {
       "files": 730,
-      "loc": 166041
+      "loc": 166072
     },
     "stub": {
       "files": 266,
@@ -1388,7 +1388,7 @@
     },
     "scripts": {
       "files": 1,
-      "loc": 70,
+      "loc": 101,
       "license": "mit",
       "deps": []
     },
@@ -3027,7 +3027,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 167660
+        "loc": 167691
       },
       "config": {
         "files": 2,

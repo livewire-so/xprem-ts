@@ -8,10 +8,25 @@
 // served to a client; this harness only diffs them.
 //
 // What local shadow cannot prove: production-shaped data volume and
-// topology, CDN/proxy in path, shared-cache namespace isolation
-// (here each process has CACHE_MODE=local, so namespaces are
-// process-private by construction), and device verification. Those
-// stay release-gate items (stage6-hosting.md section 6).
+// topology, CDN/proxy in path, and device verification. Those stay
+// release-gate items (stage6-hosting.md section 6). Shared-cache
+// namespace isolation is the --shared-redis mode below (stage-10
+// A-16): both legs run CACHE_MODE=redis against one Redis with
+// distinct CACHE_KEY_PREFIX namespaces, the two namespaces must
+// both be populated and disjoint, and the manifest diff must be 0
+// once both legs converge. Separate namespaces deliberately break
+// cross-leg cache invalidation (measured 2027-01-01: after the
+// shadow published v3, the primary kept serving its cached v2
+// envelope; after the primary rolled back, the shadow kept its
+// cached envelope) -- so in this mode the harness polls for
+// convergence and reports the lag, bounded by the 60s envelope
+// TTL, instead of asserting an instant diff a restart no longer
+// guarantees (restart does not clear Redis). That lag is the
+// recorded cost of namespace isolation; a shadow that must never
+// lag runs with its cache disabled or shares the primary
+// namespace and accepts the pollution risk instead. The default
+// mode keeps CACHE_MODE=local (namespaces process-private by
+// construction, restart clears them).
 //
 // One behaviour is measured rather than assumed: after a publish
 // through the primary, the shadow's local manifest cache may serve
@@ -22,8 +37,11 @@
 //
 // Requires CONFORMANCE_PG_ADMIN_URL, CONFORMANCE_SEED_BIN,
 // CONFORMANCE_GO_BIN (prebuilt oracle; never built here).
+// --shared-redis additionally requires CONFORMANCE_REDIS_ADDR
+// (host:port of one Redis both legs share).
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { createConnection } from "node:net";
 import { parseMultipartStrict } from "../judge/blackbox.mjs";
 import {
   API_KEYS,
@@ -132,8 +150,74 @@ async function compareManifest(checker, label, go, ts, headers) {
   return normalizeManifest(tsResult);
 }
 
+// Minimal RESP client for the namespace-isolation assertions:
+// KEYS <prefix>:* against the shared Redis, parsed strictly enough
+// to list the keys each leg actually wrote. No dependency: the
+// harness judges the server black-box, and this reads only the
+// cache keyspace the two legs were told to namespace.
+function redisKeys(addr, pattern) {
+  const [host, portText] = addr.split(":");
+  const port = Number(portText);
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host, port });
+    let buffer = Buffer.alloc(0);
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`redis KEYS timed out (${addr})`));
+    }, 10_000);
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    socket.once("connect", () => {
+      const args = ["KEYS", pattern];
+      const frame =
+        `*${args.length}\r\n` +
+        args.map((arg) => `$${Buffer.byteLength(arg)}\r\n${arg}\r\n`).join("");
+      socket.write(frame);
+    });
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      const parsed = parseRespArray(buffer);
+      if (parsed === null) return; // incomplete; wait for more
+      clearTimeout(timer);
+      socket.end();
+      if (parsed instanceof Error) reject(parsed);
+      else resolve(parsed);
+    });
+  });
+}
+
+// Parse one RESP array of bulk strings. Returns null when the
+// buffer is incomplete, an Error for a Redis error reply.
+function parseRespArray(buffer) {
+  const text = buffer.toString("utf8");
+  if (text.startsWith("-")) {
+    const end = text.indexOf("\r\n");
+    return end < 0 ? null : new Error(text.slice(1, end));
+  }
+  if (!text.startsWith("*")) return new Error(`unexpected RESP reply: ${text.slice(0, 80)}`);
+  let offset = text.indexOf("\r\n");
+  if (offset < 0) return null;
+  const count = Number(text.slice(1, offset));
+  offset += 2;
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    if (text[offset] !== "$") return null;
+    const lenEnd = text.indexOf("\r\n", offset);
+    if (lenEnd < 0) return null;
+    const len = Number(text.slice(offset + 1, lenEnd));
+    const start = lenEnd + 2;
+    if (text.length < start + len + 2) return null;
+    items.push(text.slice(start, start + len));
+    offset = start + len + 2;
+  }
+  return items;
+}
+
 async function main() {
-  parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2));
+  const sharedRedis = args["shared-redis"] !== undefined;
   const adminURL = process.env.CONFORMANCE_PG_ADMIN_URL;
   const seedBin = process.env.CONFORMANCE_SEED_BIN;
   const goBin = process.env.CONFORMANCE_GO_BIN;
@@ -143,15 +227,41 @@ async function main() {
       "CONFORMANCE_PG_ADMIN_URL, CONFORMANCE_SEED_BIN and CONFORMANCE_GO_BIN are required",
     );
   }
+  const redisAddr = process.env.CONFORMANCE_REDIS_ADDR;
+  if (sharedRedis && !redisAddr) {
+    return notRun(
+      "shadow --shared-redis",
+      "CONFORMANCE_REDIS_ADDR (host:port) is required",
+    );
+  }
+  // Distinct namespaces on one shared Redis (A-16). The run-unique
+  // suffix keeps a previous run's keys from satisfying the
+  // populated-namespace assertions.
+  const runSuffix = randomBytes(4).toString("hex");
+  const goPrefix = `shadow-go-${runSuffix}`;
+  const tsPrefix = `shadow-ts-${runSuffix}`;
+  const cacheEnv = (prefix) =>
+    sharedRedis
+      ? {
+          CACHE_MODE: "redis",
+          REDIS_HOST: redisAddr.split(":")[0],
+          REDIS_PORT: redisAddr.split(":")[1] ?? "6379",
+          CACHE_KEY_PREFIX: prefix,
+        }
+      : {};
   const workDir = makeWorkDir("shadow");
-  const checker = new Checker("shadow go-primary/ts-shadow");
+  const checker = new Checker(
+    sharedRedis
+      ? "shadow go-primary/ts-shadow (shared Redis, separate namespaces)"
+      : "shadow go-primary/ts-shadow",
+  );
   let seeded = null;
   let go = null;
   let ts = null;
   try {
     seeded = await createSeeded({ seedBin, adminURL, workDir, label: "shadow" });
-    go = await startSeededServer({ kind: "go", goBin, seeded, workDir, label: "shadow-go" });
-    ts = await startSeededServer({ kind: "node", goBin, seeded, workDir, label: "shadow-ts" });
+    go = await startSeededServer({ kind: "go", goBin, seeded, workDir, label: "shadow-go", extraEnv: cacheEnv(goPrefix) });
+    ts = await startSeededServer({ kind: "node", goBin, seeded, workDir, label: "shadow-ts", extraEnv: cacheEnv(tsPrefix) });
     checker.check("both servers ready", go.readyStatus === 200 && ts.readyStatus === 200,
       `go ${go.readyStatus} ts ${ts.readyStatus}`);
 
@@ -165,11 +275,43 @@ async function main() {
     // Cache-age behaviour is measured separately at the end.
     await ts.stop();
     await go.stop();
-    go = await startSeededServer({ kind: "go", goBin, seeded, workDir, label: "shadow-go-2" });
-    ts = await startSeededServer({ kind: "node", goBin, seeded, workDir, label: "shadow-ts-2" });
+    go = await startSeededServer({ kind: "go", goBin, seeded, workDir, label: "shadow-go-2", extraEnv: cacheEnv(goPrefix) });
+    ts = await startSeededServer({ kind: "node", goBin, seeded, workDir, label: "shadow-ts-2", extraEnv: cacheEnv(tsPrefix) });
     checker.check("both servers ready after restart",
       go.readyStatus === 200 && ts.readyStatus === 200,
       `go ${go.readyStatus} ts ${ts.readyStatus}`);
+
+    if (sharedRedis) {
+      // Convergence before comparison (see header): each leg may
+      // hold the other leg's pre-publish envelope in its own
+      // namespace until the envelope TTL expires. Poll the iOS
+      // manifest diff to 0 and report the lag; the full comparison
+      // set below then asserts diff 0 on converged legs.
+      const started = Date.now();
+      let lagMs = null;
+      let lastDiffs = [];
+      while (Date.now() - started < 180_000) {
+        const [goResult, tsResult] = await Promise.all([
+          raw(go.base, "/manifest", { headers: manifestHeaders() }),
+          raw(ts.base, "/manifest", { headers: manifestHeaders() }),
+        ]);
+        lastDiffs = diffManifests(
+          normalizeManifest(goResult),
+          normalizeManifest(tsResult),
+        );
+        if (lastDiffs.length === 0) {
+          lagMs = Date.now() - started;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+      checker.check("shared Redis: legs converge to identical manifest",
+        lagMs !== null,
+        lagMs !== null
+          ? `converged after ${lagMs}ms (separate-namespace envelope TTL)`
+          : `no convergence in 180s; last diffs: ${lastDiffs.join("; ")}`);
+      console.log(`  INFO shared-redis convergence lag after cross-leg publish: ${lagMs}ms`);
+    }
 
     await compareManifest(checker, "ios unsigned, outdated client", go, ts, manifestHeaders());
     await compareManifest(checker, "ios signed (expect-signature)", go, ts,
@@ -234,6 +376,49 @@ async function main() {
       }
     }
 
+    if (sharedRedis) {
+      // Namespace isolation evidence (A-16): both legs really used
+      // the shared Redis (their namespaces are populated), the
+      // namespaces are disjoint, and no key in either namespace
+      // carries the other leg's prefix -- cross-client manifest
+      // confusion through a shared cache would need exactly that
+      // leakage. The manifest diffs above already assert the wire
+      // consequence (diff 0); this asserts the keyspace cause.
+      const [goKeys, tsKeys] = await Promise.all([
+        redisKeys(redisAddr, `${goPrefix}:*`),
+        redisKeys(redisAddr, `${tsPrefix}:*`),
+      ]);
+      console.log(
+        `  INFO shared-redis namespaces: go ${goKeys.length} keys, ts ${tsKeys.length} keys`,
+      );
+      checker.check("shared Redis: primary namespace populated",
+        goKeys.length > 0, `${goKeys.length} keys under ${goPrefix}:`);
+      checker.check("shared Redis: shadow namespace populated",
+        tsKeys.length > 0, `${tsKeys.length} keys under ${tsPrefix}:`);
+      const tsKeySet = new Set(tsKeys);
+      checker.check("shared Redis: namespaces disjoint, no cross-leg keys",
+        goKeys.every((key) => !tsKeySet.has(key)) &&
+          goKeys.every((key) => key.startsWith(`${goPrefix}:`)) &&
+          tsKeys.every((key) => key.startsWith(`${tsPrefix}:`)),
+        `go sample ${goKeys[0] ?? "-"} ts sample ${tsKeys[0] ?? "-"}`);
+      // Two device ids through the shadow leg agree on the same
+      // update: no per-client envelope leakage via the shared cache.
+      const [deviceA, deviceB] = await Promise.all([
+        raw(ts.base, "/manifest", {
+          headers: manifestHeaders({ "eas-client-id": "00000000-0000-4000-8000-0000000000a1" }),
+        }),
+        raw(ts.base, "/manifest", {
+          headers: manifestHeaders({ "eas-client-id": "00000000-0000-4000-8000-0000000000a2" }),
+        }),
+      ]);
+      const diffsAB = diffManifests(
+        normalizeManifest(deviceA),
+        normalizeManifest(deviceB),
+      );
+      checker.check("shared Redis: two device ids, same shadow envelope",
+        diffsAB.length === 0, diffsAB.join("; "));
+    }
+
     // Rollback through the primary, then the directive comparison.
     // The shadow may hold a cached envelope; poll for convergence
     // and report the lag instead of hiding it.
@@ -256,7 +441,7 @@ async function main() {
     checker.check("shadow converges to rollback directive byte-identically",
       lagMs !== null,
       lagMs !== null
-        ? `converged after ${lagMs}ms (local-cache TTL lag, primary publish path)`
+        ? `converged after ${lagMs}ms (${sharedRedis ? "shared-Redis separate-namespace" : "local-cache"} TTL lag, primary publish path)`
         : `no convergence in 120s; last diffs: ${lastDiffs.join("; ")}`);
     console.log(`  INFO shadow convergence lag after primary rollback: ${lagMs}ms`);
     void v2;

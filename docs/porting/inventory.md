@@ -21,14 +21,14 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 87170 |
 | ee | 266 | 0 |
-| mit | 712 | 108440 |
+| mit | 712 | 108471 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
 | D0 | 505 | 106856 |
-| D1 | 403 | 52541 |
+| D1 | 403 | 52572 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
 
@@ -63,7 +63,7 @@ repository root.
 | keys | 1 | 0 |
 | mcp.json | 1 | 12 |
 | prometheus.yml | 1 | 10 |
-| scripts | 1 | 70 |
+| scripts | 1 | 101 |
 | skills | 4 | 330 |
 | sqlc.yaml | 1 | 27 |
 | test | 90 | 58564 |
@@ -76,7 +76,7 @@ repository root.
 | excluded | 87 | 18184 |
 | generated | 4 | 7728 |
 | pending | 5 | 3657 |
-| ported | 730 | 166041 |
+| ported | 730 | 166072 |
 | stub | 266 | 0 |
 
 ## Apps

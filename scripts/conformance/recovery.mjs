@@ -4,10 +4,12 @@
 // Rehearsed here, each step timed:
 //   1. Backup: Postgres database copy (CREATE DATABASE ... TEMPLATE,
 //      a real server-side copy) plus a filesystem copy of the local
-//      bucket. This is not pg_dump/PITR -- the local embedded
-//      Postgres ships no pg_dump -- so the rehearsal proves the
-//      restore-and-verify procedure and reference consistency, not
-//      a production backup tool.
+//      bucket. With --pg-dump (stage-10 A-17) the database backup
+//      is instead a real pg_dump custom-format artifact and the
+//      restore is pg_restore into a freshly created empty database:
+//      the artifact an operator would actually carry off-host. The
+//      template-copy default remains for environments whose
+//      Postgres ships no client tools. Neither mode is PITR.
 //   2. Disaster: the live database is dropped and the live bucket
 //      directory is deleted.
 //   3. Restore: backup database renamed into place, bucket copied
@@ -35,8 +37,12 @@
 // Requires CONFORMANCE_PG_ADMIN_URL, CONFORMANCE_SEED_BIN.
 // The admin connection must be able to CREATE/DROP/RENAME databases
 // it owns; only databases created by this run are touched.
+// --pg-dump additionally requires pg_dump/pg_restore client tools
+// (CONFORMANCE_PG_DUMP_BIN / CONFORMANCE_PG_RESTORE_BIN override the
+// binary names); missing tools are NOT RUN, never a pass.
 
-import { cpSync, existsSync, renameSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { cpSync, existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { parseMultipartStrict } from "../judge/blackbox.mjs";
 import { join } from "node:path";
 import {
@@ -47,6 +53,7 @@ import {
   RUNTIME,
   createSeeded,
   dbURLFor,
+  execFileP,
   dropSeeded,
   fetchManifest,
   makeWorkDir,
@@ -126,8 +133,34 @@ function timed(label, startedAt) {
   return ms;
 }
 
+// pg_dump/pg_restore connection arguments from the admin URL. The
+// password travels in PGPASSWORD, never in argv (visible in ps).
+function pgClientArgs(adminURL, dbName) {
+  const url = new URL(adminURL);
+  return {
+    args: [
+      "-h", url.hostname,
+      "-p", url.port || "5432",
+      "-U", decodeURIComponent(url.username),
+      "-d", dbName,
+    ],
+    env: {
+      ...process.env,
+      PGPASSWORD: decodeURIComponent(url.password),
+      PGSSLMODE: url.searchParams.get("sslmode") || "prefer",
+    },
+  };
+}
+
+function toolAvailable(bin) {
+  return new Promise((resolve) => {
+    execFile(bin, ["--version"], (error) => resolve(!error));
+  });
+}
+
 async function main() {
-  parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2));
+  const pgDumpMode = args["pg-dump"] !== undefined;
   const adminURL = process.env.CONFORMANCE_PG_ADMIN_URL;
   const seedBin = process.env.CONFORMANCE_SEED_BIN;
   if (!adminURL || !seedBin) {
@@ -135,8 +168,24 @@ async function main() {
   }
   const problem = validateAdminURL(adminURL);
   if (problem) return notRun("recovery", problem);
+  const pgDumpBin = process.env.CONFORMANCE_PG_DUMP_BIN || "pg_dump";
+  const pgRestoreBin = process.env.CONFORMANCE_PG_RESTORE_BIN || "pg_restore";
+  if (pgDumpMode) {
+    for (const [label, bin] of [["pg_dump", pgDumpBin], ["pg_restore", pgRestoreBin]]) {
+      if (!(await toolAvailable(bin))) {
+        return notRun(
+          "recovery --pg-dump",
+          `${label} client tool not available (${bin} --version failed); install postgresql-client or set CONFORMANCE_PG_DUMP_BIN/CONFORMANCE_PG_RESTORE_BIN`,
+        );
+      }
+    }
+  }
   const workDir = makeWorkDir("recovery");
-  const checker = new Checker("recovery rehearsal (local)");
+  const checker = new Checker(
+    pgDumpMode
+      ? "recovery rehearsal (local, pg_dump artifact)"
+      : "recovery rehearsal (local)",
+  );
   let seeded = null;
   let server = null;
   let backupDb = null;
@@ -156,10 +205,33 @@ async function main() {
 
     // 1. Backup.
     let started = Date.now();
-    await adminSql(adminURL, `CREATE DATABASE "${backupDb}" TEMPLATE "${seeded.dbName}"`);
+    const dumpPath = join(workDir, "backup.dump");
+    if (pgDumpMode) {
+      const { args: connArgs, env: connEnv } = pgClientArgs(adminURL, seeded.dbName);
+      await execFileP(pgDumpBin, ["-Fc", ...connArgs, "-f", dumpPath], {
+        env: connEnv,
+      });
+      const dumpBytes = statSync(dumpPath).size;
+      // The artifact must be a readable custom-format archive with
+      // table entries, not an empty or truncated file that only
+      // fails at restore time.
+      const { stdout: listing } = await execFileP(pgRestoreBin, ["--list", dumpPath]);
+      const tableEntries = listing.split("\n").filter((line) => line.includes(" TABLE ")).length;
+      checker.check("pg_dump artifact is a readable archive with tables",
+        dumpBytes > 0 && tableEntries > 0,
+        `${dumpBytes} bytes, ${tableEntries} TABLE entries`);
+      console.log(`  INFO pg_dump artifact: ${dumpBytes} bytes, ${tableEntries} TABLE entries`);
+    } else {
+      await adminSql(adminURL, `CREATE DATABASE "${backupDb}" TEMPLATE "${seeded.dbName}"`);
+    }
     const bucketBackup = join(workDir, "bucket-backup");
     cpSync(seeded.bucketDir, bucketBackup, { recursive: true });
-    timed("backup (database template copy + bucket copy)", started);
+    timed(
+      pgDumpMode
+        ? "backup (pg_dump custom-format artifact + bucket copy)"
+        : "backup (database template copy + bucket copy)",
+      started,
+    );
 
     // 2. Disaster: drop live DB, delete live bucket.
     started = Date.now();
@@ -170,10 +242,32 @@ async function main() {
 
     // 3. Restore.
     started = Date.now();
-    await adminSql(adminURL, `ALTER DATABASE "${backupDb}" RENAME TO "${seeded.dbName}"`);
-    backupDb = null; // renamed into place; cleanup owns it via seeded
+    if (pgDumpMode) {
+      // Fresh empty database, then the artifact: exactly the
+      // off-host restore an operator performs, no template copy
+      // and no pre-existing schema to lean on. --exit-on-error so
+      // a partial restore fails the rehearsal instead of booting
+      // against half a schema.
+      await adminSql(adminURL, `CREATE DATABASE "${seeded.dbName}"`);
+      backupDb = null; // no template backup exists in this mode
+      const { args: connArgs, env: connEnv } = pgClientArgs(adminURL, seeded.dbName);
+      await execFileP(
+        pgRestoreBin,
+        ["--exit-on-error", "--no-owner", ...connArgs, dumpPath],
+        { env: connEnv },
+      );
+      checker.check("pg_restore into empty database exits clean", true);
+    } else {
+      await adminSql(adminURL, `ALTER DATABASE "${backupDb}" RENAME TO "${seeded.dbName}"`);
+      backupDb = null; // renamed into place; cleanup owns it via seeded
+    }
     cpSync(bucketBackup, seeded.bucketDir, { recursive: true });
-    timed("restore (rename DB into place + bucket copy back)", started);
+    timed(
+      pgDumpMode
+        ? "restore (create empty DB + pg_restore + bucket copy back)"
+        : "restore (rename DB into place + bucket copy back)",
+      started,
+    );
 
     started = Date.now();
     server = await startSeededServer({

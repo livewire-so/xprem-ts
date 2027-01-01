@@ -21,6 +21,7 @@ on:
       - 'platform/**'
       - 'apps/dashboard/**'
       - '.github/workflows/docker.yml'
+      - 'scripts/test-docker-nonroot.sh'
   pull_request:
     paths:
       - 'Dockerfile'
@@ -33,6 +34,7 @@ on:
       - 'platform/**'
       - 'apps/dashboard/**'
       - '.github/workflows/docker.yml'
+      - 'scripts/test-docker-nonroot.sh'
   workflow_dispatch:
 
 permissions:
@@ -105,3 +107,13 @@ jobs:
           docker rm "$cid" >/dev/null
           node scripts/porting/check-ee-boundary.mjs --artifact /tmp/image-app
           grep -rl "clean-room stub" /tmp/image-app/apps/dashboard/dist >/dev/null
+
+      # Stage-10 A-6: execute the non-root contract script against
+      # the image built above (skip its own rebuild so the stamped
+      # image is the one judged): uid/gid, /hc boot in default local
+      # mode with .migrationhistory written as uid 100, and refusal
+      # of a bind mount the runtime user cannot write.
+      - name: Non-root contract script against the built image
+        env:
+          XPREM_NONROOT_SKIP_BUILD: '1'
+        run: sh scripts/test-docker-nonroot.sh xprem:ci
