@@ -188,14 +188,19 @@ jobs:
       # here is the same Postgres + seed + oracle shape.
       - name: Install pinned dependencies (pg runtime for TS-booting harnesses)
         run: npm ci --ignore-scripts
-      - name: Install PostgreSQL client tools (pg_dump/pg_restore for A-17)
+      # Pin the client major to the service server major (16): a
+      # newer pg_dump emits SET transaction_timeout, which a 16
+      # server rejects, and pg_restore --exit-on-error then fails
+      # the rehearsal on a client/server skew, not a restore
+      # defect (measured: runner client 18.7 vs server 16).
+      - name: Install PostgreSQL 16 client tools (pg_dump/pg_restore for A-17)
         run: |
-          if ! command -v pg_dump >/dev/null || ! command -v pg_restore >/dev/null; then
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends postgresql-client
+            sudo apt-get install -y --no-install-recommends postgresql-client-16
           fi
-          pg_dump --version
-          pg_restore --version
+          /usr/lib/postgresql/16/bin/pg_dump --version
+          /usr/lib/postgresql/16/bin/pg_restore --version
       - name: D-17 restriction rows differential (A-9)
         env:
           CONFORMANCE_PG_ADMIN_URL: ${{ env.JUDGE_PG_ADMIN_URL }}
@@ -214,4 +219,6 @@ jobs:
           CONFORMANCE_PG_ADMIN_URL: ${{ env.JUDGE_PG_ADMIN_URL }}
           CONFORMANCE_SEED_BIN: ${{ env.JUDGE_SEED_BIN }}
           CONFORMANCE_GO_BIN: ${{ env.JUDGE_ORACLE_BIN }}
+          CONFORMANCE_PG_DUMP_BIN: /usr/lib/postgresql/16/bin/pg_dump
+          CONFORMANCE_PG_RESTORE_BIN: /usr/lib/postgresql/16/bin/pg_restore
         run: node scripts/conformance/recovery.mjs --pg-dump

@@ -157,7 +157,13 @@ loss/rotation, and CDN switch remain hosted items (B-6).
 
 Measured locally (pg_dump/pg_restore 16.14): artifact 103,342
 bytes, 70 TABLE entries; backup 440ms, restore 1,154ms, boot to
-/ready 1,048ms; 15/15 checks pass.
+/ready 1,048ms; 15/15 checks pass. CI pins the client major to
+the service server major (postgresql-client-16): the runner's
+preinstalled 18.7 client emits `SET transaction_timeout`, which
+the 16 server rejects under `--exit-on-error` — measured on the
+first CI run, a client/server skew failure, not a restore
+defect. Operators rehearsing for real should likewise match
+client and server majors.
 
 ## CI wiring summary
 
