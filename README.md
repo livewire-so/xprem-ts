@@ -125,7 +125,7 @@ The upstream server is production-ready and actively maintained; this TypeScript
 
 ## Contributing
 
-Contributions are welcome! For anything beyond a small fix, please open an issue before writing code. this distribution is MIT-only and does not include the upstream commercial edition's features; the boundary is documented in [CONTRIBUTING.md](./CONTRIBUTING.md).
+Contributions are welcome! For anything beyond a small fix, please open an issue before writing code. This distribution is MIT-only and does not include the upstream commercial edition's features; the boundary is documented in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Disclaimer
 
