@@ -25,10 +25,15 @@
 //   10, method rewriting, sensitive-header stripping cross-host);
 //   network-failure error text is the fetch TypeError's, not Go's
 //   *url.Error text (PORTING.md section 11).
-// - No GraphQL timeout, matching Go: a hung api.expo.dev hangs
-//   callers on a never-aborting signal. Recorded operational
-//   divergence decision: parity over inventing a deadline Go does
-//   not have; callers that need a bound pass their own signal.
+// - GraphQL timeout (stage-10 audit A-3, divergence from Go):
+//   Go sets no deadline, so a hung api.expo.dev hung stateless
+//   dashboard reads on a never-aborting signal (stage7-gates
+//   finding 2). Every request here is bounded by
+//   defaultGraphQLTimeoutMs combined with the caller signal and
+//   fails closed on expiry: read callers surface the error,
+//   fetchSelfUsername answers "" (auth then refuses), and
+//   fetchAppName falls back to the app id with the failure
+//   negative-cached. Recorded in compatibility.md.
 // - Divergence (fail-closed): Go's expo.go callers ignore the GraphQL
 //   errors array and read zero values (createBranch even reports
 //   success for a rejected mutation). This port throws on a non-empty
@@ -314,6 +319,9 @@ export async function followRedirects(
 // makeGraphQLRequest posts one GraphQL operation to the Expo API and
 // returns the decoded JSON body. signal is Go's ctx; callers that passed
 // context.Background() pass a never-aborting signal (see below).
+// The caller signal is combined with the provider timeout (A-3),
+// so no caller can hang on the external lookup past the bound; a
+// caller abort still surfaces as itself, never as a timeout.
 export async function makeGraphQLRequest(
   signal: AbortSignal,
   query: string,
@@ -335,31 +343,56 @@ export async function makeGraphQLRequest(
     // duplicates.
     requestHeaders[canonicalHeaderName(key)] = value;
   }
-  const resp = await followRedirects(
-    (input, init) => deps.fetch(input, init),
-    "https://api.expo.dev/graphql",
-    { method: "POST", headers: requestHeaders, body, signal },
-  );
-  if (resp.status !== 200) {
-    let responseBody: string;
-    try {
-      responseBody = stringFromUtf8(new Uint8Array(await resp.arrayBuffer()));
-    } catch {
+  const timeoutSignal = AbortSignal.timeout(deps.graphQLTimeoutMs);
+  const bounded = AbortSignal.any([signal, timeoutSignal]);
+  try {
+    const resp = await followRedirects(
+      (input, init) => deps.fetch(input, init),
+      "https://api.expo.dev/graphql",
+      { method: "POST", headers: requestHeaders, body, signal: bounded },
+    );
+    if (resp.status !== 200) {
+      let responseBody: string;
+      try {
+        responseBody = stringFromUtf8(
+          new Uint8Array(await resp.arrayBuffer()),
+        );
+      } catch (err) {
+        // A timeout or caller abort during the body read is not
+        // an unreadable-body status error; let it surface as
+        // itself through the outer handler.
+        if (bounded.aborted) {
+          throw err;
+        }
+        throw new PortError(
+          "GraphQL request failed with status: " +
+            statusText(resp) +
+            " and unable to read response body",
+        );
+      }
       throw new PortError(
         "GraphQL request failed with status: " +
           statusText(resp) +
-          " and unable to read response body",
+          " message: " +
+          responseBody,
       );
     }
-    throw new PortError(
-      "GraphQL request failed with status: " +
-        statusText(resp) +
-        " message: " +
-        responseBody,
-    );
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    return jsonUnmarshal(bytes);
+  } catch (err) {
+    if (timeoutSignal.aborted && !signal.aborted) {
+      // Fail closed with a named timeout: callers must not read
+      // a hung provider as an empty result.
+      throw new PortError(
+        sprintf(
+          "expo GraphQL request timed out after %dms",
+          deps.graphQLTimeoutMs,
+        ),
+        { causes: [err] },
+      );
+    }
+    throw err;
   }
-  const bytes = new Uint8Array(await resp.arrayBuffer());
-  return jsonUnmarshal(bytes);
 }
 
 const httpStatusReasons: Record<number, string> = {

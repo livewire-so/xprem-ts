@@ -131,6 +131,22 @@ documentation.
   operation, periodic-job firing is owned by one side only (Go
   leader or TS schedulers); TS-only operation enforces
   single-fire by unique-key insert (D-10).
+- Expo provider GraphQL timeout (stage-10 audit A-3): every
+  provider request is bounded at 5 seconds combined with the
+  caller signal and fails closed on expiry. Go sets no deadline,
+  so a hung provider hung stateless dashboard reads; here read
+  paths surface the timeout, credential resolution answers
+  unresolved (auth refuses), and the app-name lookup falls back
+  to the app id with the failure negative-cached.
+- Staged-upload cleanup job (stage-10 gate 16, audit A-1): a
+  daily periodic job with no upstream counterpart reaps staged
+  upload scratch (`.uploads/` prefixes and promote `.pending-`
+  objects) older than 7 days. Only strictly classified staged
+  keys are deleted; final update/CAS/source-map objects are
+  never candidates, so rollback targets, old-runtime assets,
+  and incomplete-download references are retained by
+  construction. It runs wherever a jobs client exists (DB
+  mode); stateless mode has no jobs host and no reaper.
 - Observability implementation (no Observe/ClickHouse writes).
 - Runtime-specific code isolated in `platform/<runtime>/` and thin entry
   points under `cmd/api/`; mirrored code uses web-standard APIs only.
