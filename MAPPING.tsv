@@ -420,6 +420,7 @@ cmd/api/main.go	cmd/api/main.ts	ported	mit	D3	graceful shutdown adopted (D-8): S
 	cmd/api/supabase-edge.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 	cmd/api/vercel.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-6 PR #27 review round: Vercel cron fail-closed without CRON_SECRET, constant-time bearer comparison
 	cmd/api/vercel.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
+	cmd/api/workers.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	Workers entry boot wiring: composition registered with ctx.waitUntil so /ready can flip (local runtime measurement 2027-01-01)
 	cmd/api/workers.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts
 config/apps.go	config/apps.ts	ported	mit	D3	marshal/decode via generated apps.marshal.ts	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 S6 code; D-21 generator landed T1, TODO removed, promoted
 	config/apps.marshal.test.ts	ts-only	mit	D0	port-only artifact; no upstream counterpart	6c8db842db761fffe1c755247623b8df1b59048c	stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit

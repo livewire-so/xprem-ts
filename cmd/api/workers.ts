@@ -86,6 +86,21 @@ export default {
     ctx: WorkersExecutionContext,
   ): Promise<Response> {
     const app = ensureApp(env);
+    // Composition starts on the first invocation but outlives its
+    // response (the boot handler answers /hc and 503s /ready while
+    // it runs). Without waitUntil the runtime may freeze the
+    // isolate as soon as that first response is sent, and
+    // composition -- bucket migrations, the database probe -- never
+    // progresses: /ready stays on the boot 503 shape until some
+    // later request happens to keep the isolate busy long enough
+    // (measured locally 2027-01-01). Registering the boot promise
+    // on every fetch until ready also re-arms it if an earlier
+    // invocation's waitUntil window expired mid-composition. The
+    // rejection is already logged once in ensureApp; the caught
+    // branch keeps waitUntil from reporting it again per request.
+    if (!app.isReady()) {
+      ctx.waitUntil(app.ready.catch(() => undefined));
+    }
     // Frozen context (stage4-freeze.md section 6): Workers exposes
     // no raw target, so rawTarget is null and decisions are
     // platform-normalized. cf-connecting-ip is set and overwritten

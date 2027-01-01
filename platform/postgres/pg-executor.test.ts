@@ -432,14 +432,144 @@ test("runtime factories select binding, cap and statement defaults", async () =>
     const config = new Config({ connStr: url, maxConns: 20, minConns: 2 });
     const pool = await factory.createPool(ctx, parsed, config);
     const direct = runtime === "node" || runtime === "bun";
-    assert.equal(fake.configs[0].max, direct ? 20 : 1);
-    assert.equal(fake.configs[0].min, direct ? 2 : 1);
-    assert.equal(fake.configs[0].connectionString, runtime === "workers" ? hyperdrive.connectionString : url);
+    if (runtime === "workers") {
+      // Ephemeral mode builds no shared pool at createPool time; the
+      // per-checkout pool appears with the first query below.
+      assert.equal(fake.configs.length, 0);
+    } else {
+      assert.equal(fake.configs[0].max, direct ? 20 : 1);
+      assert.equal(fake.configs[0].min, direct ? 2 : 1);
+      assert.equal(fake.configs[0].connectionString, url);
+    }
     assert.equal(config.maxConns, 20);
     await pool.query(activity, [123]);
     assert.equal("name" in fake.queries[0], runtime === "workers");
+    if (runtime === "workers") {
+      assert.equal(fake.configs.length, 1);
+      assert.equal(fake.configs[0].max, 1);
+      assert.equal(fake.configs[0].min, 0);
+      assert.equal(fake.configs[0].connectionString, hyperdrive.connectionString);
+      // The checkout's pool is already ended; close() has no shared
+      // pool left to end.
+      assert.equal(fake.ends, 1);
+    }
     await pool.close();
+    if (runtime === "workers") assert.equal(fake.ends, 1);
   }
+});
+
+test("workers factory: fresh pool per checkout, no lifetime or idle timers", async () => {
+  // Regression (local Workers measurement 2027-01-01): a pooled
+  // client reused by a later request hung, and pg-pool's
+  // maxLifetimeSeconds timer threw on workerd's numeric timer
+  // handle, hanging the checkout. The default
+  // DB_MAX_CONN_LIFETIME=30m / DB_MAX_CONN_IDLE_TIME=5m config must
+  // therefore never reach pg-pool on this runtime, and no client
+  // may survive its checkout.
+  const pools: FakePool[] = [];
+  const factory = createWorkersPostgresDriverFactory(
+    { connectionString: "postgres://binding/db" },
+    {
+      poolFactory: (config) => {
+        const pool = new FakePool();
+        pool.configs.push(config);
+        pools.push(pool);
+        return pool;
+      },
+    },
+  );
+  const pool = await factory.createPool(
+    ctx,
+    factory.parseConfig(""),
+    new Config({
+      maxConns: 20,
+      minConns: 2,
+      maxConnLifetime: 1_800_000_000_000n,
+      maxConnIdleTime: 300_000_000_000n,
+    }),
+  );
+  await pool.query(activity, [123]);
+  await pool.query(activity, [456]);
+  await pool.transaction(async (tx) => {
+    await tx.query("SELECT 1", [], ctx);
+    await tx.query("SELECT 2", [], ctx);
+  });
+  // One pool per checkout; the transaction's two queries share its
+  // single checkout (BEGIN + 2 + COMMIT on the third pool).
+  assert.equal(pools.length, 3);
+  for (const created of pools) {
+    assert.equal(created.configs.length, 1);
+    assert.equal(created.configs[0].max, 1);
+    assert.equal(created.configs[0].min, 0);
+    assert.ok(!("maxLifetimeSeconds" in created.configs[0]));
+    assert.ok(!("idleTimeoutMillis" in created.configs[0]));
+    assert.equal(created.connects, 1);
+    assert.equal(created.ends, 1);
+    assert.deepEqual(created.releases, [undefined]);
+  }
+  assert.deepEqual(pools[2].sql, ["BEGIN", "SELECT 1", "SELECT 2", "COMMIT"]);
+  await pool.close();
+  assert.deepEqual(pools.map((created) => created.ends), [1, 1, 1]);
+});
+
+test("ephemeral checkout ends its pool when connect fails", async () => {
+  const fake = new FakePool();
+  fake.connect = async () => {
+    throw serverError("08006");
+  };
+  const executor = new PgPoolExecutor({
+    connectionString: url,
+    poolFactory: fake.factory,
+    ephemeralClients: true,
+    maxLifetimeSeconds: 1800,
+    idleTimeoutMillis: 300_000,
+  });
+  await assert.rejects(executor.query("SELECT 1", []), { sqlState: "08006" });
+  assert.equal(fake.ends, 1);
+  assert.ok(!("maxLifetimeSeconds" in fake.configs[0]));
+  assert.ok(!("idleTimeoutMillis" in fake.configs[0]));
+});
+
+test("ephemeral abort during connect rejects promptly and ends the pool once", async () => {
+  const fake = new FakePool();
+  const checkout = deferred<PgClientLike>();
+  const client = await fake.connect();
+  fake.connect = () => checkout.promise;
+  const controller = new AbortController();
+  const executor = new PgPoolExecutor({
+    connectionString: url,
+    poolFactory: fake.factory,
+    ephemeralClients: true,
+  });
+  const pending = executor.query("SELECT 1", [], controller.signal);
+  controller.abort();
+  // Rejects on the abort, without waiting for the connect to settle.
+  await assert.rejects(pending, (err) => err === errContextCanceled);
+  checkout.resolve(client);
+  await checkout.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(fake.sql, []);
+  assert.deepEqual(fake.releases, [undefined]);
+  assert.equal(fake.ends, 1);
+});
+
+test("close during an ephemeral checkout ends its pool exactly once", async () => {
+  const fake = new FakePool();
+  const running = deferred<typeof empty>();
+  fake.respond = () => running.promise;
+  const executor = new PgPoolExecutor({
+    connectionString: url,
+    poolFactory: fake.factory,
+    ephemeralClients: true,
+  });
+  const pending = executor.query("SELECT 1", []);
+  await new Promise((resolve) => setImmediate(resolve));
+  await executor.close();
+  assert.equal(fake.ends, 1);
+  running.resolve(empty);
+  await pending;
+  // Release reached the same memoized disposal, not a second end().
+  assert.equal(fake.ends, 1);
 });
 
 test("abort while waiting for a checkout returns the late client without executing", async () => {
