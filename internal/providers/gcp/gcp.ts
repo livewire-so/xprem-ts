@@ -470,7 +470,10 @@ function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     const abort = () => reject(classifyTransportError(signal.reason));
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
-    void promise.then(resolve, reject).then(() => signal.removeEventListener("abort", abort));
+    void promise.then(resolve, reject).then(
+      () => signal.removeEventListener("abort", abort),
+      () => signal.removeEventListener("abort", abort),
+    );
   });
 }
 

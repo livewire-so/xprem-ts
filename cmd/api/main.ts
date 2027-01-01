@@ -24,6 +24,7 @@ import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { getBindAddress, getPort } from "../../config/config.ts";
 import { systemClock } from "../../internal/types/clock.ts";
+import { PortError } from "../../internal/types/errors.ts";
 import type { Clock } from "../../internal/types/clock.ts";
 import {
   nodeDashboardAssets,
@@ -95,7 +96,7 @@ function nodeComposeDeps(env: LoadedEnv, clock: Clock): ComposeDeps {
     postgresDriverFactory: createNodePostgresDriverFactory(),
     runDbMigrations: async (ctx, engine) => {
       if (engine.db === null) {
-        throw new Error("database engine has no pool for migrations");
+        throw new PortError("database engine has no pool for migrations");
       }
       await runNodeDbMigrations(ctx, engine.db);
     },
@@ -314,7 +315,7 @@ function requestBodyStream(
           if (state !== "open" || req.complete) return;
           state = "ended";
           try {
-            controller?.error(new Error("request aborted"));
+            controller?.error(new PortError("request aborted"));
           } catch {
             // Already closed by a racing cancel.
           }
@@ -405,7 +406,7 @@ function toRequest(
   // converts (see startServer).
   const target = req.url ?? "/";
   if (/%(?![0-9a-fA-F]{2})/.test(target)) {
-    throw new Error(`invalid URL escape in request target ${target}`);
+    throw new PortError(`invalid URL escape in request target ${target}`);
   }
   const host = isIP(bindAddress) === 6 ? `[${bindAddress}]` : bindAddress;
   let url: string;

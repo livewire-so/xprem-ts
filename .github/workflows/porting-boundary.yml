@@ -36,9 +36,19 @@ jobs:
         run: |
           node --test scripts/porting/check-mapping.test.mjs
           node scripts/porting/check-mapping.mjs
-      - name: Rulebook lint (PORTING.md sections 1, 5, 12)
+      - name: Rulebook lint (PORTING.md sections 1, 2, 3, 5, 8, 12)
         run: |
           node --test scripts/porting/check-rulebook-lint.test.mjs
           node scripts/porting/check-rulebook-lint.mjs
+      # Stage-12 shard A gate: floating/misused promises
+      # (PORTING.md section 6) need type information; the checker
+      # uses the pinned typescript devDependency, installed from
+      # the lockfile like the judge workflow.
+      - name: Install pinned dependencies (typescript for promise gate)
+        run: npm ci --ignore-scripts
+      - name: Floating/misused promise gate (PORTING.md section 6)
+        run: |
+          node --test scripts/porting/check-floating-promises.test.mjs
+          node scripts/porting/check-floating-promises.mjs
       - name: Upstream diff detector tests
         run: node --test scripts/porting/upstream-diff.test.mjs

@@ -14,20 +14,13 @@ const textEncoder = new TextEncoder();
 // string runs this first (PORTING.md section 3).
 export function assertNoLoneSurrogates(s: string): void {
   for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
-      if (next < 0xdc00 || next > 0xdfff) {
-        throw new TypeError(
-          `lone surrogate U+${code.toString(16).toUpperCase()} at index ${i}: not encodable as UTF-8`,
-        );
-      }
-      i++;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
+    const code = s.codePointAt(i) as number;
+    if (code >= 0xd800 && code <= 0xdfff) {
       throw new TypeError(
         `lone surrogate U+${code.toString(16).toUpperCase()} at index ${i}: not encodable as UTF-8`,
       );
     }
+    if (code > 0xffff) i++;
   }
 }
 

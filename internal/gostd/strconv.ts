@@ -48,7 +48,7 @@ export function quote(s: string): string {
 const DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 function digitValue(ch: string): number {
-  const code = ch.charCodeAt(0);
+  const code = ch.codePointAt(0) as number;
   if (code >= 0x30 && code <= 0x39) return code - 0x30;
   if (code >= 0x61 && code <= 0x7a) return code - 0x61 + 10;
   if (code >= 0x41 && code <= 0x5a) return code - 0x41 + 10;

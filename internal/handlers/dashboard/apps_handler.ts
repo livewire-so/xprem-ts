@@ -25,7 +25,7 @@ import {
   errNotSupportedInStatelessMode,
   errSigningKeysChanged,
 } from "../../repository/errors.ts";
-import { errorsAs, errorsIs } from "../../types/errors.ts";
+import { PortError, errorsAs, errorsIs } from "../../types/errors.ts";
 import {
   ValidationError,
   isValidationError,
@@ -117,7 +117,7 @@ export class AppHandler {
     apps: AppDescriptor[] | null,
   ): Promise<AppDescriptor[] | null> {
     if (this.visibleApps === null) {
-      throw new Error("visibleApps seam is not wired");
+      throw new PortError("visibleApps seam is not wired");
     }
     const { restricted, visible } = await this.visibleApps(
       serviceContext(scope),

@@ -14,6 +14,12 @@ import {
 } from "../../internal/database/postgres/pgdb/runtime.ts";
 import { PortError } from "../../internal/types/errors.ts";
 
+// Latin-1 byte view inverse for the legacy bytea fallback below:
+// byte b is the character U+00b (same construction as gostd/regexp).
+const LATIN1_BYTE = new Map(
+  Array.from({ length: 256 }, (_, b) => [String.fromCharCode(b), b]),
+);
+
 export interface PgPoolLike {
   connect(): Promise<PgClientLike>;
   end(): Promise<void>;
@@ -96,7 +102,10 @@ export function parsePgTextArray(value: string): (string | null)[] {
 function bytea(value: string): Uint8Array {
   if (!value.startsWith("\\x")) {
     // Legacy fallback treats each Latin-1 code unit as one byte.
-    return Uint8Array.from(value, (ch) => ch.charCodeAt(0));
+    return Uint8Array.from(
+      value,
+      (ch) => LATIN1_BYTE.get(ch) ?? ((ch.codePointAt(0) as number) & 0xff),
+    );
   }
   const hex = value.slice(2);
   if (hex.length % 2 !== 0 || /[^a-fA-F0-9]/.test(hex)) {

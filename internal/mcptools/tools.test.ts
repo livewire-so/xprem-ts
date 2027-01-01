@@ -17,6 +17,7 @@ import { GetUpdatesInput, getUpdatesHandler } from "./get_updates.ts";
 import { GetRuntimeVersionsInput, getRuntimeVersionsHandler } from "./get_branches.ts";
 import { errAppNotFound } from "./principal.ts";
 import {
+  ToolOutputValidationError,
   validateToolArguments,
   validateToolOutput,
 } from "./register.ts";
@@ -420,7 +421,7 @@ test("typeArrayAndOutputValidation", () => {
   assert.throws(
     () => validateToolOutput(schema, { branchId: 42 }),
     (err: Error) =>
-      !(err instanceof PortError) &&
+      err instanceof ToolOutputValidationError &&
       err.message.startsWith("tool output does not match its output schema:"),
   );
 });

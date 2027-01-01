@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RedisWireClient } from "../../internal/cache/redisWire.ts";
-import { redisTestServer } from "../node/redisTestServer.ts";
+import { redisTestServer } from "../node-compat/redisTestServer.ts";
 import { connectRedisSocket } from "./redisSocket.ts";
 
 test("Bun adapter ping and get over loopback TCP", async () => {

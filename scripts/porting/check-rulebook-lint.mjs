@@ -3,16 +3,29 @@
 // Encodes the grep-checkable subset of the rulebook as a CI gate:
 //   section 1  no barrel files, runtime code only in platform/ and
 //              cmd/api entry points, imports carry explicit .ts
-//   section 5  thrown typed errors only: no plain `new Error`, no
-//              non-Error throws, no `.sentinel` property, no matching
-//              sentinels by `code` string, exactly one PortError
+//   section 2/3 no charCodeAt anywhere in port code (UTF-16 units
+//              are never a byte or rune source; codePointAt is the
+//              rune form, TextEncoder/utf8Bytes the byte form)
+//   section 5  thrown typed errors only: no plain `new Error`
+//              construction or throw, no non-Error throws, no
+//              `.sentinel` property, no matching sentinels by `code`
+//              string or by direct `.cause` identity, no generic
+//              Result<T, E> convention, exactly one PortError
+//   section 8  no direct clock reads in mirrored code (Date.now,
+//              argument-less new Date())
 //   section 12 forbidden APIs by location (node:*/Buffer/process.*/
 //              Bun.*/Deno.*/AsyncLocalStorage/localeCompare/
-//              Math.random/Date.now/crypto.randomUUID/eval/new
-//              Function/non-literal dynamic import/loose ==),
-//              TODO(port) caps, any/@ts-ignore/@ts-expect-error caps,
-//              erasable syntax only (no enum/namespace/parameter
+//              Math.random/crypto.randomUUID/eval/new Function/
+//              non-literal dynamic import/loose ==/parseInt without
+//              radix), platform runtime isolation (no runtime
+//              directory or entry point imports another runtime's
+//              directory; shared code lives in platform/postgres/
+//              or platform/node-compat/), TODO(port) caps,
+//              any/@ts-ignore/@ts-expect-error caps, erasable
+//              syntax only (no enum/namespace/parameter
 //              properties), String.raw with non-ASCII forbidden
+// Floating/misused promises (section 6) need type information and
+// live in check-floating-promises.mjs, not here.
 //
 // Existing violations are frozen in rulebook-lint-baseline.tsv as
 // exact per-file counts: a count above the baseline fails (no new
@@ -216,12 +229,14 @@ const RULES = [
   { id: "bun-global", scopes: (s) => s === "mirrored" ||
       s === "platform/node" || s === "platform/workers" ||
       s === "platform/supabase-edge" || s === "platform/vercel" ||
-      s === "platform/postgres", kind: "zero",
+      s === "platform/postgres" || s === "platform/node-compat",
+    kind: "zero",
     measure: ({ code }) => count(code, /\bBun\./g) },
   { id: "deno-global", scopes: (s) => s === "mirrored" ||
       s === "platform/node" || s === "platform/bun" ||
       s === "platform/workers" || s === "platform/vercel" ||
-      s === "platform/postgres", kind: "zero",
+      s === "platform/postgres" || s === "platform/node-compat",
+    kind: "zero",
     measure: ({ code }) => count(code, /\bDeno\./g) },
   { id: "async-local-storage", scopes: MIRRORED, kind: "zero",
     measure: ({ code }) => count(code, /\bAsyncLocalStorage\b/g) },
@@ -246,7 +261,7 @@ const RULES = [
     measure: ({ code }) => count(code, /new\s+Function\s*\(/g) },
   { id: "dynamic-import-nonliteral", scopes: MIRRORED, kind: "zero",
     measure: ({ noComments }) => count(noComments, /\bimport\s*\(\s*(?!["'`])/g) },
-  { id: "char-code-at", scopes: MIRRORED, kind: "baseline",
+  { id: "char-code-at", scopes: PORT_CODE, kind: "zero",
     measure: ({ code }) => count(code, /\.charCodeAt\s*\(/g) },
   { id: "loose-equality", scopes: MIRRORED, kind: "zero",
     // == null / != null is the sanctioned null-or-undefined idiom and
@@ -255,8 +270,50 @@ const RULES = [
       .filter((m) => !/^\s*null\b/.test(code.slice(m.index + 2)) &&
         !/\bnull\s*$/.test(code.slice(Math.max(0, m.index - 8), m.index))).length },
   { id: "throw-plain-error", scopes: (s) => s === "mirrored" ||
-      s === "entry" || s.startsWith("platform/"), kind: "baseline",
+      s === "entry" || s.startsWith("platform/"), kind: "zero",
     measure: ({ code }) => count(code, /\bthrow\s+new\s+Error\s*\(/g) },
+  { id: "plain-error-construction", scopes: (s) => s === "mirrored" ||
+      s === "entry" || s.startsWith("platform/"), kind: "zero",
+    // Section 5: ad-hoc errors are fresh PortError, wherever they
+    // are constructed (throw, return, stream error, callback).
+    // Subclasses (PortError, JsonSyntaxError) do not match.
+    measure: ({ code }) => count(code, /\bnew\s+Error\s*\(/g) },
+  { id: "result-type", scopes: (s) => s === "mirrored" ||
+      s === "entry" || s.startsWith("platform/"), kind: "zero",
+    // Section 5: no Result<T, E> return convention. A bare mirrored
+    // Go struct named Result (expoimport) is not the convention and
+    // does not match; only the generic form does.
+    measure: ({ code }) => count(code, /\bResult\s*</g) },
+  { id: "cause-identity-match", scopes: MIRRORED, kind: "zero",
+    // Section 5: sentinel checks go through errorsIs/errorsAs over
+    // the whole cause tree, never direct .cause identity. Existence
+    // checks (.cause !== undefined, in the helpers themselves) are
+    // not identity matches.
+    measure: ({ code }) => count(code,
+      /\.cause\s*(===|!==)(?!\s*(?:undefined|null)\b)/g) },
+  { id: "date-construction", scopes: MIRRORED, kind: "zero",
+    // Section 8: argument-less new Date() is a direct clock read,
+    // same as Date.now; the injected clock is the only source.
+    measure: ({ code }) => count(code, /\bnew\s+Date\s*\(\s*\)/g) },
+  { id: "parse-int-radix", scopes: (s) => s === "mirrored" ||
+      s === "entry" || s.startsWith("platform/"), kind: "zero",
+    // Section 12 loose parsers: parseInt always carries its radix,
+    // so a 0x-prefixed input can never switch bases silently.
+    measure: ({ code }) => {
+      let violations = 0;
+      for (const m of code.matchAll(/\bparseInt\s*\(/g)) {
+        let depth = 1;
+        let commas = 0;
+        for (let i = m.index + m[0].length; i < code.length && depth > 0; i++) {
+          const c = code[i];
+          if (c === "(" || c === "[" || c === "{") depth++;
+          else if (c === ")" || c === "]" || c === "}") depth--;
+          else if (c === "," && depth === 1) commas++;
+        }
+        if (commas < 1) violations++;
+      }
+      return violations;
+    } },
   { id: "throw-non-error", scopes: (s) => s === "mirrored" || s === "entry",
     kind: "zero",
     measure: ({ noComments }) =>
@@ -284,13 +341,41 @@ const RULES = [
   // Platform isolation (section 12 table).
   { id: "platform-node-specifier", scopes: inScopes("platform/bun",
       "platform/workers", "platform/supabase-edge", "platform/postgres"),
-    kind: "baseline",
+    kind: "zero",
     measure: ({ noComments }) => importSpecs(noComments)
       .filter((s) => s.startsWith("node:") || s.startsWith("npm:")).length },
-  { id: "platform-cross-import", scopes: inScopes("platform/bun"),
-    kind: "baseline",
-    measure: ({ noComments }) => importSpecs(noComments)
-      .filter((s) => /^\.\.\/node\//.test(s)).length },
+  { id: "platform-cross-import",
+    scopes: (s) => s === "entry" || s.startsWith("platform/"),
+    kind: "zero",
+    // No runtime imports another runtime: platform/<runtime>/ and
+    // the cmd/api entry points may import their own runtime's
+    // directory plus the shared platform/postgres/ and
+    // platform/node-compat/ (the node:* surface Node and Bun both
+    // implement). Shared directories and shared entry files
+    // (boot/compose) may import no runtime directory at all.
+    measure: ({ path, noComments }) => {
+      const RUNTIMES = new Set(["node", "bun", "workers", "vercel", "supabase-edge"]);
+      const ENTRY_RUNTIME = {
+        "cmd/api/main.ts": "node",
+        "cmd/api/bun.ts": "bun",
+        "cmd/api/workers.ts": "workers",
+        "cmd/api/vercel.ts": "vercel",
+        "cmd/api/supabase-edge.ts": "supabase-edge",
+      };
+      const own = path.startsWith("platform/")
+        ? path.split("/")[1]
+        : ENTRY_RUNTIME[path] ?? null;
+      return importSpecs(noComments).filter((spec) => {
+        let target = null;
+        const viaPlatform = /(?:^|\/)platform\/([\w-]+)\//.exec(spec);
+        if (viaPlatform) target = viaPlatform[1];
+        else if (path.startsWith("platform/")) {
+          const sibling = /^\.\.\/([\w-]+)\//.exec(spec);
+          if (sibling) target = sibling[1];
+        }
+        return target !== null && RUNTIMES.has(target) && target !== own;
+      }).length;
+    } },
   { id: "platform-bare-import", scopes: inScopes("platform/postgres"),
     kind: "zero",
     measure: ({ noComments }) => importSpecs(noComments)
@@ -339,7 +424,7 @@ if (portErrorDefs.length !== 1 || portErrorDefs[0] !== "internal/types/errors.ts
 if (writeBaseline) {
   const lines = ["rule\tpath\tcount\tnote"];
   for (const [key, n] of [...measured.entries()].sort()) {
-    lines.push(`${key}\t${n}\tfrozen stage-11 baseline; shrink only, update in the same change`);
+    lines.push(`${key}\t${n}\treviewed baseline; shrink only, update in the same change`);
   }
   writeFileSync(join(root, BASELINE_PATH), lines.join("\n") + "\n");
   console.log(`wrote ${BASELINE_PATH} (${measured.size} entries)`);

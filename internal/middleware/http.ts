@@ -500,7 +500,7 @@ export function redirectResponse(
 // relative reference, and spaces or controls in an authority.
 function goUrlParses(url: string): boolean {
   for (let i = 0; i < url.length; i++) {
-    const code = url.charCodeAt(i);
+    const code = url.codePointAt(i) as number;
     if (code < 0x20 || code === 0x7f) return false;
     if (url[i] === "%") {
       if (!/^[0-9a-fA-F]{2}$/.test(url.slice(i + 1, i + 3))) return false;

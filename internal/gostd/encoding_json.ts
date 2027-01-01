@@ -98,7 +98,7 @@
 
 import { PortError } from "../types/errors.ts";
 import { base64StdEncode } from "./encoding_base64.ts";
-import { equalFold, stringCompare, stringFromUtf8 } from "./strings.ts";
+import { equalFold, stringCompare, stringFromUtf8, utf8Bytes } from "./strings.ts";
 import { quote } from "./strconv.ts";
 import { formatRFC3339Nano, parseRFC3339Nano } from "./time.ts";
 import { isPrint } from "./unicode.ts";
@@ -119,8 +119,8 @@ export function jsonQuote(s: string): string {
   }
   let out = '"';
   for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
-    const ch = s[i];
+    const code = s.codePointAt(i) as number;
+    const ch = String.fromCodePoint(code);
     switch (ch) {
       case '"': out += '\\"'; continue;
       case "\\": out += "\\\\"; continue;
@@ -139,18 +139,14 @@ export function jsonQuote(s: string): string {
       out += "\\u2028";
     } else if (code === 0x2029) {
       out += "\\u2029";
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        out += ch + s[i + 1];
-        i++;
-      } else {
-        out += "\\ufffd";
-      }
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      // Lone surrogate: Go's invalid-UTF-8 substitution (see above).
+      // A valid pair arrives as one astral code point and falls
+      // through to the literal branch, advancing past both units.
       out += "\\ufffd";
     } else {
       out += ch;
+      if (code > 0xffff) i++;
     }
   }
   return out + '"';
@@ -376,8 +372,9 @@ function scanLiteral(
   word: string,
   stream = false,
 ): number {
-  for (let k = 1; k < word.length; k++) {
-    if (bytes[start + k] !== word.charCodeAt(k)) {
+  const wordBytes = utf8Bytes(word);
+  for (let k = 1; k < wordBytes.length; k++) {
+    if (bytes[start + k] !== wordBytes[k]) {
       if (stream && start + k >= bytes.length) throw errJsonUnexpectedEOF;
       throw invalidChar(
         bytes,
@@ -1910,7 +1907,7 @@ export class JsonDecoder {
     endOffset: number,
   ): bigint {
     const first = content[0];
-    if (first !== undefined && (isDigit(first.charCodeAt(0)) || first === "-")) {
+    if (first !== undefined && ((first >= "0" && first <= "9") || first === "-")) {
       // Go parses with ParseInt/ParseUint base 10: a leading '+'
       // never reaches here (invalid use), unsigned rejects '-'.
       const pattern = signed ? /^-?\d+$/ : /^\d+$/;
@@ -1938,7 +1935,7 @@ export class JsonDecoder {
     endOffset: number,
   ): number {
     const first = content[0];
-    if (first !== undefined && (isDigit(first.charCodeAt(0)) || first === "-")) {
+    if (first !== undefined && ((first >= "0" && first <= "9") || first === "-")) {
       // Go parses with strconv.ParseFloat: hex floats, literal
       // underscores, and -inf/-Infinity are accepted; overflow is
       // a type error, underflow to zero/denormal is not.
@@ -2423,7 +2420,7 @@ function goTimeParseErrorMessage(text: string): string {
 function decodeBase64Std(text: string): Uint8Array {
   const alphabet =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const values = new Map([...alphabet].map((c, i) => [c.charCodeAt(0), i]));
+  const values = new Map([...utf8Bytes(alphabet)].map((b, i) => [b, i]));
   const input = new TextEncoder().encode(text);
   const out: number[] = [];
   let data: number[] = [];

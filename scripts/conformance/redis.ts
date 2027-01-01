@@ -1,7 +1,7 @@
 // Real-Redis conformance for the RESP client + RedisCache (D-18).
 //
 // The unit tests drive redisWire against an in-process fake RESP
-// server (platform/node/redisTestServer.ts); that proves the client
+// server (platform/node-compat/redisTestServer.ts); that proves the client
 // speaks the protocol the fake expects, not the protocol Redis
 // speaks. This harness runs the production wiring --
 // createRedisClientFactory(connectRedisSocket) behind newRedisCache,

@@ -1,16 +1,1 @@
 rule	path	count	note
-char-code-at	internal/bsdiff/bsdiff.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/bsdiff/bspatch.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/gostd/encoding_json.ts	6	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/gostd/net_netip.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/gostd/regexp.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/gostd/strconv.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/gostd/strings.ts	2	frozen stage-11 baseline; shrink only, update in the same change
-char-code-at	internal/middleware/http.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-platform-cross-import	platform/bun/localFs.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-platform-cross-import	platform/bun/redisSocket.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-throw-plain-error	cmd/api/bun.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-throw-plain-error	cmd/api/main.ts	2	frozen stage-11 baseline; shrink only, update in the same change
-throw-plain-error	internal/handlers/dashboard/apps_handler.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-throw-plain-error	internal/mcptools/register.ts	1	frozen stage-11 baseline; shrink only, update in the same change
-throw-plain-error	internal/providers/aws/aws.ts	3	frozen stage-11 baseline; shrink only, update in the same change

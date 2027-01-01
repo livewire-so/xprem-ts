@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { incrWithTtlScript } from "../../internal/cache/redisCache.ts";
 import { createRedisClientFactory, RedisWireClient } from "../../internal/cache/redisWire.ts";
 import { connectRedisSocket } from "./redisSocket.ts";
-import { redisTestServer } from "./redisTestServer.ts";
+import { redisTestServer } from "../node-compat/redisTestServer.ts";
 
 test("TCP pool authenticates, executes cache operations and retries a truncated reply", async () => {
   const server = await redisTestServer();
