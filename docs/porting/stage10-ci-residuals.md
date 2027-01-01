@@ -162,8 +162,10 @@ the service server major (postgresql-client-16): the runner's
 preinstalled 18.7 client emits `SET transaction_timeout`, which
 the 16 server rejects under `--exit-on-error` — measured on the
 first CI run, a client/server skew failure, not a restore
-defect. Operators rehearsing for real should likewise match
-client and server majors.
+defect; `postgresql-client-16` is not installable on the runner
+image, so CI execs the service container's own 16 tools through
+thin wrappers (artifact via stdout/stdin). Operators rehearsing
+for real should likewise match client and server majors.
 
 ## CI wiring summary
 
