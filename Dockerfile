@@ -85,6 +85,7 @@ COPY --from=server-source /app/internal ./internal
 COPY --from=server-source /app/platform ./platform
 COPY --from=dashboard-builder /app/apps/dashboard/dist ./apps/dashboard/dist
 COPY LICENSE.md ./LICENSE.md
+COPY THIRD_PARTY_NOTICES.md ./THIRD_PARTY_NOTICES.md
 # Numeric UID:GID (not "ota") so Kubernetes can verify
 # runAsNonRoot: true without requiring an explicit runAsUser in
 # every pod spec. /hc answers 200 from bind (boot phase) and /ready

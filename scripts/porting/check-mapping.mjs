@@ -90,10 +90,14 @@ for (const [i, r] of rows.entries()) {
     if (goSeen.has(r.go_path)) fail(`${where}: duplicate go_path (also line ${goSeen.get(r.go_path)})`);
     goSeen.set(r.go_path, i + 2);
     mapped.add(r.go_path);
-    // The one legitimate absence: ee originals were removed from the
-    // tree and replaced by clean-room stubs at ts_path.
+    // Legitimate absences: ee originals were removed from the tree
+    // and replaced by clean-room stubs at ts_path; and excluded rows
+    // with no ts_path whose upstream file was removed from the tree
+    // outright (stage-12 legal shard: ee-feature screenshots, legal
+    // item 5) -- the row stays as the removal record.
     const eeStub = r.status === "stub" && r.license === "ee";
-    if (!tracked.has(r.go_path) && !eeStub) {
+    const removedExcluded = r.status === "excluded" && !r.ts_path;
+    if (!tracked.has(r.go_path) && !eeStub && !removedExcluded) {
       fail(`${where}: go_path is not a tracked file`);
     }
   }

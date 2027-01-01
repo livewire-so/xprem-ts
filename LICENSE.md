@@ -1,17 +1,30 @@
-# xprem licensing
+# License
 
-This repository contains two categories of code:
+This distribution is licensed under the MIT License below. It is a
+TypeScript port of the MIT-licensed parts of the upstream xprem project;
+the upstream MIT copyright notice is retained below, and the port's own
+contributions are offered under the same MIT terms.
 
-- Every directory named `ee/` (for example `/ee` and `apps/dashboard/src/ee/`)
-  is licensed under the Mercure Technologies Enterprise Edition License — see
-  [ee/LICENSE](./ee/LICENSE).
-- Everything else is licensed under the MIT License below.
+Enterprise Edition features of the upstream project are **not included**
+in this distribution, and no commercial or Enterprise Edition license is
+granted by this repository. Directories named `ee/` in this tree contain
+only clean-room stub replacements, written for this port and licensed
+under the MIT License below; they deny or no-op the corresponding
+enterprise capabilities instead of providing them (see
+`docs/porting/license-inventory.md` and
+`docs/porting/clean-room-provenance.md`). Nothing in this repository
+grants rights in the upstream Enterprise Edition code, which is not
+present here.
+
+Third-party material in this tree keeps its own license; see
+`THIRD_PARTY_NOTICES.md`.
 
 ---
 
 MIT License
 
 Copyright (c) 2025 Axel Marciano
+Copyright (c) 2026-2027 the xprem-ts contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

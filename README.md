@@ -10,7 +10,7 @@
 
 <p>
   xprem sends over-the-air (OTA) updates to Expo and React Native apps. It speaks the official <a href="https://docs.expo.dev/technical-specs/expo-updates-1/">Expo Updates protocol</a>, so any app running <a href="https://docs.expo.dev/versions/latest/sdk/updates/">expo-updates</a> can talk to it. It is an open-source alternative to EAS Update, on your own servers.<br/><br/>
-  The server also handles branch and channel mapping, progressive rollouts and rollbacks. It is compatible with expo-observe, which reports logs, metrics and events back from your apps.
+  The server also handles branch and channel mapping, progressive rollouts and rollbacks. (Expo Observe telemetry ingestion is an upstream Enterprise feature and is not included in this distribution; see the note below.)
   <br/>
   <br/>
 </p>
@@ -19,7 +19,7 @@
   <a href="https://github.com/mercuretechnologies/xprem/releases"><img src="https://img.shields.io/github/v/release/mercuretechnologies/xprem?label=release" alt="Latest release" /></a>
   <a href="https://www.npmjs.com/package/eoas"><img src="https://img.shields.io/npm/v/eoas?label=eoas%20CLI" alt="eoas on npm" /></a>
   <a href="https://github.com/mercuretechnologies/xprem/actions"><img src="https://img.shields.io/github/actions/workflow/status/mercuretechnologies/xprem/push.yml?label=CI" alt="CI status" /></a>
-  <a href="./LICENSE.md"><img src="https://img.shields.io/badge/license-MIT%20%2B%20Enterprise-blue" alt="License" /></a>
+  <a href="./LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@
 
 > xprem has served OTA updates in production since early 2025, to apps totaling more than a million monthly active users.
 >
-> **This repository is the TypeScript port of xprem.** The server runs on Node.js 24 (Bun is also exercised in CI) with the same environment variables, HTTP surface, and Postgres schema as the Go implementation it tracks. Enterprise features (Observe telemetry, SSO, enterprise RBAC, audit export) are clean-room stubs in this distribution: their routes and tools refuse explicitly instead of serving data. Hosted/edge runtimes (Workers, Vercel, Supabase Edge) boot in emulator/conformance CI but have not been verified on real hosting, and no public release has been published yet; see [docs/porting](docs/porting/) for the parity record and remaining gates.
+> **This repository is the TypeScript port of xprem.** The server runs on Node.js 24 (Bun is also exercised in CI) with the same environment variables, HTTP surface, and Postgres schema as the Go implementation it tracks. Upstream Enterprise features (Observe telemetry, SSO, enterprise RBAC, audit export, API token restrictions, branch protection) are not included in this distribution: the corresponding routes and tools are clean-room stubs that refuse explicitly or no-op instead of providing those capabilities, and restricted configurations that cannot be enforced are rejected rather than silently allowed. Hosted/edge runtimes (Workers, Vercel, Supabase Edge) boot in emulator/conformance CI but have not been verified on real hosting, and no public release has been published yet; see [docs/porting](docs/porting/) for the parity record and remaining gates.
 
 ## Features
 
@@ -49,7 +49,7 @@
 - **Observability**: Prometheus metrics at `/metrics` (opt in with `PROMETHEUS_ENABLED=true`). expo-observe/ClickHouse telemetry ingestion is an Enterprise feature and is not included in this distribution.
 - **End-to-end code signing**: the server signs every manifest with a private key you own; the matching certificate ships inside the app, and expo-updates refuses any update that does not verify against it: a compromised bucket or CDN cannot push code into your app.
 - **Signing key rotation**: an app can hold several signing keys, so a new build ships with a new certificate while older builds keep receiving updates signed with theirs.
-- **MCP server**: Your xprem server comes with an MCP server at `/mcp` that allows agents to operate branches, channels and rollouts over OAuth, with per-user permissions (Enterprise/Observe MCP tools are not included in this distribution)
+- **MCP server**: Your xprem server comes with an MCP server at `/mcp` that allows agents to operate branches, channels and rollouts over OAuth, with admin/member roles (Enterprise/Observe MCP tools are not included in this distribution)
 - **Deployment**: Docker image (Node 24) or Helm chart; a stateless mode runs without any database. There is no single-binary build in the TypeScript port.
 
 ## Storage and delivery
@@ -125,7 +125,7 @@ The upstream server is production-ready and actively maintained; this TypeScript
 
 ## Contributing
 
-Contributions are welcome! For anything beyond a small fix, please open an issue before writing code. xprem is an open-core project and some advanced features are reserved for the commercial edition; the boundary is documented in [CONTRIBUTING.md](./CONTRIBUTING.md).
+Contributions are welcome! For anything beyond a small fix, please open an issue before writing code. this distribution is MIT-only and does not include the upstream commercial edition's features; the boundary is documented in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Disclaimer
 
@@ -133,7 +133,7 @@ xprem is **not officially supported or affiliated with [Expo](https://expo.dev/)
 
 ## License
 
-The core is MIT and will stay MIT. Enterprise features live in `ee/` directories and are covered by a commercial license (see [ee/LICENSE](./ee/LICENSE)); everything else is MIT (see [LICENSE](./LICENSE.md)).
+This distribution is MIT-licensed (see [LICENSE](./LICENSE.md)), including the clean-room stubs at `ee/` paths. Upstream Enterprise Edition features are not included and no commercial license is granted here. Third-party material keeps its own license (see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)).
 
 ## Contact
 

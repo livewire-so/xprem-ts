@@ -3,12 +3,12 @@
   "generated_by": "scripts/porting/generate-inventory.mjs",
   "totals": {
     "tracked_files": 1092,
-    "mapping_rows": 1466
+    "mapping_rows": 1473
   },
   "by_license": {
     "asset": {
       "files": 114,
-      "loc": 87170
+      "loc": 83681
     },
     "ee": {
       "files": 266,
@@ -16,17 +16,17 @@
     },
     "mit": {
       "files": 712,
-      "loc": 108471
+      "loc": 108491
     }
   },
   "by_difficulty": {
     "D0": {
       "files": 505,
-      "loc": 106856
+      "loc": 103386
     },
     "D1": {
       "files": 403,
-      "loc": 52572
+      "loc": 52573
     },
     "D2": {
       "files": 113,
@@ -52,7 +52,7 @@
     },
     ".github": {
       "files": 23,
-      "loc": 5772
+      "loc": 2283
     },
     ".gitignore": {
       "files": 1,
@@ -68,11 +68,11 @@
     },
     "CONTRIBUTING.md": {
       "files": 1,
-      "loc": 39
+      "loc": 43
     },
     "Dockerfile": {
       "files": 1,
-      "loc": 95
+      "loc": 96
     },
     "Dockerfile-dev": {
       "files": 1,
@@ -80,7 +80,7 @@
     },
     "LICENSE.md": {
       "files": 1,
-      "loc": 32
+      "loc": 45
     },
     "Makefile": {
       "files": 1,
@@ -96,7 +96,7 @@
     },
     "apps": {
       "files": 355,
-      "loc": 54997
+      "loc": 54999
     },
     "cmd": {
       "files": 1,
@@ -169,7 +169,7 @@
   },
   "by_status": {
     "excluded": {
-      "files": 87,
+      "files": 91,
       "loc": 18184
     },
     "generated": {
@@ -177,12 +177,12 @@
       "loc": 7728
     },
     "pending": {
-      "files": 5,
-      "loc": 3657
+      "files": 1,
+      "loc": 168
     },
     "ported": {
       "files": 730,
-      "loc": 166072
+      "loc": 166092
     },
     "stub": {
       "files": 266,
@@ -192,7 +192,7 @@
   "packages": {
     ".": {
       "files": 17,
-      "loc": 1322,
+      "loc": 1340,
       "license": "mit",
       "deps": []
     },
@@ -222,7 +222,7 @@
     },
     ".github/img": {
       "files": 7,
-      "loc": 5112,
+      "loc": 1623,
       "license": "asset",
       "deps": []
     },
@@ -240,7 +240,7 @@
     },
     "apps/control-center": {
       "files": 3,
-      "loc": 155,
+      "loc": 156,
       "license": "mit",
       "deps": []
     },
@@ -522,7 +522,7 @@
     },
     "apps/eoas": {
       "files": 10,
-      "loc": 9542,
+      "loc": 9543,
       "license": "mixed",
       "deps": []
     },
@@ -3027,7 +3027,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 167691
+        "loc": 164222
       },
       "config": {
         "files": 2,
@@ -3097,7 +3097,7 @@
     },
     "eoas": {
       "files": 68,
-      "loc": 19948,
+      "loc": 19949,
       "ee_files": 0,
       "package_name": "eoas",
       "package_version": "2.3.0"
@@ -3111,7 +3111,7 @@
     },
     "control-center": {
       "files": 10,
-      "loc": 1127,
+      "loc": 1128,
       "ee_files": 0,
       "package_name": "@xprem/control-center",
       "package_version": "0.1.0"
