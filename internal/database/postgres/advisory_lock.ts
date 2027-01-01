@@ -264,29 +264,48 @@ function holdLockTransaction(
     acquisitionSettled = true;
     ctx.removeEventListener("abort", forwardAbort);
   };
-  const transaction = db.transaction(
-    async (tx) => {
-      entered = true;
-      let held: boolean;
-      try {
-        held = await take(tx);
-      } catch (err) {
+  let transaction: Promise<void>;
+  try {
+    transaction = db.transaction(
+      async (tx) => {
+        entered = true;
+        let held: boolean;
+        try {
+          held = await take(tx);
+          // A caller abort forwarded while take() was in flight may
+          // already have rolled the holding transaction back under
+          // us: reporting the lock held would start guarded work
+          // without mutual exclusion. Refuse instead.
+          holdController.signal.throwIfAborted();
+        } catch (err) {
+          detachCallerSignal();
+          acquiredReject(err);
+          throw err;
+        }
         detachCallerSignal();
-        acquiredReject(err);
-        throw err;
-      }
-      detachCallerSignal();
-      acquiredResolve(held);
-      if (held) {
-        await hold;
-      }
-    },
-    { signal: holdController.signal },
-  );
+        acquiredResolve(held);
+        if (held) {
+          await hold;
+        }
+      },
+      { signal: holdController.signal },
+    );
+  } catch (err) {
+    transaction = Promise.reject(err);
+  }
   // The transaction promise is observed through release(); this
-  // catch only prevents an unhandled rejection before release is
-  // called. release() still awaits the original promise.
-  transaction.catch(() => undefined);
+  // catch prevents an unhandled rejection before release is
+  // called, and settles acquisition when the transaction fails
+  // before its callback ever runs (connection checkout or
+  // transaction startup): without it, acquired would wait forever
+  // and caller cancellation could not rescue the waiter.
+  // release() still awaits the original promise.
+  transaction.catch((err: unknown) => {
+    if (!acquisitionSettled) {
+      detachCallerSignal();
+      acquiredReject(err);
+    }
+  });
   let released: Promise<void> | null = null;
   return {
     acquired,

@@ -293,14 +293,52 @@ test("hold form forwards a caller abort while acquisition is in flight", async (
   );
   await new Promise((resolve) => setTimeout(resolve, 20));
   controller.abort();
-  // The fake lock query ignores its signal, so acquisition still
-  // completes once the holder releases; what this pins is that
-  // the abort reached the holding transaction's signal while
+  // The abort reached the holding transaction's signal while
   // acquisition was in flight (a real adapter cancels there).
   assert.equal(db.transactionSignals[1]?.aborted, true);
   await releaseFirst();
-  const releaseSecond = await second;
-  await releaseSecond();
+  // Even though the fake lock query ignores its signal and the
+  // lock becomes available, a cancelled acquisition must not
+  // report success: the holding transaction may already have
+  // rolled back, and guarded work would run without exclusion.
+  await assert.rejects(second, /failed to acquire the migration lock/);
+  const [releaseAgain, lockedAgain] = await tryAdvisoryLock(
+    ctx,
+    db,
+    migrationLockId,
+    "migration",
+  );
+  assert.equal(lockedAgain, true);
+  await releaseAgain();
+});
+
+test("hold form settles when transaction startup fails before the callback", async () => {
+  // Connection checkout / transaction startup rejecting before the
+  // callback runs must settle acquisition, never hang it.
+  const failing: Executor = {
+    query: async () => ({ rows: [], rowCount: 0 }),
+    transaction: async () => {
+      throw new Error("pool checkout failed");
+    },
+  };
+  await assert.rejects(
+    acquireAdvisoryLock(ctx, failing, migrationLockId, "migration"),
+    /failed to open a connection for the migration lock: pool checkout failed/,
+  );
+  await assert.rejects(
+    tryAdvisoryLock(ctx, failing, migrationLockId, "migration"),
+    /acquiring a connection for the migration lock: pool checkout failed/,
+  );
+  const syncThrowing: Executor = {
+    query: async () => ({ rows: [], rowCount: 0 }),
+    transaction: (() => {
+      throw new Error("sync startup failed");
+    }) as Executor["transaction"],
+  };
+  await assert.rejects(
+    acquireAdvisoryLock(ctx, syncThrowing, migrationLockId, "migration"),
+    /failed to open a connection for the migration lock: sync startup failed/,
+  );
 });
 
 test("commit failure after the lock was held is not an acquire failure", async () => {

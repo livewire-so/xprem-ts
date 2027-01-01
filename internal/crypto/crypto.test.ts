@@ -22,6 +22,7 @@ import {
   unsealAESGCM,
 } from "./crypto.ts";
 import { parseCertificate } from "./x509.ts";
+import { generateKeyPairSync } from "node:crypto";
 
 // Go-generated key pair and signature (deterministic PKCS#1 v1.5),
 // the cross-verify golden for signRSASHA256.
@@ -771,5 +772,18 @@ test("pemEncode writes Proc-Type first and rejects colon header keys", () => {
         bytes: new Uint8Array(0),
       }),
     { message: "pem: cannot encode a header key that contains a colon" },
+  );
+});
+
+test("signRSASHA256 refuses an RSA key below Go's 1024-bit floor", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 768 });
+  const pem = privateKey.export({ type: "pkcs1", format: "pem" }) as string;
+  await assert.rejects(
+    signRSASHA256(utf8Bytes("test data"), pem),
+    /modulus must be at least 1024 bits/,
+  );
+  await assert.rejects(
+    parseRSAPrivateKeyPEM(pem),
+    /modulus must be at least 1024 bits/,
   );
 });

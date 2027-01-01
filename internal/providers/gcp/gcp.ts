@@ -881,9 +881,26 @@ export const GcsClient = class implements ConfiguredGcsClient {
     return retry(async () => {
       const response = await this.#authorized(url, { method: "GET" }, signal);
       if (!response.ok) storageFailure(response, true);
+      // No range was requested, so only a full-object 200 is a
+      // complete read: a 206 partial body or a bodyless success
+      // must not be handed off as the whole object. A zero-length
+      // object still answers 200, with an empty (non-null) body
+      // stream or an explicit Content-Length: 0.
+      if (response.status !== 200) {
+        discardResponse(response);
+        throw new PortError(
+          `GCS: unexpected media response status ${response.status}`,
+        );
+      }
+      if (response.body === null) {
+        if (response.headers.get("content-length") === "0") {
+          return new ReadableStream({ start: (controller) => controller.close() });
+        }
+        throw new PortError("GCS: media response has no body");
+      }
       // Once handed off, a media stream surfaces body errors to its caller.
       // The Go reader can reopen a broken stream with a generation-pinned range.
-      return response.body ?? new ReadableStream({ start: (controller) => controller.close() });
+      return response.body;
     }, this.#delay, signal);
   }
 

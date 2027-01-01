@@ -158,6 +158,24 @@ export function requirePrefix(prefix: string): void {
   }
 }
 
+// requireListedKeysWithinPrefix refuses a prefix deletion whose
+// listing names objects outside the requested prefix: that is a
+// provider/adapter contract violation, and deleting whatever was
+// named would reach beyond the caller's prefix. The whole
+// deletion is refused before anything is removed.
+export function requireListedKeysWithinPrefix(
+  keys: string[],
+  prefix: string,
+): void {
+  for (const key of keys) {
+    if (!key.startsWith(prefix)) {
+      throw new PortError(
+        "deletePrefix: listed object outside the requested prefix",
+      );
+    }
+  }
+}
+
 // Mode is the STORAGE_MODE value selecting the driver.
 export type Mode = string;
 

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AppConfig, KeysConfig } from "../../config/apps.ts";
+import { AppConfig, KeysConfig, SigningKey } from "../../config/apps.ts";
 import {
   initConfigDefaults,
   resetConfigForTest,
@@ -76,6 +76,28 @@ test("stage9: carriesPlaintextSecret only for token or clear private key", () =>
           privateSecretId: "secret-id",
           privatePath: "/keys/private.pem",
         }),
+      }),
+    ),
+    false,
+  );
+  // A plaintext private key on an additional signing key keeps
+  // the whole config out of the shared cache too.
+  assert.equal(
+    carriesPlaintextSecret(
+      new AppConfig({
+        additionalSigningKeys: new Map([
+          ["next", new SigningKey({ keys: new KeysConfig({ privateB64: "AAAA" }) })],
+        ]),
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    carriesPlaintextSecret(
+      new AppConfig({
+        additionalSigningKeys: new Map([
+          ["next", new SigningKey({ keys: new KeysConfig({ sealedPrivateKey: "sealed" }) })],
+        ]),
       }),
     ),
     false,

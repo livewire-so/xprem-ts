@@ -281,7 +281,20 @@ export function signatureCacheKey(
 // keys are encrypted with the master key and secret ids and paths are
 // references, not secrets.
 export function carriesPlaintextSecret(appConfig: AppConfig): boolean {
-  return appConfig.accessToken !== "" || appConfig.keys.privateB64 !== "";
+  if (appConfig.accessToken !== "" || appConfig.keys.privateB64 !== "") {
+    return true;
+  }
+  // Additional signing keys serialize into the same cached config:
+  // a plaintext private key on any of them must keep the whole
+  // config out of the shared cache, exactly as the main key does.
+  if (appConfig.additionalSigningKeys !== null) {
+    for (const key of appConfig.additionalSigningKeys.values()) {
+      if (key.keys.privateB64 !== "") {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // cachedAppConfig is the hot-path read of an app: manifest and asset

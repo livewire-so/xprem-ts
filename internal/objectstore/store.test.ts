@@ -705,7 +705,7 @@ test("gcs deletePrefix bounds concurrency and first error cancels siblings", asy
     concurrencyLimit: 2,
     gcsClient: fakeGcsClient({
       listObjects: async (): Promise<GcsListPage> => ({
-        items: ["a", "b", "c", "d", "e"].map((name) => ({ name, prefix: "" })),
+        items: ["app/a", "app/b", "app/c", "app/d", "app/e"].map((name) => ({ name, prefix: "" })),
         nextPageToken: null,
       }),
       deleteObject: async (signal, _bucket, key) => {
@@ -714,15 +714,15 @@ test("gcs deletePrefix bounds concurrency and first error cancels siblings", asy
         maxRunning = Math.max(maxRunning, running);
         await new Promise((resolve) => setTimeout(resolve, 5));
         running--;
-        if (key === "b") {
-          throw new PortError("delete b: refused");
+        if (key === "app/b") {
+          throw new PortError("delete app/b: refused");
         }
       },
     }),
   });
   await assert.rejects(
     new GcsStore({ bucket: "b" }).deletePrefix(ctx, "app/"),
-    /delete b: delete b: refused|refused/,
+    /delete app\/b: delete app\/b: refused|refused/,
   );
   assert.ok(maxRunning <= 2, `maxRunning=${maxRunning}`);
   assert.ok(seenSignals.some((signal) => signal.aborted));
@@ -959,7 +959,7 @@ test("gcs deletePrefix NaN concurrency limit stays bounded; null throw surfaces"
     concurrencyLimit: Number.NaN,
     gcsClient: fakeGcsClient({
       listObjects: async (): Promise<GcsListPage> => ({
-        items: Array.from({ length: 20 }, (_, i) => ({ name: `k${i}`, prefix: "" })),
+        items: Array.from({ length: 20 }, (_, i) => ({ name: `app/k${i}`, prefix: "" })),
         nextPageToken: null,
       }),
       deleteObject: async (signal, _bucket, key) => {
@@ -968,7 +968,7 @@ test("gcs deletePrefix NaN concurrency limit stays bounded; null throw surfaces"
         maxRunning = Math.max(maxRunning, running);
         await new Promise((resolve) => setTimeout(resolve, 2));
         running--;
-        if (key === "k0") {
+        if (key === "app/k0") {
           // A seam violating its contract by throwing a non-error.
           throw null;
         }
@@ -1241,4 +1241,235 @@ test("BucketFile close absorbs locked-reader rejection, idempotently", async () 
   await drained.close();
   await drained.close();
   drainedReader.releaseLock();
+});
+
+// --- stage11: GCS fail-closed paths (fake seam, no live cloud) ---
+
+test("gcs exists/get/delete/copy/list surface non-absence errors, never absence", async () => {
+  setupEnv();
+  const boom = new PortError("gcs unavailable");
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      attrs: async () => {
+        throw boom;
+      },
+      newReader: async () => {
+        throw boom;
+      },
+      deleteObject: async () => {
+        throw boom;
+      },
+      copyObject: async () => {
+        throw boom;
+      },
+      listObjects: async () => {
+        throw boom;
+      },
+    }),
+  });
+  const store = new GcsStore({ bucket: "b" });
+  await assert.rejects(store.exists(ctx, "k"), /Attrs error: gcs unavailable/);
+  await assert.rejects(store.get(ctx, "k"), /GetObject error: gcs unavailable/);
+  await assert.rejects(store.delete(ctx, "k"), /delete k: gcs unavailable/);
+  await assert.rejects(store.copy(ctx, "a", "b"), /copy a -> b: gcs unavailable/);
+  await assert.rejects(store.list(ctx, "app/"), /list objects: gcs unavailable/);
+  await assert.rejects(
+    store.listPrefixes(ctx, "app/"),
+    /list prefixes: gcs unavailable/,
+  );
+});
+
+test("gcs put: writer creation failure cancels the body and propagates", async () => {
+  setupEnv();
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      newWriter: () => {
+        throw new PortError("writer refused");
+      },
+    }),
+  });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).put(ctx, "k", body),
+    /writer refused/,
+  );
+  assert.equal(cancelled, true);
+});
+
+test("gcs put: write failure aborts once, never closes, cleanup errors yield", async () => {
+  setupEnv();
+  let aborts = 0;
+  let closed = false;
+  const writer: GcsWriter = {
+    write: async () => {
+      throw new PortError("write broke");
+    },
+    close: async () => {
+      closed = true;
+    },
+    abort: async () => {
+      aborts++;
+      throw new PortError("abort also broke");
+    },
+  };
+  initObjectStore({ gcsClient: fakeGcsClient({ newWriter: () => writer }) });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).put(ctx, "k", bodyOf("data")),
+    /write broke/,
+  );
+  assert.equal(aborts, 1);
+  assert.equal(closed, false);
+});
+
+test("gcs put: close failure rejects, never reports a committed upload", async () => {
+  setupEnv();
+  const writer: GcsWriter = {
+    write: async () => undefined,
+    close: async () => {
+      throw new PortError("commit unknown");
+    },
+    abort: async () => undefined,
+  };
+  initObjectStore({ gcsClient: fakeGcsClient({ newWriter: () => writer }) });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).put(ctx, "k", bodyOf("data")),
+    /commit unknown/,
+  );
+});
+
+test("gcs put: context abort cancels a stalled source and aborts the writer", async () => {
+  setupEnv();
+  let aborted = false;
+  let closed = false;
+  const writer: GcsWriter = {
+    write: async () => undefined,
+    close: async () => {
+      closed = true;
+    },
+    abort: async () => {
+      aborted = true;
+    },
+  };
+  initObjectStore({ gcsClient: fakeGcsClient({ newWriter: () => writer }) });
+  const stalled = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("chunk"));
+      // Never enqueues or closes again: only cancellation ends it.
+    },
+  });
+  const controller = new AbortController();
+  const put = new GcsStore({ bucket: "b" }).put(
+    controller.signal,
+    "k",
+    stalled,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.abort();
+  await assert.rejects(put);
+  assert.equal(aborted, true);
+  assert.equal(closed, false);
+});
+
+test("gcs deletePrefix: second page failure deletes nothing; out-of-prefix listing refused", async () => {
+  setupEnv();
+  let deletes = 0;
+  let page = 0;
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      listObjects: async (): Promise<GcsListPage> => {
+        page++;
+        if (page === 1) {
+          return {
+            items: [{ name: "app/a", prefix: "" }],
+            nextPageToken: "next",
+          };
+        }
+        throw new PortError("page two unavailable");
+      },
+      deleteObject: async () => {
+        deletes++;
+      },
+    }),
+  });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).deletePrefix(ctx, "app/"),
+    /list objects: page two unavailable/,
+  );
+  assert.equal(deletes, 0);
+
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      listObjects: async (): Promise<GcsListPage> => ({
+        items: [
+          { name: "app/a", prefix: "" },
+          { name: "other/x", prefix: "" },
+        ],
+        nextPageToken: null,
+      }),
+      deleteObject: async () => {
+        deletes++;
+      },
+    }),
+  });
+  await assert.rejects(
+    new GcsStore({ bucket: "b" }).deletePrefix(ctx, "app/"),
+    /deletePrefix: listed object outside the requested prefix/,
+  );
+  assert.equal(deletes, 0);
+});
+
+test("gcs empty bucket refuses every operation before touching the client", async () => {
+  setupEnv();
+  let touched = false;
+  const touch = async (): Promise<never> => {
+    touched = true;
+    throw new PortError("client must not be reached");
+  };
+  initObjectStore({
+    gcsClient: fakeGcsClient({
+      attrs: touch,
+      newReader: touch,
+      deleteObject: touch,
+      copyObject: touch,
+      listObjects: touch,
+      newWriter: () => {
+        touched = true;
+        throw new PortError("client must not be reached");
+      },
+    }),
+  });
+  const store = new GcsStore({ bucket: "" });
+  await assert.rejects(store.exists(ctx, "k"), /bucket name not set/);
+  await assert.rejects(store.get(ctx, "k"), /bucket name not set/);
+  await assert.rejects(store.delete(ctx, "k"), /bucket name not set/);
+  await assert.rejects(store.copy(ctx, "a", "b"), /bucket name not set/);
+  await assert.rejects(store.list(ctx, "app/"), /bucket name not set/);
+  await assert.rejects(store.presignPut(ctx, "k"), /bucket name not set/);
+  await assert.rejects(
+    store.put(ctx, "k", bodyOf("data")),
+    /bucket name not set/,
+  );
+  assert.equal(touched, false);
+});
+
+test("gcs authorized_user credentials are refused for URL signing", async () => {
+  const creds = Buffer.from(
+    JSON.stringify({
+      type: "authorized_user",
+      client_email: "svc@project.iam.gserviceaccount.com",
+      private_key: "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+    }),
+    "utf8",
+  ).toString("base64");
+  setupEnv({ GOOGLE_APPLICATION_CREDENTIALS_B64: creds });
+  initObjectStore({ clock: new FakeClock({ wallNs: fixedNs }) });
+  await assert.rejects(
+    signedUrl("test-bucket", "k", "GET", "", 900n),
+    /authorized_user credentials cannot sign GCS URLs/,
+  );
 });

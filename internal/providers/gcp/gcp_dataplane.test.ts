@@ -249,3 +249,31 @@ test("retry: 503 then success; 403 single attempt", async () => {
   await assert.rejects(forbidden.client.attrs(ctx, "bkt", "k"), /HTTP 403/);
   assert.equal(denied, 1);
 });
+
+test("newReader refuses partial and bodyless media responses", async () => {
+  setup();
+  const partial = makeClient(
+    () => new Response("abc", { status: 206 }),
+  );
+  await assert.rejects(
+    partial.client.newReader(ctx, "bkt", "a/b.txt"),
+    /unexpected media response status 206/,
+  );
+  const bodyless = makeClient(
+    () => new Response(null, { status: 200 }),
+  );
+  await assert.rejects(
+    bodyless.client.newReader(ctx, "bkt", "a/b.txt"),
+    /media response has no body/,
+  );
+  // A zero-length object with an explicit length still reads empty.
+  const empty = makeClient(
+    () =>
+      new Response(null, {
+        status: 200,
+        headers: { "content-length": "0" },
+      }),
+  );
+  const reader = await empty.client.newReader(ctx, "bkt", "empty");
+  assert.equal(await new Response(reader).text(), "");
+});
