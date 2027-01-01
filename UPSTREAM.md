@@ -6,8 +6,11 @@ structure so upstream changes can be diffed and translated file by file.
 
 - Upstream repository: https://github.com/mercuretechnologies/xprem
 - Pinned upstream commit: `6c8db842db761fffe1c755247623b8df1b59048c`
-  (2026-12-29). Upstream publishes no tags usable as a compatibility
-  baseline, so the commit SHA is the baseline.
+  (2026-12-29), which is exactly the upstream `v3.2.10` release commit
+  (measured 2027-01-02; an earlier note claiming no usable upstream tags
+  was wrong — upstream publishes GitHub Releases, latest stable
+  `v3.2.10` published 2026-12-30).
+- Tracked upstream release: `v3.2.10`
 - Last synchronized upstream commit: `6c8db842db761fffe1c755247623b8df1b59048c`
 - eoas CLI version at the pin: 2.3.0
 
@@ -33,8 +36,12 @@ structure so upstream changes can be diffed and translated file by file.
 
 ## Synchronization rules
 
-1. Weekly check for upstream changes; security changes use the emergency
-   path. Synchronization is managed separately from other project cycles.
+1. Weekly check for a new upstream **release** (stable GitHub Release;
+   prereleases do not count). Commits on upstream `main` alone never
+   trigger synchronization — including security fixes, which are picked
+   up when a release contains them, unless the emergency path in
+   `docs/porting/upstream-sync.md` is invoked manually. Synchronization
+   is managed separately from other project cycles.
 2. Classify each change: protocol, schema, bucketing, signing, or security
    changes must be applied; eoas API and MIT dashboard changes are applied
    selectively; `ee/` changes are excluded unless MIT code newly depends on

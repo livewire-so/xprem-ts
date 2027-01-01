@@ -1,32 +1,39 @@
-# Weekly upstream check + synchronization PR, fully deterministic (no AI).
+# Weekly upstream RELEASE check + synchronization PR, fully deterministic
+# (no AI).
 #
-# Fetches mercuretechnologies/xprem main, compares it against the last
-# synchronized commit in UPSTREAM.md, and:
-#   - no new commits  -> exits quietly (summary only);
-#   - new commits     -> runs scripts/porting/upstream-diff.mjs, commits the
-#     impact report + draft SYNC_LEDGER.tsv rows on branch
-#     upstream-sync/<upstream-short-sha>, and opens a DRAFT PR with the
-#     commit list, security/SQL/ee flags, and the manual porting checklist.
-#     If an open PR already exists for that branch, it is left untouched
-#     (a human may already be porting on it).
+# Release-based tracking (decided 2027-01-02): only a new stable GitHub
+# Release on mercuretechnologies/xprem triggers synchronization. Commits
+# on upstream main alone never do — including security fixes, which are
+# picked up when a release contains them (the manual emergency path in
+# docs/porting/upstream-sync.md remains available). Prereleases are
+# excluded: the releases/latest endpoint skips drafts and prereleases,
+# and upstream beta tags frequently point at the same commit as the
+# following stable release (measured: v3.2.10-beta1 == v3.2.10).
 #
-# The pin, the last-synchronized commit, and the `upstream` mirror branch
-# are never moved here; they move when the sync PR merges
-# (docs/porting/upstream-sync.md). Security-flagged commits only change the
-# PR title/body flags — the emergency synchronization itself stays a human
-# procedure with its own pre-approval scope.
+# The workflow compares the latest stable release tag against the tracked
+# release in UPSTREAM.md and:
+#   - same tag (or no releases at all) -> exits quietly (summary only);
+#   - new release -> runs scripts/porting/prepare-upstream-sync.mjs for
+#     last-synchronized..release-commit, commits the impact report +
+#     draft SYNC_LEDGER.tsv rows on branch upstream-sync/<release-tag>,
+#     and opens a DRAFT PR with the commit list, security/SQL/ee flags,
+#     and the manual porting checklist. If an open PR already exists for
+#     that branch, it is left untouched (a human may already be porting).
+#
+# The pin, the tracked release, the last-synchronized commit, and the
+# `upstream` mirror branch are never moved here; they move when the sync
+# PR merges (docs/porting/upstream-sync.md).
 #
 # Known limitations:
-# - PRs opened with GITHUB_TOKEN do not trigger other workflows, so CI does
-#   not run on the sync PR until a human pushes a commit or closes/reopens
-#   it. This is stated in the PR checklist.
-# - If the organization setting "Allow GitHub Actions to create and approve
-#   pull requests" is off, PR creation is rejected; the workflow then opens
-#   (once) an issue carrying the same body and a link to the pushed branch.
-#   If repo issues are also disabled, the run fails loudly with the compare
-#   link in its summary — the pushed branch plus the red run are the
-#   notification. Enabling the org setting (or supplying a PAT) restores
-#   full PR automation with no workflow change.
+# - PRs opened with GITHUB_TOKEN do not trigger other workflows, so CI
+#   does not run on the sync PR until a human pushes a commit or
+#   closes/reopens it. This is stated in the PR checklist.
+# - If the organization setting "Allow GitHub Actions to create and
+#   approve pull requests" is off, PR creation is rejected; the workflow
+#   then opens (once) an issue carrying the same body and a link to the
+#   pushed branch. If repo issues are also disabled, the run fails loudly
+#   with the compare link in its summary — the pushed branch plus the red
+#   run are the notification.
 name: Upstream sync check
 
 on:
@@ -39,10 +46,13 @@ on:
         description: 'Override the last-synchronized baseline (testing only; empty = UPSTREAM.md)'
         required: false
         type: string
-      upstream_ref:
-        description: 'Upstream branch to compare against'
+      tracked_release:
+        description: 'Override the tracked release (testing only; empty = UPSTREAM.md)'
         required: false
-        default: main
+        type: string
+      release_tag:
+        description: 'Override the latest release tag to compare (testing only; empty = upstream releases/latest)'
+        required: false
         type: string
 
 permissions:
@@ -65,38 +75,70 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Fetch upstream
+      - name: Resolve latest stable upstream release
+        id: release
         env:
-          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_OVERRIDE: ${{ inputs.release_tag }}
+        run: |
+          if [ -n "$RELEASE_TAG_OVERRIDE" ]; then
+            tag="$RELEASE_TAG_OVERRIDE"
+          else
+            # releases/latest excludes drafts and prereleases. A 404 means
+            # upstream has published no stable release at all: report it
+            # in the summary and stop quietly — the first stable release
+            # will trigger this workflow with no change needed.
+            if ! tag=$(gh api repos/mercuretechnologies/xprem/releases/latest --jq .tag_name 2>/tmp/release.err); then
+              if grep -q 'HTTP 404' /tmp/release.err; then
+                echo "Upstream has published no stable GitHub Release yet; nothing to track until the first one." >> "$GITHUB_STEP_SUMMARY"
+                echo "tag=" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              cat /tmp/release.err >&2
+              exit 1
+            fi
+          fi
+          echo "Latest stable upstream release: $tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Fetch upstream release commit
+        if: steps.release.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           git fetch --no-tags https://github.com/mercuretechnologies/xprem \
-            "+refs/heads/${UPSTREAM_REF}:refs/remotes/upstream/main"
+            "+refs/tags/${RELEASE_TAG}:refs/remotes/upstream/release"
       - name: Detect and prepare sync PR content
         id: prep
+        if: steps.release.outputs.tag != ''
         env:
           FROM_SHA: ${{ inputs.from_sha }}
+          TRACKED_RELEASE: ${{ inputs.tracked_release }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          args=(--to refs/remotes/upstream/main
+          args=(--to refs/remotes/upstream/release
+                --release-tag "$RELEASE_TAG"
                 --report-out docs/porting/upstream-sync-report.md
                 --body-out /tmp/upstream-sync-pr-body.md)
           if [ -n "$FROM_SHA" ]; then args+=(--from "$FROM_SHA"); fi
+          if [ -n "$TRACKED_RELEASE" ]; then args+=(--tracked-release "$TRACKED_RELEASE"); fi
           node scripts/porting/prepare-upstream-sync.mjs "${args[@]}"
       - name: Open draft sync PR
         if: steps.prep.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.prep.outputs.release_tag }}
           FROM_SHORT: ${{ steps.prep.outputs.from_short }}
           TO_SHORT: ${{ steps.prep.outputs.to_short }}
           NEW_COMMITS: ${{ steps.prep.outputs.new_commits }}
           SECURITY_COMMITS: ${{ steps.prep.outputs.security_commits }}
         run: |
-          branch="upstream-sync/${TO_SHORT}"
+          branch="upstream-sync/${RELEASE_TAG}"
           existing=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')
           if [ -n "$existing" ]; then
             echo "Open sync PR already exists, leaving it untouched: $existing" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          title="upstream sync: ${FROM_SHORT}..${TO_SHORT} (${NEW_COMMITS} commits)"
+          title="upstream sync: ${RELEASE_TAG} (${FROM_SHORT}..${TO_SHORT}, ${NEW_COMMITS} commits)"
           if [ "$SECURITY_COMMITS" != "0" ]; then title="[security] $title"; fi
           if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
             # Branch from an earlier run whose PR creation failed (or whose
@@ -107,7 +149,7 @@ jobs:
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git switch -c "$branch"
             git add docs/porting/upstream-sync-report.md SYNC_LEDGER.tsv
-            git commit -m "upstream sync: draft report for ${FROM_SHORT}..${TO_SHORT}"
+            git commit -m "upstream sync: draft report for ${RELEASE_TAG} (${FROM_SHORT}..${TO_SHORT})"
             git push origin "$branch"
           fi
           if url=$(gh pr create --draft --base main --head "$branch" \
@@ -117,13 +159,11 @@ jobs:
           fi
           echo "PR creation failed: $(cat /tmp/pr-create.err)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$(gh api "repos/${{ github.repository }}" --jq .has_issues)" != "true" ]; then
-            # Issues disabled too (measured 2027-01-02): the pushed branch
-            # plus this failing run are the notification. Enabling either
-            # the org Actions-PR setting or repo issues upgrades this path
-            # with no workflow change.
+            # Issues disabled too: the pushed branch plus this failing run
+            # are the notification.
             echo "Sync branch pushed: $branch" >> "$GITHUB_STEP_SUMMARY"
             echo "Open the draft PR: https://github.com/${{ github.repository }}/compare/main...$branch?expand=1" >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Upstream changes detected and sync branch $branch pushed, but Actions cannot create the PR and issues are disabled. See run summary."
+            echo "::error::New upstream release ${RELEASE_TAG} detected and sync branch $branch pushed, but Actions cannot create the PR and issues are disabled. See run summary."
             exit 1
           fi
           existing_issue=$(gh issue list --state open \
@@ -144,7 +184,11 @@ jobs:
           } > /tmp/upstream-sync-issue-body.md
           url=$(gh issue create --title "$title" --body-file /tmp/upstream-sync-issue-body.md)
           echo "Opened fallback issue: $url" >> "$GITHUB_STEP_SUMMARY"
-      - name: Summary (no changes)
-        if: steps.prep.outputs.changed != 'true'
+      - name: Summary (no new release)
+        if: steps.release.outputs.tag != '' && steps.prep.outputs.changed != 'true'
         run: |
-          echo "No upstream changes since ${{ steps.prep.outputs.from_short }}. Nothing to synchronize." >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.prep.outputs.release_changed }}" = "true" ]; then
+            echo "New release ${{ steps.prep.outputs.release_tag }} points at the already-synchronized commit; nothing to port. Update the tracked release in UPSTREAM.md." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No new upstream release (latest stable: ${{ steps.prep.outputs.release_tag }}, tracked: ${{ steps.prep.outputs.tracked_release }}). Main commits alone do not trigger synchronization." >> "$GITHUB_STEP_SUMMARY"
+          fi
