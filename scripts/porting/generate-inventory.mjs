@@ -187,6 +187,248 @@ const TS_ONLY = [
   // TS-only production behaviour, no upstream counterpart.
   "internal/jobs/staged_upload_cleanup.test.ts",
   "internal/jobs/staged_upload_cleanup.ts",
+  // Stage-11 reverse-completeness registration: every tracked file
+  // not already mapped above is a port-only artifact and is listed
+  // here so scripts/porting/check-mapping.mjs can gate orphans.
+  // Consolidated test suites that Go test rows point at via
+  // TS_PATH_OVERRIDES below are mapped by those rows instead.
+  // CI workflows added by the port.
+  ".github/workflows/docker.yml",
+  ".github/workflows/eoas-e2e.yml",
+  ".github/workflows/judge.yml",
+  ".github/workflows/postgres-contract.yml",
+  ".github/workflows/release-control-center.yml",
+  ".github/workflows/release-dry-run.yml",
+  ".github/workflows/release-eoas.yml",
+  ".github/workflows/ui-e2e.yml",
+  // port-only root/app configuration.
+  "PORTING.md",
+  "apps/eoas/vitest.config.mjs",
+  "tsconfig.json",
+  // porting stage reports and ledgers.
+  "docs/porting/difficulty-regrade.md",
+  "docs/porting/gap-inventory.md",
+  "docs/porting/legal-review-checklist.md",
+  "docs/porting/mit-parity-residual.md",
+  "docs/porting/stage1-judge.md",
+  "docs/porting/stage10-ci-residuals.md",
+  "docs/porting/stage10-gate16.md",
+  "docs/porting/stage10-mixed-race.md",
+  "docs/porting/stage10-residual-audit.md",
+  "docs/porting/stage10-review-residuals.md",
+  "docs/porting/stage10-ui-e2e.md",
+  "docs/porting/stage2.md",
+  "docs/porting/stage3-pilot-selection.md",
+  "docs/porting/stage3.md",
+  "docs/porting/stage4-freeze.md",
+  "docs/porting/stage4-slice.md",
+  "docs/porting/stage6-hosting.md",
+  "docs/porting/stage6-security-review.md",
+  "docs/porting/stage6.md",
+  "docs/porting/stage7-distribution.md",
+  "docs/porting/stage7-gates.md",
+  "docs/porting/stage7.md",
+  "docs/porting/stage8-ledger-disposition.md",
+  "docs/porting/stage8.md",
+  "docs/porting/stage9-dashboard-ledger.md",
+  "docs/porting/stage9-deploy-ledger.md",
+  "docs/porting/stage9-eoas-ledger.md",
+  "docs/porting/stage9-gotest-audit.md",
+  "docs/porting/stage9-ledger-dashboard.tsv",
+  "docs/porting/stage9-ledger-deploy.tsv",
+  "docs/porting/stage9-ledger-eoas.tsv",
+  "docs/porting/stage9-ledger-gotests.tsv",
+  "docs/porting/stage9.md",
+  "docs/porting/token-ledger.md",
+  "docs/porting/upstream-check-20270101.md",
+  "docs/porting/upstream-sync.md",
+  "docs/porting/version-compatibility.md",
+  // pilot ledgers and notes (stage-3 evidence).
+  "docs/porting/pilot/double-d2.md",
+  "docs/porting/pilot/double-d3.md",
+  "docs/porting/pilot/ledger-d1.tsv",
+  "docs/porting/pilot/ledger-d2.tsv",
+  "docs/porting/pilot/ledger-d3.tsv",
+  "docs/porting/pilot/ledger-integration.tsv",
+  "docs/porting/pilot/ledger-prereq.tsv",
+  "docs/porting/pilot/ledger-probes.tsv",
+  "docs/porting/pilot/notes-d1.md",
+  "docs/porting/pilot/probes.md",
+  // runtime spike reports.
+  "docs/porting/spikes/db-connection.md",
+  "docs/porting/spikes/signing.md",
+  "docs/porting/spikes/streaming-bounded-memory.md",
+  "docs/porting/spikes/streaming.md",
+  // consolidated TS test suites and port-only internal helpers.
+  "internal/assets/assets.test.ts",
+  "internal/auditlog/auditlog.test.ts",
+  "internal/compression/compression.test.ts",
+  "internal/crypto/jwt.test.ts",
+  "internal/dashboard/dashboard.test.ts",
+  "internal/database/database.test.ts",
+  "internal/database/postgres/advisory_lock.test.ts",
+  "internal/handlers/stage10_review_residuals.test.ts",
+  "internal/helpers/string.test.ts",
+  "internal/helpers/time.test.ts",
+  "internal/helpers/url.test.ts",
+  "internal/jobs/client.test.ts",
+  "internal/mcp/service.test.ts",
+  "internal/mcptools/get_server_config.test.ts",
+  "internal/mcptools/test_helpers.ts",
+  "internal/middleware/http.ts",
+  "internal/providers/expo/expo.test.ts",
+  "internal/providers/expo/history.test.ts",
+  "internal/providers/expo/import.test.ts",
+  "internal/providers/gcp/gcp.test.ts",
+  "internal/repository/errors.test.ts",
+  "internal/repository/pgtypes.test.ts",
+  "internal/router/credential_limits.test.ts",
+  "internal/router/routes_dashboard_assets.test.ts",
+  "internal/router/test_helpers.ts",
+  "internal/router/wire.test.ts",
+  "internal/services/protocol.test.ts",
+  "internal/version/version.test.ts",
+  // D-21 generated marshal pairs (stage-5 fan-out).
+  "internal/bucket/blobs.marshal.ts",
+  "internal/bucket/bucket.marshal.ts",
+  "internal/bucket/instance.marshal.ts",
+  "internal/bucket/patches.marshal.ts",
+  "internal/bucket/updates.marshal.ts",
+  "internal/handlers/dashboard/responses.marshal.ts",
+  "internal/handlers/errors.marshal.ts",
+  "internal/mcptools/get_apps.marshal.ts",
+  "internal/mcptools/get_branches.marshal.ts",
+  "internal/mcptools/get_certificate.marshal.ts",
+  "internal/mcptools/get_channels.marshal.ts",
+  "internal/mcptools/get_server_config.marshal.ts",
+  "internal/mcptools/get_update_patches.marshal.ts",
+  "internal/mcptools/get_update_rollout.marshal.ts",
+  "internal/mcptools/get_updates.marshal.ts",
+  "internal/mcptools/manage_branches.marshal.ts",
+  "internal/mcptools/manage_channels.marshal.ts",
+  "internal/mcptools/publish_updates.marshal.ts",
+  "internal/mcptools/register.marshal.ts",
+  "internal/mcptools/whoami.marshal.ts",
+  // platform deployment templates and runbooks.
+  "platform/node/README-deploy.md",
+  "platform/postgres/README-deploy.md",
+  "platform/supabase-edge/config.toml.example",
+  "platform/vercel/vercel.json.example",
+  "platform/workers/wrangler.toml.example",
+  // conformance harnesses (stage-6/10).
+  "scripts/conformance/d17-limits.mjs",
+  "scripts/conformance/d17-restrictions.mjs",
+  "scripts/conformance/eoas-publish.mjs",
+  "scripts/conformance/load-sanity.mjs",
+  "scripts/conformance/mixed-race.mjs",
+  "scripts/conformance/pty-drive.py",
+  "scripts/conformance/recovery.mjs",
+  "scripts/conformance/shadow.mjs",
+  // judge toolkit (black-box/stateful/live; Go seed/stateful tools included).
+  "scripts/judge/README.md",
+  "scripts/judge/blackbox-selftest.mjs",
+  "scripts/judge/blackbox.mjs",
+  "scripts/judge/fixtures/blackbox-cases.json",
+  "scripts/judge/fixtures/go-json.json",
+  "scripts/judge/fixtures/rollout.json",
+  "scripts/judge/fixtures/signing.json",
+  "scripts/judge/generate-fixtures.mjs",
+  "scripts/judge/gocheck/judge_golden_test.go",
+  "scripts/judge/lib/fixture-integrity.mjs",
+  "scripts/judge/lib/golden.mjs",
+  "scripts/judge/lib/mutations.mjs",
+  "scripts/judge/lib/reference.mjs",
+  "scripts/judge/live.mjs",
+  "scripts/judge/livekit/livekit.go",
+  "scripts/judge/livekit/livekit_test.go",
+  "scripts/judge/run.mjs",
+  "scripts/judge/seed/main.go",
+  "scripts/judge/stateful/stateful_test.go",
+  // porting tooling.
+  "scripts/porting/check-db-contract.mjs",
+  "scripts/porting/check-mapping.mjs",
+  "scripts/porting/check-mapping.test.mjs",
+  "scripts/porting/check-rulebook-lint.mjs",
+  "scripts/porting/check-rulebook-lint.test.mjs",
+  "scripts/porting/regrade-difficulty.mjs",
+  "scripts/porting/rulebook-lint-baseline.tsv",
+  "scripts/porting/spike-bounded-hash.mjs",
+  "scripts/porting/spike-signing.mjs",
+  "scripts/porting/spike-streaming.mjs",
+  "scripts/porting/upstream-diff.mjs",
+  "scripts/porting/upstream-diff.test.mjs",
+  // pilot throwaway translations (PORTING.md section 12: exempt, evidence only).
+  "scripts/porting/pilot/README.md",
+  "scripts/porting/pilot/idiomatic/internal/cache/localCache.ts",
+  "scripts/porting/pilot/idiomatic/internal/crypto/crypto.ts",
+  "scripts/porting/pilot/idiomatic/internal/handlers/manifest_handler.ts",
+  "scripts/porting/pilot/idiomatic/internal/repository/rollout_postgres.ts",
+  "scripts/porting/pilot/idiomatic/internal/rollout/bucketing.ts",
+  "scripts/porting/pilot/idiomatic/internal/router/router.ts",
+  "scripts/porting/pilot/idiomatic/internal/update/updates.ts",
+  "scripts/porting/pilot/integration.test.ts",
+  "scripts/porting/pilot/judge-d3.mjs",
+  "scripts/porting/pilot/probe-bsdiff.mjs",
+  "scripts/porting/pilot/probe-pg-pooler.sh",
+  "scripts/porting/pilot/probe-signed-multipart.mjs",
+  "scripts/porting/pilot/src/config/config.ts",
+  "scripts/porting/pilot/src/internal/cache/localCache.ts",
+  "scripts/porting/pilot/src/internal/crypto/crypto.ts",
+  "scripts/porting/pilot/src/internal/handlers/branch_list_handler.ts",
+  "scripts/porting/pilot/src/internal/handlers/manifest_handler.ts",
+  "scripts/porting/pilot/src/internal/helpers/string.ts",
+  "scripts/porting/pilot/src/internal/helpers/time.ts",
+  "scripts/porting/pilot/src/internal/helpers/url.ts",
+  "scripts/porting/pilot/src/internal/jobs/client.ts",
+  "scripts/porting/pilot/src/internal/metrics/metrics.ts",
+  "scripts/porting/pilot/src/internal/middleware/logging_middleware.ts",
+  "scripts/porting/pilot/src/internal/objectstore/s3.ts",
+  "scripts/porting/pilot/src/internal/repository/channel_postgres.ts",
+  "scripts/porting/pilot/src/internal/repository/rollout_postgres.ts",
+  "scripts/porting/pilot/src/internal/rollout/bucketing.ts",
+  "scripts/porting/pilot/src/internal/router/router.ts",
+  "scripts/porting/pilot/src/internal/types/errors.ts",
+  "scripts/porting/pilot/src/internal/types/types.ts",
+  "scripts/porting/pilot/src/internal/types/update_feed_cursor.ts",
+  "scripts/porting/pilot/src/internal/update/updates.ts",
+  "scripts/porting/pilot/src/internal/validation/validation.ts",
+  "scripts/porting/pilot/src/internal/version/version.ts",
+  "scripts/porting/pilot/src/stubs/cache_config.ts",
+  "scripts/porting/pilot/src/stubs/go_stdlib.ts",
+  "scripts/porting/pilot/src/stubs/prometheus.ts",
+  "scripts/porting/pilot/test/asset_mapping.test.ts",
+  "scripts/porting/pilot/test/branch_list_handler.test.ts",
+  "scripts/porting/pilot/test/channel_postgres.test.ts",
+  "scripts/porting/pilot/test/config.test.ts",
+  "scripts/porting/pilot/test/idiomatic_double.test.ts",
+  "scripts/porting/pilot/test/jobs_client.test.ts",
+  "scripts/porting/pilot/test/judge_d1.test.ts",
+  "scripts/porting/pilot/test/localCache.test.ts",
+  "scripts/porting/pilot/test/logging_middleware.test.ts",
+  "scripts/porting/pilot/test/router.test.ts",
+  "scripts/porting/pilot/test/s3.test.ts",
+  "scripts/porting/pilot/test/update_feed_cursor.test.ts",
+  // postgres contract harness.
+  "scripts/porting/postgres-contract/.gitignore",
+  "scripts/porting/postgres-contract/catalog-snapshot.json",
+  "scripts/porting/postgres-contract/lib.mjs",
+  "scripts/porting/postgres-contract/migrate/main.go",
+  "scripts/porting/postgres-contract/package-lock.json",
+  "scripts/porting/postgres-contract/package.json",
+  "scripts/porting/postgres-contract/run.mjs",
+  "scripts/porting/postgres-contract/selftest.mjs",
+  "scripts/porting/postgres-contract/start-pgbouncer.sh",
+  // release tooling.
+  "scripts/release/README.md",
+  "scripts/release/dry-run.mjs",
+  "scripts/release/package-release.mjs",
+  "scripts/release/package-release.test.mjs",
+  // dashboard UI e2e harness.
+  "tests/e2e-ui/.gitignore",
+  "tests/e2e-ui/README.md",
+  "tests/e2e-ui/package-lock.json",
+  "tests/e2e-ui/package.json",
+  "tests/e2e-ui/run.mjs",
 ];
 
 function tsOnlyNotes(path) {
@@ -217,7 +459,40 @@ function tsOnlyNotes(path) {
   if (path.startsWith("platform/")) {
     return "stage-4 platform layout and isolation rules; implementations land per runtime";
   }
-  return "stage-0 porting artifact";
+  if (path.startsWith("scripts/porting/pilot/") || path.startsWith("docs/porting/pilot/")) {
+    return "stage-3 pilot throwaway evidence; exempt per PORTING.md section 12, not production code";
+  }
+  if (path.startsWith("scripts/judge/")) {
+    return "judge toolkit (black-box/stateful/live verification); no upstream counterpart";
+  }
+  if (path.startsWith("scripts/conformance/")) {
+    return "stage-6/10 conformance harness; black-box gate, no upstream file counterpart";
+  }
+  if (path.startsWith("scripts/porting/postgres-contract/")) {
+    return "postgres contract harness; no upstream counterpart";
+  }
+  if (path.startsWith("scripts/release/")) {
+    return "release packaging tooling; no upstream counterpart";
+  }
+  if (path.startsWith("scripts/porting/")) {
+    return "porting tooling; no upstream counterpart";
+  }
+  if (path.startsWith("tests/e2e-ui/")) {
+    return "dashboard UI e2e harness; no upstream counterpart";
+  }
+  if (path.startsWith(".github/workflows/")) {
+    return "port CI workflow; no upstream counterpart";
+  }
+  if (path.startsWith("docs/porting/")) {
+    return "porting stage report/ledger; no upstream counterpart";
+  }
+  if (path.startsWith("internal/") && path.endsWith(".test.ts")) {
+    return "consolidated TS test suite; Go test files covered here map to it per-row (TS_PATH_OVERRIDES), no single upstream test file counterpart";
+  }
+  if (path.startsWith("internal/")) {
+    return "port-only internal module; no single upstream file counterpart";
+  }
+  return "stage-11 reverse-completeness registration; port-only artifact, no upstream counterpart";
 }
 const GENERATED_OUTPUTS = new Set([
   "MAPPING.tsv",
@@ -387,6 +662,129 @@ if (!process.argv.includes("--refresh-classification") && existsSync(join(root, 
     for (const col of ["divergence", "notes", "difficulty", "last_synced_sha"]) {
       if (c[idx[col]] && c[idx[col]] !== r[col]) r[col] = c[idx[col]];
     }
+  }
+}
+
+// Consolidated test counterparts (stage-9 audit, stage-11 ledger fix):
+// these Go test files are covered by a consolidated TS suite, not by
+// the mechanical foo.test.ts path tsPathOf computes -- that file does
+// not exist, and claiming it did made the ledger lie about coverage.
+// The override points ts_path at the real suite (several Go test rows
+// may share one suite) and the divergence column records why there is
+// no 1:1 test file. scripts/porting/check-mapping.mjs enforces that
+// every non-excluded ts_path exists and that shared ts_path values
+// are exactly these consolidated rows.
+const TS_PATH_OVERRIDES = {
+  "internal/branch/empty_pattern_test.go": "internal/branch/pattern.test.ts",
+  "internal/bucket/sourcemaps_test.go": "internal/bucket/bucket.test.ts",
+  "internal/bucket/staging_test.go": "internal/bucket/bucket.test.ts",
+  "internal/bucket/stores_test.go": "internal/bucket/bucket.test.ts",
+  "internal/bucket/upload_test.go": "internal/bucket/bucket.test.ts",
+  "internal/bucket/v2_migration_test.go": "internal/bucket/bucket.test.ts",
+  "internal/database/postgres/migrations/seal_legacy_keys_test.go": "internal/database/postgres/migrations/migrate_infra_to_db.test.ts",
+  "internal/expoimport/history_test.go": "internal/expoimport/expoimport.test.ts",
+  "internal/expoimport/service_test.go": "internal/expoimport/expoimport.test.ts",
+  "internal/handlers/dashboard/apps_handler_test.go": "internal/handlers/dashboard/dashboard_handlers.test.ts",
+  "internal/handlers/dashboard/channels_branch_surfing_test.go": "internal/handlers/dashboard/dashboard_handlers.test.ts",
+  "internal/handlers/dashboard/password_change_handler_test.go": "internal/handlers/dashboard/dashboard_handlers.test.ts",
+  "internal/handlers/dashboard/password_reset_handler_test.go": "internal/handlers/dashboard/dashboard_handlers.test.ts",
+  "internal/handlers/dashboard/publish_handler_test.go": "internal/handlers/handlers.test.ts",
+  "internal/handlers/errors_test.go": "internal/handlers/handlers.test.ts",
+  "internal/handlers/manifest_params_test.go": "internal/handlers/handlers.test.ts",
+  "internal/handlers/publish_group_params_test.go": "internal/handlers/handlers.test.ts",
+  "internal/oauth/authorize_test.go": "internal/oauth/oauth.test.ts",
+  "internal/oauth/handler_test.go": "internal/oauth/oauth.test.ts",
+  "internal/oauth/token_test.go": "internal/oauth/oauth.test.ts",
+  "internal/providers/aws/signing_keys_test.go": "internal/services/signingkeytest/signingkeytest.test.ts",
+  "internal/providers/gcp/signing_keys_test.go": "internal/services/signingkeytest/signingkeytest.test.ts",
+  "internal/repository/asset_mapping_postgres_test.go": "internal/repository/update_postgres.test.ts",
+  "internal/repository/branch_postgres_test.go": "internal/repository/postgres.test.ts",
+  "internal/repository/bundle_patch_postgres_test.go": "internal/repository/postgres.test.ts",
+  "internal/repository/channel_branch_surfing_postgres_test.go": "internal/repository/postgres.test.ts",
+  "internal/repository/publish_group_postgres_test.go": "internal/repository/update_postgres.test.ts",
+  "internal/repository/refresh_token_postgres_test.go": "internal/repository/postgres.test.ts",
+  "internal/repository/rollout_activation_test.go": "internal/services/services.test.ts",
+  "internal/repository/server_instance_bucket_test.go": "internal/repository/bucket.test.ts",
+  "internal/repository/signing_keys_postgres_test.go": "internal/repository/postgres.test.ts",
+  "internal/repository/sourcemap_hash_postgres_test.go": "internal/repository/update_postgres.test.ts",
+  "internal/repository/user_postgres_test.go": "internal/repository/postgres.test.ts",
+  "internal/services/app_service_test.go": "internal/crypto/crypto.test.ts",
+  "internal/services/asset_branch_guard_test.go": "internal/services/stage9_p0_gaps.test.ts",
+  "internal/services/branch_surf_block_test.go": "internal/services/stage9_p0_gaps.test.ts",
+  "internal/services/branch_surf_rule_test.go": "internal/services/services.test.ts",
+  "internal/services/branch_surfing_cache_test.go": "internal/services/stage9_p0_gaps.test.ts",
+  "internal/services/branch_surfing_test.go": "internal/services/services.test.ts",
+  "internal/services/bsdiff_protocol_test.go": "internal/cdn/patch_redirect.test.ts",
+  "internal/services/bsdiff_route_test.go": "internal/handlers/handlers.test.ts",
+  "internal/services/bsdiff_service_test.go": "internal/services/auth.test.ts",
+  "internal/services/cli_auth_service_test.go": "internal/services/auth.test.ts",
+  "internal/services/dashboard_auth_service_test.go": "internal/services/auth.test.ts",
+  "internal/services/deployment_dedup_test.go": "internal/bucket/bucket.test.ts",
+  "internal/services/deployment_identical_test.go": "internal/update/updates.test.ts",
+  "internal/services/header_dictionary_test.go": "internal/services/services.test.ts",
+  "internal/services/patch_cache_test.go": "internal/services/services.test.ts",
+  "internal/services/protocol_cache_test.go": "internal/services/stage9_p0_gaps.test.ts",
+  "internal/services/publish_group_test.go": "internal/handlers/handlers.test.ts",
+  "internal/services/session_revocation_test.go": "internal/services/auth.test.ts",
+  "internal/services/sourcemap_upload_test.go": "internal/bucket/bucket.test.ts",
+  "internal/services/user_password_reset_test.go": "internal/handlers/dashboard/dashboard_handlers.test.ts",
+  "internal/services/user_service_test.go": "internal/services/auth.test.ts",
+  "internal/update/identical_test.go": "internal/update/updates.test.ts",
+  "internal/update/verify_test.go": "internal/update/updates.test.ts",
+  "test/assets_test.go": "internal/handlers/handlers.test.ts",
+  "test/body_limit_test.go": "internal/middleware/body_limit_middleware.test.ts",
+  "test/cache_keys_test.go": "internal/services/stage9_p0_gaps.test.ts",
+  "test/channel_mapping_cache_test.go": "internal/services/stage9_p0_gaps.test.ts",
+  "test/cli_token_reach_test.go": "internal/router/access_app.test.ts",
+  "test/dashboard_path_traversal_test.go": "internal/router/router.test.ts",
+  "test/dashboard_test.go": "internal/handlers/dashboard/dashboard_handlers.test.ts",
+  "test/expo_auth_test.go": "internal/providers/expo/auth.test.ts",
+  "test/legacy_storage_test.go": "internal/bucketmigration/bucketmigration.test.ts",
+  "test/metadata_missing_test.go": "internal/update/updates.test.ts",
+  "test/migrations_test.go": "internal/database/postgres/migrations.test.ts",
+  "test/public_path_test.go": "internal/router/public_path.test.ts",
+  "test/republish_cas_test.go": "internal/bucket/bucket.test.ts",
+  "test/republish_test.go": "internal/handlers/handlers.test.ts",
+  "test/requestUpload_test.go": "internal/handlers/handlers.test.ts",
+  "test/rollback_test.go": "internal/handlers/handlers.test.ts",
+  "test/rollout_stateless_test.go": "internal/handlers/handlers.test.ts",
+  "test/trailing_slash_test.go": "internal/router/router.test.ts",
+  "test/uploaded_content_headers_test.go": "internal/handlers/handlers.test.ts",
+  "test/url_encoding_test.go": "internal/gostd/net_url.test.ts",
+};
+
+for (const r of rows) {
+  const override = TS_PATH_OVERRIDES[r.go_path];
+  if (override) {
+    r.ts_path = override;
+    if (!r.divergence) {
+      r.divergence = `test consolidated into ${override}; no 1:1 test file`;
+    }
+  }
+  // Excluded files that were never translated have no TS counterpart:
+  // an empty ts_path plus the recorded divergence reason is the truthful
+  // ledger entry. A fictional would-be path reads as coverage that does
+  // not exist. Keep-as-is excluded files (example app, go.mod ->
+  // package.json) keep their existing ts_path.
+  if (r.status === "excluded" && r.license !== "ee" && r.ts_path &&
+      !existsSync(join(root, r.ts_path))) {
+    r.ts_path = "";
+  }
+  // Divergence column completeness: every status except a faithful
+  // "ported" row must say how it differs from upstream. Reasons already
+  // recorded in notes are promoted into the column deterministically.
+  if (!r.divergence && r.status === "generated") {
+    r.divergence = "generated counterpart; regenerate, do not hand-edit";
+  } else if (!r.divergence && r.status === "pending") {
+    r.divergence = "pending decision; retained as-is, see notes";
+  } else if (!r.divergence && r.status === "excluded") {
+    r.divergence = r.notes.includes("P2 reference client")
+      ? "excluded from parity guarantee: P2 reference client, out of server parity"
+      : r.notes.includes("P2 placeholder")
+        ? "excluded from parity guarantee: P2 placeholder"
+        : r.go_path === "go.mod" || r.go_path === "go.sum"
+          ? "replaced by package.json/package-lock.json; no Go module in the port"
+          : "excluded from parity guarantee; see notes";
   }
 }
 rows.sort((a, b) =>

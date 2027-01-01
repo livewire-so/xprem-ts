@@ -50,6 +50,15 @@ particular:
 - **Recorded divergence**: re-check the intentional difference still holds
   against the new upstream behavior.
 - **Generated counterparts**: regenerate, never hand-edit.
+- **Caller expansion flags**: changed Go functions are expanded to TS
+  references via the mechanical rename table (acronyms included:
+  `UserID` -> `userId`, `GetDBURL` -> `getDbUrl`). A symbol flagged
+  **[manual review]** needs a human look: its reference list was
+  truncated at the cap (total shown), its TS name is generic
+  (`id`, `name`, ...), it contains an acronym outside the PORTING.md
+  section 1 table, or no TS reference was found for any searched
+  variant (renamed, removed, or not yet ported). None of these is
+  silently dropped from the report.
 - **SQL / migration changes**: stop condition (UPSTREAM.md rule 6). Schema,
   migrations, and SQL text stay identical to upstream; assess
   schema-compatibility level and migration order before applying anything.
