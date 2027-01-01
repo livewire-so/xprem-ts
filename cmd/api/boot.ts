@@ -167,6 +167,44 @@ function cleanPath(path: string): string {
   return cleaned;
 }
 
+// html.EscapeString, as Go's http.Redirect applies to the href it
+// writes into the redirect body. The cleaned path is decoded
+// attacker input (percent-escapes already resolved), so interpolating
+// it raw would reflect markup into the boot/drain window on the
+// dashboard origin.
+function htmlEscapeString(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&#34;")
+    .replaceAll("'", "&#39;");
+}
+
+// Go's url.URL.String percent-encodes the redirect path: control
+// characters decoded from %0d%0a must not reach the Location header
+// verbatim (header splitting / a thrown Response construction), and
+// markup characters must not reach it either.
+function encodeRedirectPath(path: string): string {
+  let out = "";
+  for (const ch of path) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      code <= 0x20 ||
+      code === 0x7f ||
+      code > 0x7e ||
+      '"<>\\^`{|}'.includes(ch)
+    ) {
+      for (const b of new TextEncoder().encode(ch)) {
+        out += "%" + b.toString(16).toUpperCase().padStart(2, "0");
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function bootHandler(request: Request, context: RequestContext): Response {
   const path = requestPath(request, context);
   // ServeMux canonical redirect, skipped for CONNECT as Go skips it.
@@ -174,10 +212,11 @@ function bootHandler(request: Request, context: RequestContext): Response {
     const cleaned = cleanPath(path);
     if (cleaned !== path) {
       const query = requestRawQuery(request, context);
-      const location = cleaned + (query === "" ? "" : "?" + query);
+      const location =
+        encodeRedirectPath(cleaned) + (query === "" ? "" : "?" + query);
       const body =
         request.method === "GET"
-          ? `<a href="${location}">Moved Permanently</a>.\n`
+          ? `<a href="${htmlEscapeString(location)}">Moved Permanently</a>.\n`
           : "";
       return new Response(body === "" ? null : body, {
         status: 301,

@@ -47,6 +47,7 @@ import {
   apiKeyProbeAllows,
   composeApp,
   dashboardDistPath,
+  redactDbUrlForLog,
   resetComposeForTest,
   versionFromEnv,
 } from "./compose.ts";
@@ -241,4 +242,23 @@ test("local storage without a filesystem refuses", async () => {
   } finally {
     await rm(bucketPath, { recursive: true, force: true });
   }
+});
+
+test("redactDbUrlForLog masks credentials, keeps the shape", () => {
+  assert.equal(
+    redactDbUrlForLog("postgres://user:s3cret@db.example.com:5432/app?sslmode=require"),
+    "postgres://***@db.example.com:5432/app?sslmode=require",
+  );
+  assert.equal(
+    redactDbUrlForLog("postgres://db.example.com/app?password=s3cret&sslmode=require"),
+    "postgres://db.example.com/app?password=***&sslmode=require",
+  );
+  assert.equal(
+    redactDbUrlForLog("host=db.example.com user=app password='s3 cret' dbname=app"),
+    "host=db.example.com user=app password=*** dbname=app",
+  );
+  assert.equal(
+    redactDbUrlForLog("postgres://db.example.com/app"),
+    "postgres://db.example.com/app",
+  );
 });
