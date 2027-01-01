@@ -513,6 +513,15 @@ async function compose(
       );
     }
 
+    // Explicit single-tenant assertion for DB mode
+    // (SINGLE_TENANT_DASHBOARD=true): the operator states this
+    // database serves one tenant and roles are not enforced, so
+    // the dashboard may see every app and route fallbacks judge
+    // principals (admin_only / any_member). Without it DB mode
+    // stays fail-closed (F-2): a shared database may be
+    // multi-tenant and this build cannot prove membership.
+    const singleTenantDashboard =
+      getEnv("SINGLE_TENANT_DASHBOARD") === "true";
     wireDeps = {
       authRepo: newPostgresAuthRepository(engine),
       blobRepo: newPostgresBlobRepository(engine),
@@ -553,18 +562,35 @@ async function compose(
           return apiKeyProbeAllows(rows);
         },
       ),
-      // No appVisibility/visibleApps seam in DB mode: the RBAC stub
+      // No appVisibility/visibleApps seam in DB mode unless the
+      // operator asserts single-tenancy (above): the RBAC stub
       // stays fail-closed for dashboard principals (F-2). A shared
       // database may be multi-tenant, and this build cannot prove
       // per-app membership, so AnyViewer routes refuse dashboard
       // sessions here rather than vouching for every app.
+      ...(singleTenantDashboard
+        ? {
+            appVisibility: async () => true,
+            visibleApps: async () => ({
+              restricted: false,
+              visible: new Map<string, boolean>(),
+            }),
+            rbacSingleTenantFallbacks: true,
+          }
+        : {}),
     };
     logger.printf(
       "🔐 [ACCESS] API-key policy: community -- a keyed credential is allowed only when no restriction rows exist for the key; restricted keys and lookup failures are refused.",
     );
-    logger.printf(
-      "🔐 [ACCESS] Dashboard app visibility: fail-closed in DB mode (no single-tenant assertion); permission-gated dashboard actions are unavailable in community mode.",
-    );
+    if (singleTenantDashboard) {
+      logger.printf(
+        "⚠️  [ACCESS] Single-tenant assertion: SINGLE_TENANT_DASHBOARD=true vouches dashboard app visibility for every app in this database to any signed-in account, and route fallbacks apply (admin_only / any_member). This asserts the deployment serves one tenant with roles unenforced; never set it against a shared multi-tenant database.",
+      );
+    } else {
+      logger.printf(
+        "🔐 [ACCESS] Dashboard app visibility: fail-closed in DB mode (no single-tenant assertion); permission-gated dashboard actions are unavailable in community mode. Set SINGLE_TENANT_DASHBOARD=true only if this database serves one tenant.",
+      );
+    }
   } else {
     logger.printf("⚙️  [STATELESS] Initializing Stateless Mode (Flat-Env Mode)...");
     try {

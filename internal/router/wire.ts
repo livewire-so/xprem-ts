@@ -539,6 +539,12 @@ export interface InitDependenciesDeps {
   // principals (FailClosedRbacService). The composition root must
   // make this choice explicitly; there is no permissive default.
   appVisibility?: AppVisibilitySeam;
+  // Companion to appVisibility for a single-tenant DB deployment:
+  // apply each route's declared fallback (admin_only / any_member)
+  // instead of refusing every permission-gated route. Only set
+  // together with an explicit operator assertion; the default
+  // keeps permission routes fail-closed.
+  rbacSingleTenantFallbacks?: boolean;
   // Composition choice point for the API-key access policy
   // (stage6-security-review.md F-1): the composition root injects
   // the community policy (allow only on proof that no restriction
@@ -798,6 +804,7 @@ export function initDependencies(
     ]),
     rbacService: new FailClosedRbacService({
       appVisibility: deps.appVisibility,
+      singleTenantFallbacks: deps.rbacSingleTenantFallbacks,
     }),
     rollbackHandler: newRollbackHandler(deploymentService),
     rolloutHandler: newRolloutHandler(rolloutService, updateService),

@@ -21,14 +21,14 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 83681 |
 | ee | 266 | 0 |
-| mit | 712 | 108491 |
+| mit | 712 | 108499 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
 | D0 | 505 | 103386 |
-| D1 | 403 | 52573 |
+| D1 | 403 | 52581 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
 
@@ -50,7 +50,7 @@ repository root.
 | Makefile | 1 | 91 |
 | README.md | 1 | 140 |
 | SECURITY.md | 1 | 44 |
-| apps | 355 | 54999 |
+| apps | 355 | 55007 |
 | cmd | 1 | 82 |
 | config | 4 | 1891 |
 | docker-compose.yml | 1 | 58 |
@@ -76,7 +76,7 @@ repository root.
 | excluded | 91 | 18184 |
 | generated | 4 | 7728 |
 | pending | 1 | 168 |
-| ported | 730 | 166092 |
+| ported | 730 | 166100 |
 | stub | 266 | 0 |
 
 ## Apps
@@ -84,7 +84,7 @@ repository root.
 | App | Files | LOC | ee files | Package | Version |
 | --- | --- | --- | --- | --- | --- |
 | dashboard | 215 | 22244 | 88 | dashboard | 0.0.0 |
-| eoas | 68 | 19949 | 0 | eoas | 2.3.0 |
+| eoas | 68 | 19957 | 0 | eoas | 2.3.0 |
 | example-app | 61 | 11672 | 0 | example-app | 1.0.0 |
 | control-center | 10 | 1128 | 0 | @xprem/control-center | 0.1.0 |
 | updates-debugger | 1 | 6 | 0 |  |  |

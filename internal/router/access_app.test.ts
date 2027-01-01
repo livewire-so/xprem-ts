@@ -10,6 +10,10 @@ import {
   adminOnlyAccess,
   anyViewer,
   anyViewerOrToken,
+  fallbackAdminOnly,
+  fallbackAnyMember,
+  needsPermission,
+  permBranchCreate,
   AppAccess,
   AppGroup,
   FailClosedRbacService,
@@ -316,4 +320,42 @@ test("adminOnly plus permission must satisfy both", async () => {
     },
   );
   assert.equal(admin.status, 403);
+});
+
+test("single-tenant fallbacks judge the principal, default refuses", async () => {
+  setupConfig();
+  const build = (service: FailClosedRbacService, fallback: string) => {
+    const router = new MuxRouter();
+    const group = new AppGroup({
+      router: router.pathPrefix("/apps/{APP_ID}").subrouter(),
+      rbacService: service,
+      apiKeyAccess: new RecordingPolicy(),
+    });
+    group.route(
+      "POST",
+      "/branches",
+      async () => new Response(null, { status: 201 }),
+      needsPermission(permBranchCreate, fallback),
+    );
+    return router;
+  };
+  const admin = {
+    principal: { userId: "admin-1", email: "", isAdmin: true, sessionVersion: 0 },
+  };
+  const member = {
+    principal: { userId: "member-1", email: "", isAdmin: false, sessionVersion: 0 },
+  };
+  const asserted = new FailClosedRbacService({ singleTenantFallbacks: true });
+  // admin_only: admin admitted, member and anonymous refused.
+  const adminOnly = build(asserted, fallbackAdminOnly);
+  assert.equal((await serve(adminOnly, "POST", "/apps/app-1/branches", {}, admin)).status, 201);
+  assert.equal((await serve(adminOnly, "POST", "/apps/app-1/branches", {}, member)).status, 403);
+  assert.equal((await serve(adminOnly, "POST", "/apps/app-1/branches")).status, 403);
+  // any_member: any signed-in account admitted.
+  const anyMember = build(asserted, fallbackAnyMember);
+  assert.equal((await serve(anyMember, "POST", "/apps/app-1/branches", {}, member)).status, 201);
+  assert.equal((await serve(anyMember, "POST", "/apps/app-1/branches")).status, 403);
+  // Without the assertion even an admin is refused (fail-closed).
+  const unasserted = build(new FailClosedRbacService(), fallbackAdminOnly);
+  assert.equal((await serve(unasserted, "POST", "/apps/app-1/branches", {}, admin)).status, 403);
 });

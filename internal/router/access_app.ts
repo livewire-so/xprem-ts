@@ -109,15 +109,37 @@ export type AppVisibilitySeam = (
 // seam vouches for.
 export class FailClosedRbacService implements RbacService {
   private readonly appVisibility: AppVisibilitySeam | null;
+  private readonly singleTenantFallbacks: boolean;
 
-  constructor(options?: { appVisibility?: AppVisibilitySeam }) {
+  constructor(options?: {
+    appVisibility?: AppVisibilitySeam;
+    // Explicit operator assertion that this deployment is
+    // single-tenant and roles are not enforced (the composition
+    // root logs it at boot, like the stateless assertion). Only
+    // then may a route's declared fallback judge the principal:
+    // admin_only admits admins, any_member admits any signed-in
+    // account. Without the assertion the stub cannot prove roles
+    // are unenforced, so permission routes keep refusing.
+    singleTenantFallbacks?: boolean;
+  }) {
     this.appVisibility = options?.appVisibility ?? null;
+    this.singleTenantFallbacks = options?.singleTenantFallbacks ?? false;
   }
 
-  requirePermission(_perm: Permission, _fallback: Fallback): MiddlewareFunc {
-    return (_next: Handler): Handler =>
-      async (): Promise<Response> =>
-        httpError("This action requires a permission this deployment cannot verify", 403);
+  requirePermission(_perm: Permission, fallback: Fallback): MiddlewareFunc {
+    return (next: Handler): Handler =>
+      async (request: Request, scope: RequestScope): Promise<Response> => {
+        if (this.singleTenantFallbacks && scope.principal !== null) {
+          if (fallback === fallbackAnyMember || scope.principal.isAdmin) {
+            return next(request, scope);
+          }
+          return httpError("This action requires an admin account", 403);
+        }
+        return httpError(
+          "This action requires a permission this deployment cannot verify",
+          403,
+        );
+      };
   }
 
   requireAppVisible(): MiddlewareFunc {

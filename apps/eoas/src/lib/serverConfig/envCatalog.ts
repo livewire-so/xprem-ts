@@ -323,6 +323,14 @@ export const ENV_SECTIONS: EnvSection[] = [
         helmKey: 'useDashboard',
       },
       {
+        name: 'SINGLE_TENANT_DASHBOARD',
+        applies: c => c.dashboard !== false,
+        required: false,
+        value: () => '',
+        comment:
+          'Set to "true" only when this database serves one tenant: the dashboard may then manage apps, keys and channels (admin fallbacks apply). Leave unset for a shared multi-tenant database.',
+      },
+      {
         name: 'ADMIN_EMAIL',
         applies: c => c.dashboard !== false,
         required: true,
