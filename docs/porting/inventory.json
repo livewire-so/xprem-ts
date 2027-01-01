@@ -8,7 +8,7 @@
   "by_license": {
     "asset": {
       "files": 114,
-      "loc": 87070
+      "loc": 87170
     },
     "ee": {
       "files": 266,
@@ -16,17 +16,17 @@
     },
     "mit": {
       "files": 712,
-      "loc": 108421
+      "loc": 108440
     }
   },
   "by_difficulty": {
     "D0": {
       "files": 505,
-      "loc": 106756
+      "loc": 106856
     },
     "D1": {
       "files": 403,
-      "loc": 52522
+      "loc": 52541
     },
     "D2": {
       "files": 113,
@@ -96,7 +96,7 @@
     },
     "apps": {
       "files": 355,
-      "loc": 54878
+      "loc": 54997
     },
     "cmd": {
       "files": 1,
@@ -182,7 +182,7 @@
     },
     "ported": {
       "files": 730,
-      "loc": 165922
+      "loc": 166041
     },
     "stub": {
       "files": 266,
@@ -252,7 +252,7 @@
     },
     "apps/dashboard": {
       "files": 14,
-      "loc": 6296,
+      "loc": 6375,
       "license": "mixed",
       "deps": []
     },
@@ -396,7 +396,7 @@
     },
     "apps/dashboard/src/lib": {
       "files": 14,
-      "loc": 2993,
+      "loc": 2992,
       "license": "mit",
       "deps": []
     },
@@ -522,7 +522,7 @@
     },
     "apps/eoas": {
       "files": 10,
-      "loc": 9501,
+      "loc": 9542,
       "license": "mixed",
       "deps": []
     },
@@ -3027,7 +3027,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 167541
+        "loc": 167660
       },
       "config": {
         "files": 2,
@@ -3090,14 +3090,14 @@
   "apps": {
     "dashboard": {
       "files": 215,
-      "loc": 22166,
+      "loc": 22244,
       "ee_files": 88,
       "package_name": "dashboard",
       "package_version": "0.0.0"
     },
     "eoas": {
       "files": 68,
-      "loc": 19907,
+      "loc": 19948,
       "ee_files": 0,
       "package_name": "eoas",
       "package_version": "2.3.0"
