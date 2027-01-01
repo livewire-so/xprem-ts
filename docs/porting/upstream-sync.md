@@ -1,39 +1,55 @@
 # Upstream synchronization procedure
 
-Operationalizes the synchronization rules in `UPSTREAM.md`. The pin and the
-last synchronized commit live in `UPSTREAM.md`; per-commit decisions live in
+Operationalizes the synchronization rules in `UPSTREAM.md`. The pin, the
+tracked release, and the last synchronized commit live in `UPSTREAM.md`;
+per-commit decisions live in
 `SYNC_LEDGER.tsv`; per-file mapping lives in `MAPPING.tsv` (generated, never
 hand-edited). Synchronization is managed separately from other project
 cycles, and sync pull requests are approved by a human.
 
 ## Cadence
 
-- **Weekly check** of upstream `main` against the last synchronized commit,
-  automated by `.github/workflows/upstream-sync.yml` (Mondays 01:00 UTC =
-  10:00 KST, plus `workflow_dispatch`). It is fully deterministic — no AI
-  call. With no new commits it exits quietly (run summary only). With new
-  commits it runs the detector via
-  `scripts/porting/prepare-upstream-sync.mjs`, commits the impact report
+- **Weekly release check** (release-based tracking, decided 2027-01-02):
+  only a new **stable GitHub Release** on upstream triggers
+  synchronization. Commits on upstream `main` alone never do — including
+  security fixes, which are picked up when a release contains them (the
+  manual emergency path below remains available). Prereleases are
+  excluded: `releases/latest` skips drafts and prereleases, and upstream
+  beta tags frequently point at the same commit as the following stable
+  release (measured 2027-01-02: `v3.2.10-beta1` == `v3.2.10` ==
+  `6c8db84`, the current pin; latest stable release `v3.2.10` published
+  2026-12-30, so the tracked release starts at `v3.2.10` and nothing is
+  pending). A tag without a release (e.g. the annotated `v3.3.3` tag
+  pointing at an old commit) does not count. If upstream ever has no
+  stable release at all, the workflow says so in its summary and exits
+  quietly; the first stable release then triggers it with no change.
+  Automated by `.github/workflows/upstream-sync.yml` (Mondays 01:00 UTC =
+  10:00 KST, plus `workflow_dispatch` with testing overrides
+  `from_sha` / `tracked_release` / `release_tag`). It is fully
+  deterministic — no AI call. When the latest stable tag differs from
+  the tracked release in `UPSTREAM.md`, it runs the detector via
+  `scripts/porting/prepare-upstream-sync.mjs` for
+  last-synchronized..release-commit, commits the impact report
   (`docs/porting/upstream-sync-report.md`) and draft `pending` ledger rows
-  on branch `upstream-sync/<upstream-short-sha>`, and opens a **draft** PR
+  on branch `upstream-sync/<release-tag>`, and opens a **draft** PR
   carrying the commit list, security/SQL/ee flags, and the manual porting
   checklist. An already-open PR for that branch is left untouched, so a
   human porting on it is never force-pushed over. The workflow never moves
-  the pin, the last-synchronized commit, or the `upstream` mirror branch;
-  those move when the sync PR merges. Known limitations: PRs opened with
-  `GITHUB_TOKEN` do not trigger other workflows, so CI runs only after a
-  human pushes a commit or closes/reopens the PR (stated in its checklist).
-  PR creation requires the organization setting "Allow GitHub Actions to
-  create and approve pull requests": it was off when first measured
-  (2027-01-02, repo level cannot override it), the owner enabled it the
-  same day, and a workflow_dispatch test (from_sha=61d8373, run
-  53173854962) then opened draft PR #50 end to end; the test PR and its
-  branch were closed/deleted after verification. If that setting is ever
-  turned off again, PR creation is rejected and the workflow falls back to
-  opening one issue with the same body plus a compare link to the pushed
-  branch; repo issues are disabled (measured 2027-01-02), so in that state
-  the fallback is the pushed branch plus a failing run whose summary
-  carries the compare link.
+  the pin, the tracked release, the last-synchronized commit, or the
+  `upstream` mirror branch; those move when the sync PR merges. Known
+  limitations: PRs opened with `GITHUB_TOKEN` do not trigger other
+  workflows, so CI runs only after a human pushes a commit or
+  closes/reopens the PR (stated in its checklist). PR creation requires
+  the organization setting "Allow GitHub Actions to create and approve
+  pull requests": it was off when first measured (2027-01-02, repo level
+  cannot override it), the owner enabled it the same day, and a
+  workflow_dispatch test then opened a draft PR end to end; the test PR
+  and its branch were closed/deleted after verification. If that setting
+  is ever turned off again, PR creation is rejected and the workflow
+  falls back to opening one issue with the same body plus a compare link
+  to the pushed branch; repo issues are disabled (measured 2027-01-02),
+  so in that state the fallback is the pushed branch plus a failing run
+  whose summary carries the compare link.
 - **Relation to the agent weekly check**: the workflow is the first-line
   detector and PR factory. The separate agent-side weekly check remains the
   human-facing layer — it notices the draft PR (especially
@@ -41,20 +57,29 @@ cycles, and sync pull requests are approved by a human.
   classification/translation. If the workflow silently breaks, the agent
   check is the backstop that distinguishes "checked, nothing new" from
   "not checked".
-- **Security emergency path**: an upstream security fix or advisory does not
-  wait for the weekly check (see pre-approval scope below). The workflow
-  only flags security-relevant subjects in the PR title/body; the emergency
-  synchronization itself stays the procedure below.
+- **Security emergency path**: under release-based tracking a security fix
+  on upstream `main` does **not** trigger the workflow until a stable
+  release contains it. An upstream security fix or advisory that cannot
+  wait for that release uses the manual emergency path (see pre-approval
+  scope below), invoked by a human/agent — it is not automated. When a
+  release does carry security-flagged commits, the workflow flags them in
+  the PR title/body.
 
 ## Running a check
 
 ```sh
-# 1. Read-only fetch of upstream main (never push to the upstream mirror
-#    branch from a check; moving it is part of an approved sync PR).
-git fetch --no-tags https://github.com/mercuretechnologies/xprem main
+# 1. Latest stable release tag (drafts/prereleases excluded).
+gh api repos/mercuretechnologies/xprem/releases/latest --jq .tag_name
+#    Compare with "Tracked upstream release" in UPSTREAM.md. Same tag:
+#    stop — main commits alone never trigger synchronization.
 
-# 2. Diff report: pin (from UPSTREAM.md) vs fetched HEAD.
-node scripts/porting/upstream-diff.mjs --to FETCH_HEAD
+# 2. Read-only fetch of that release tag (never push to the upstream
+#    mirror branch from a check; moving it is part of an approved sync PR).
+git fetch --no-tags https://github.com/mercuretechnologies/xprem \
+  "+refs/tags/<tag>:refs/remotes/upstream/release"
+
+# 3. Diff report: last synchronized (from UPSTREAM.md) vs release commit.
+node scripts/porting/upstream-diff.mjs --to refs/remotes/upstream/release
 #    --from <sha>   override the baseline (default: last synchronized)
 #    --to <ref>     default: origin/upstream, else local upstream branch
 #    --format json  machine-readable report
@@ -122,12 +147,12 @@ upstream_sha<TAB>decision<TAB>reason<TAB>pr
   cycle. For security commits, say so explicitly in the reason.
 - `pr` is the synchronization PR that carried the decision (empty only for
   the initial pin row).
-- A check that finds no new commits adds **no** ledger rows; it is recorded
+- A check that finds no new release adds **no** ledger rows; it is recorded
   as a dated check report instead.
-- When a sync PR merges, update "Last synchronized upstream commit" in
-  `UPSTREAM.md` to the newest commit the ledger covers, and move the
-  `upstream` mirror branch to that commit. The pin itself only moves by
-  explicit decision.
+- When a sync PR merges, update "Tracked upstream release" and
+  "Last synchronized upstream commit" in `UPSTREAM.md` (the latter to the
+  release commit the ledger covers), and move the `upstream` mirror
+  branch to that commit. The pin itself only moves by explicit decision.
 
 ## Synchronization PR procedure
 
@@ -140,8 +165,9 @@ upstream_sha<TAB>decision<TAB>reason<TAB>pr
    Protocol and security changes additionally compare previous Go, new Go,
    and TypeScript behavior (three-way). Other changes may reduce to diff
    classification plus judge re-run.
-5. Include the ledger rows, the `UPSTREAM.md` last-synchronized update, and
-   any regenerated `MAPPING.tsv` in the same PR.
+5. Include the ledger rows, the `UPSTREAM.md` tracked-release and
+   last-synchronized updates, and any regenerated `MAPPING.tsv` in the
+   same PR.
 6. Human approval is required to merge. Deployment follows the normal
    release gates; a sync PR never deploys by itself.
 

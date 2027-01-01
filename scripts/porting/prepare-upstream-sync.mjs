@@ -1,7 +1,11 @@
 // Prepare an upstream synchronization PR without any AI/human in the loop.
 //
-// Runs the read-only detector (upstream-diff.mjs) for the range
-// last-synchronized..upstream-HEAD and, when new commits exist:
+// Release-based tracking: the workflow resolves the latest stable
+// upstream GitHub Release and passes it as --release-tag. Only when that
+// tag differs from the tracked release in UPSTREAM.md (override with
+// --tracked-release, testing only) does this script run the read-only
+// detector (upstream-diff.mjs) for the range
+// last-synchronized..release-commit and, when new commits exist:
 //   - writes the detector report to --report-out (committed on the sync
 //     branch so reviewers see impact analysis without re-running anything);
 //   - appends draft SYNC_LEDGER.tsv rows (decision "pending") for commits
@@ -17,6 +21,7 @@
 //
 // Usage:
 //   node scripts/porting/prepare-upstream-sync.mjs --to <ref>
+//        --release-tag <tag> [--tracked-release <tag>]
 //        [--from <sha>] [--report-out <file>] [--body-out <file>]
 //        [--root <repo-root>]
 // Exit code: 0 on success (changed or not), 1 on error. Machine-readable
@@ -44,6 +49,14 @@ function pinFromUpstreamMd() {
   return m[1];
 }
 const from = opt("--from", pinFromUpstreamMd());
+const releaseTag = opt("--release-tag", "");
+function trackedReleaseFromUpstreamMd() {
+  const text = readFileSync(join(root, "UPSTREAM.md"), "utf8");
+  const m = text.match(/Tracked upstream release:\s*`([^`]+)`/);
+  return m ? m[1] : "";
+}
+const trackedRelease = opt("--tracked-release", trackedReleaseFromUpstreamMd());
+const releaseChanged = releaseTag !== "" && releaseTag !== trackedRelease;
 
 const detector = join(dirname(fileURLToPath(import.meta.url)), "upstream-diff.mjs");
 function detect(format) {
@@ -58,13 +71,19 @@ function detect(format) {
   return r.stdout;
 }
 
-const report = JSON.parse(detect("json"));
-const changed = report.newCommits > 0;
+const report = releaseChanged
+  ? JSON.parse(detect("json"))
+  : { from, to: from, newCommits: 0, securityCommits: [], changedFiles: 0,
+      eeChangedFiles: 0, mustApplyCandidates: 0, commits: [], files: [] };
+const changed = releaseChanged && report.newCommits > 0;
 const sqlFiles = report.files.filter(
   (f) => !f.ee && (f.path.endsWith(".sql") || f.path.includes("/migrations/")),
 );
 const outputs = {
   changed: String(changed),
+  release_tag: releaseTag,
+  tracked_release: trackedRelease,
+  release_changed: String(releaseChanged),
   from: report.from,
   to: report.to,
   from_short: report.from.slice(0, 7),
@@ -100,15 +119,17 @@ if (changed) {
 
   if (bodyOut) {
     const L = [];
-    L.push("Automated upstream check (no AI involved): new commits landed on");
-    L.push("`mercuretechnologies/xprem` main since the last synchronized commit.");
+    L.push("Automated upstream check (no AI involved): a new stable release");
+    L.push(`\`${releaseTag}\` was published on \`mercuretechnologies/xprem\``);
+    L.push(`(tracked release: \`${trackedRelease || "none"}\`). Commits on upstream`);
+    L.push("main alone never trigger this; only releases do.");
     L.push("");
     L.push("> **Draft — do not merge as-is.** The pin, the last-synchronized");
     L.push("> commit, and the `upstream` mirror branch move only after the");
     L.push("> porting below is done and this PR is marked ready and approved.");
     L.push("");
     L.push(`- From (last synchronized): \`${report.from}\``);
-    L.push(`- To (upstream HEAD): \`${report.to}\``);
+    L.push(`- To (release \`${releaseTag}\` commit): \`${report.to}\``);
     L.push(`- New commits: ${report.newCommits} (security-flagged: ${report.securityCommits.length})`);
     L.push(`- Changed files: ${report.changedFiles} (ee: ${report.eeChangedFiles}, must-apply candidates: ${report.mustApplyCandidates}, SQL/migration: ${sqlFiles.length})`);
     if (reportOut) L.push(`- Impact report: \`${reportOut}\` (committed on this branch)`);
@@ -135,7 +156,7 @@ if (changed) {
     L.push("- [ ] Translate affected functions, call sites, SQL, and tests — not whole modules");
     L.push("- [ ] Resolve every \"Manual review required\" item in the impact report");
     L.push("- [ ] Gates green: typecheck, ported tests, differential judge, golden vectors (protocol/security: three-way Go-old/Go-new/TS comparison)");
-    L.push("- [ ] Update \"Last synchronized upstream commit\" in `UPSTREAM.md`; regenerate `MAPPING.tsv` if files moved");
+    L.push(`- [ ] Update \"Tracked upstream release\" (to \`${releaseTag}\`) and \"Last synchronized upstream commit\" in \`UPSTREAM.md\`; regenerate \`MAPPING.tsv\` if files moved`);
     L.push("- [ ] After merge: fast-forward the `upstream` mirror branch to the new synchronized commit");
     L.push("- [ ] Note: PRs opened with `GITHUB_TOKEN` do not trigger CI. Push a commit (or close/reopen) to run checks before requesting review");
     L.push("");
