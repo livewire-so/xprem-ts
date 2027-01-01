@@ -22,16 +22,18 @@ cycles, and sync pull requests are approved by a human.
   the pin, the last-synchronized commit, or the `upstream` mirror branch;
   those move when the sync PR merges. Known limitations: PRs opened with
   `GITHUB_TOKEN` do not trigger other workflows, so CI runs only after a
-  human pushes a commit or closes/reopens the PR (stated in its checklist);
-  and if the organization setting "Allow GitHub Actions to create and
-  approve pull requests" is off (measured 2027-01-02: it is, and the repo
-  level cannot override it), PR creation is rejected and the workflow falls
-  back to opening one issue with the same body plus a compare link to the
-  pushed branch; repo issues are also disabled (measured the same day), so
-  until an owner flips one of those two settings the fallback is the pushed
-  branch plus a failing run whose summary carries the compare link.
-  Enabling the org setting restores full PR automation with no workflow
-  change.
+  human pushes a commit or closes/reopens the PR (stated in its checklist).
+  PR creation requires the organization setting "Allow GitHub Actions to
+  create and approve pull requests": it was off when first measured
+  (2027-01-02, repo level cannot override it), the owner enabled it the
+  same day, and a workflow_dispatch test (from_sha=61d8373, run
+  53173854962) then opened draft PR #50 end to end; the test PR and its
+  branch were closed/deleted after verification. If that setting is ever
+  turned off again, PR creation is rejected and the workflow falls back to
+  opening one issue with the same body plus a compare link to the pushed
+  branch; repo issues are disabled (measured 2027-01-02), so in that state
+  the fallback is the pushed branch plus a failing run whose summary
+  carries the compare link.
 - **Relation to the agent weekly check**: the workflow is the first-line
   detector and PR factory. The separate agent-side weekly check remains the
   human-facing layer — it notices the draft PR (especially
