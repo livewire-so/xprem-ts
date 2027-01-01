@@ -16,9 +16,15 @@
 # PR title/body flags — the emergency synchronization itself stays a human
 # procedure with its own pre-approval scope.
 #
-# Known limitation: PRs opened with GITHUB_TOKEN do not trigger other
-# workflows, so CI does not run on the sync PR until a human pushes a
-# commit or closes/reopens it. This is stated in the PR checklist.
+# Known limitations:
+# - PRs opened with GITHUB_TOKEN do not trigger other workflows, so CI does
+#   not run on the sync PR until a human pushes a commit or closes/reopens
+#   it. This is stated in the PR checklist.
+# - If the organization setting "Allow GitHub Actions to create and approve
+#   pull requests" is off, PR creation is rejected; the workflow then opens
+#   (once) an issue carrying the same body and a link to the pushed branch,
+#   so detection/notification still work. Enabling that org setting (or
+#   supplying a PAT) restores full PR automation with no workflow change.
 name: Upstream sync check
 
 on:
@@ -40,6 +46,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: upstream-sync
@@ -87,17 +94,44 @@ jobs:
             echo "Open sync PR already exists, leaving it untouched: $existing" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch -c "$branch"
-          git add docs/porting/upstream-sync-report.md SYNC_LEDGER.tsv
-          git commit -m "upstream sync: draft report for ${FROM_SHORT}..${TO_SHORT}"
-          git push origin "$branch"
           title="upstream sync: ${FROM_SHORT}..${TO_SHORT} (${NEW_COMMITS} commits)"
           if [ "$SECURITY_COMMITS" != "0" ]; then title="[security] $title"; fi
-          url=$(gh pr create --draft --base main --head "$branch" \
-            --title "$title" --body-file /tmp/upstream-sync-pr-body.md)
-          echo "Opened draft sync PR: $url" >> "$GITHUB_STEP_SUMMARY"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            # Branch from an earlier run whose PR creation failed (or whose
+            # PR was closed): reuse it as-is, never force-push over it.
+            echo "Sync branch already exists, reusing: $branch" >> "$GITHUB_STEP_SUMMARY"
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch -c "$branch"
+            git add docs/porting/upstream-sync-report.md SYNC_LEDGER.tsv
+            git commit -m "upstream sync: draft report for ${FROM_SHORT}..${TO_SHORT}"
+            git push origin "$branch"
+          fi
+          if url=$(gh pr create --draft --base main --head "$branch" \
+              --title "$title" --body-file /tmp/upstream-sync-pr-body.md 2>/tmp/pr-create.err); then
+            echo "Opened draft sync PR: $url" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "PR creation failed: $(cat /tmp/pr-create.err)" >> "$GITHUB_STEP_SUMMARY"
+          existing_issue=$(gh issue list --state open \
+            --search "in:title \"$title\"" --json url --jq '.[0].url // empty')
+          if [ -n "$existing_issue" ]; then
+            echo "Fallback issue already open: $existing_issue" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "GitHub Actions could not create the sync PR (organization"
+            echo "setting \"Allow GitHub Actions to create and approve pull"
+            echo "requests\" appears to be off). The sync branch is pushed:"
+            echo ""
+            echo "- Branch: \`$branch\`"
+            echo "- Open the draft PR: https://github.com/${{ github.repository }}/compare/main...$branch?expand=1"
+            echo ""
+            cat /tmp/upstream-sync-pr-body.md
+          } > /tmp/upstream-sync-issue-body.md
+          url=$(gh issue create --title "$title" --body-file /tmp/upstream-sync-issue-body.md)
+          echo "Opened fallback issue: $url" >> "$GITHUB_STEP_SUMMARY"
       - name: Summary (no changes)
         if: steps.prep.outputs.changed != 'true'
         run: |

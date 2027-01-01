@@ -20,9 +20,15 @@ cycles, and sync pull requests are approved by a human.
   checklist. An already-open PR for that branch is left untouched, so a
   human porting on it is never force-pushed over. The workflow never moves
   the pin, the last-synchronized commit, or the `upstream` mirror branch;
-  those move when the sync PR merges. Known limitation: PRs opened with
+  those move when the sync PR merges. Known limitations: PRs opened with
   `GITHUB_TOKEN` do not trigger other workflows, so CI runs only after a
-  human pushes a commit or closes/reopens the PR (stated in its checklist).
+  human pushes a commit or closes/reopens the PR (stated in its checklist);
+  and if the organization setting "Allow GitHub Actions to create and
+  approve pull requests" is off (measured 2027-01-02: it is, and the repo
+  level cannot override it), PR creation is rejected and the workflow falls
+  back to opening one issue with the same body plus a compare link to the
+  pushed branch. Enabling that org setting restores full PR automation
+  with no workflow change.
 - **Relation to the agent weekly check**: the workflow is the first-line
   detector and PR factory. The separate agent-side weekly check remains the
   human-facing layer — it notices the draft PR (especially
