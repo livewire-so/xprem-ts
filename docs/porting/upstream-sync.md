@@ -27,8 +27,11 @@ cycles, and sync pull requests are approved by a human.
   approve pull requests" is off (measured 2027-01-02: it is, and the repo
   level cannot override it), PR creation is rejected and the workflow falls
   back to opening one issue with the same body plus a compare link to the
-  pushed branch. Enabling that org setting restores full PR automation
-  with no workflow change.
+  pushed branch; repo issues are also disabled (measured the same day), so
+  until an owner flips one of those two settings the fallback is the pushed
+  branch plus a failing run whose summary carries the compare link.
+  Enabling the org setting restores full PR automation with no workflow
+  change.
 - **Relation to the agent weekly check**: the workflow is the first-line
   detector and PR factory. The separate agent-side weekly check remains the
   human-facing layer — it notices the draft PR (especially
