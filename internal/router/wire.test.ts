@@ -150,3 +150,68 @@ test("default API-key policy stays fail-closed", async () => {
     failClosedApiKeyAccess.authorize(newRequestScope(), cliRequest()),
   );
 });
+
+test("mcp read tools honor the injected visibleApps seam", async () => {
+  // Regression: SINGLE_TENANT_DASHBOARD injected visibleApps for the
+  // dashboard, but wire never passed it to the MCP deps, so every
+  // app-scoped MCP read tool refused ("visible-apps decision not
+  // wired") in a deployment whose operator had asserted one tenant.
+  setupConfig({ JWT_SECRET: "test-secret" });
+  const fake = {} as never;
+  const build = (visibleApps: unknown) =>
+    initDependencies({
+      authRepo: fake,
+      appRepo: {
+        getApps: async () => [{ id: "app-1", name: "App One" }],
+      } as never,
+      branchRepo: fake,
+      channelRepo: fake,
+      updateRepo: fake,
+      blobRepo: fake,
+      blobStore: fake,
+      updateStore: fake,
+      patchStore: fake,
+      cache: fake,
+      oauthClientRepo: fake,
+      oauthCodeRepo: fake,
+      visibleApps: visibleApps as never,
+    })[0];
+  const callGetApps = async (container: ReturnType<typeof build>) => {
+    assert.notEqual(container.mcpHandler, null);
+    const response = await container.mcpHandler!.globalHandler(
+      new Request("http://test/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_apps", arguments: {} },
+        }),
+      }),
+      {
+        signal: new AbortController().signal,
+        principal: {
+          userId: "user-1",
+          email: "admin@example.com",
+          isAdmin: true,
+          sessionVersion: 1,
+        } as never,
+      },
+    );
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  // With the seam: the app list is served.
+  const withSeam = await callGetApps(
+    build(async () => ({ restricted: false, visible: new Map() })),
+  );
+  assert.match(withSeam, /app-1/);
+  assert.doesNotMatch(withSeam, /could not list the apps/);
+  // Without the seam: still fail-closed.
+  const withoutSeam = await callGetApps(build(null));
+  assert.match(withoutSeam, /could not list the apps/);
+});

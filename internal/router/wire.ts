@@ -712,9 +712,16 @@ export function initDependencies(
   }
 
   // OAuth + MCP (MIT), DB mode only. The RBAC decision inputs
-  // (visibleApps, canUseSomewhere, authorize, describePermissions)
-  // are ee and stay null: gated tools are hidden and app-scoped
-  // tools refuse, never allow. Overrides still win over both.
+  // (canUseSomewhere, authorize, describePermissions) are ee and
+  // stay null: gated tools are hidden and permission-gated tools
+  // refuse, never allow. visibleApps is the exception: when the
+  // composition root explicitly injects the app-visibility seam
+  // (the single-tenant assertion, SINGLE_TENANT_DASHBOARD), the
+  // same decision vouches for the read tools here as it does for
+  // the dashboard app list -- without it every app-scoped read
+  // tool refused even though the operator had asserted one
+  // tenant. Without the seam it stays null and tools refuse.
+  // Overrides still win over both.
   let oauthService: OAuthService | null = null;
   let oauthHandler: OAuthHandler | null = null;
   let mcpHandler: McpHandler | null = null;
@@ -748,6 +755,22 @@ export function initDependencies(
             channelWriter: channelService,
             deployments: deploymentService,
             ssoEnabled: deps.ssoEnabled ?? null,
+            // Adapt the dashboard filter shape ({restricted,
+            // visible}) to the mcptools tuple shape; same
+            // decision, no second policy.
+            visibleApps:
+              deps.visibleApps == null
+                ? null
+                : async (ctx, principal) => {
+                    const decision = await deps.visibleApps!(
+                      ctx,
+                      principal,
+                    );
+                    return [
+                      decision.restricted,
+                      new Map(decision.visible),
+                    ] as [boolean, Map<string, boolean>];
+                  },
           }),
         ),
       ),
