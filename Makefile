@@ -5,14 +5,18 @@ MAKEFLAGS += --silent
 SQLC_VERSION := v1.31.1
 
 # The server is TypeScript on Node 24 (native type stripping); there is
-# no compile step. `make build` type-checks and builds the dashboard,
-# which is what the production Dockerfile assembles into the image.
+# no compile step. `make build` builds the dashboard, embeds it
+# (scripts/porting/generate-dashboard-assets.mjs; the generated module
+# is gitignored and statically imported, so typecheck and boot fail
+# closed without it), then type-checks. The production Dockerfile
+# runs the same dashboard build + embedding inside the image.
 build:
 ifeq ($(DOCKER_FLAG),docker)
 	docker compose build
 else
-	npm run typecheck
 	cd apps/dashboard && npm run build
+	node scripts/porting/generate-dashboard-assets.mjs
+	npm run typecheck
 endif
 
 up:
@@ -82,7 +86,7 @@ test_app:
 ifeq ($(DOCKER_FLAG),docker)
 	docker compose --profile test run --rm ota-server-test
 else
-	npm run typecheck && npm run test:gostd && npm run test:entry
+	node scripts/porting/generate-dashboard-assets.mjs && npm run typecheck && npm run test:gostd && npm run test:entry
 endif
 
 test_app_watch:

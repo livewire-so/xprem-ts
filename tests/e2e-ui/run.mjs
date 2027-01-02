@@ -1,7 +1,8 @@
 // Dashboard real-UI E2E harness (stage 10, shard A).
 //
-// Drives the built dashboard (apps/dashboard/dist, served by the TS
-// server itself under /dashboard) in a real Chromium via Playwright,
+// Drives the built dashboard (embedded into the TS server at build
+// time from apps/dashboard/dist and served by the server itself
+// under /dashboard) in a real Chromium via Playwright,
 // against two server shapes booted by this harness:
 //
 //   1. Stateless (flat-env) mode with a local bucket seeded from the
@@ -402,11 +403,14 @@ async function runSeededDb(checker, browser, workDir, adminURL, seedBin) {
 
 async function main() {
   const statelessOnly = process.argv.includes("--stateless-only");
-  const distIndex = join(repoRoot, "apps/dashboard/dist/index.html");
-  if (!existsSync(distIndex)) {
+  const embedded = join(
+    repoRoot,
+    "internal/router/dashboard_assets.generated.ts",
+  );
+  if (!existsSync(embedded)) {
     return notRun(LABEL,
-      "apps/dashboard/dist is missing; build it first " +
-        "(cd apps/dashboard && npm ci && npm run build)");
+      "embedded dashboard assets are missing; build them first " +
+        "(npm run build:dashboard)");
   }
   const playwright = await loadPlaywright();
   if (!playwright) {

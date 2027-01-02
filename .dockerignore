@@ -12,3 +12,6 @@ node_modules
 apps/*/node_modules
 .git
 .env
+# The dashboard embedding is generated inside the image from the
+# dashboard build; a host-generated copy may be stale.
+internal/router/dashboard_assets.generated.ts

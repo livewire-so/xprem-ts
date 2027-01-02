@@ -9,7 +9,9 @@
 // Runtime constraints (interface-decisions.md): no signals, so no drain
 // (D-8); local cache only — CACHE_MODE=redis refuses at composition
 // init and readiness never flips, never a silent local fallback
-// (D-18); no filesystem, so local storage mode refuses; Postgres
+// (D-18); no filesystem, so local storage mode refuses (the
+// dashboard needs none: its assets are embedded at build time and
+// served from the bundle, as on every runtime); Postgres
 // only through the HYPERDRIVE binding (D-4), absent which DB mode
 // fails closed; schema migrations are the release job's step, not
 // this isolate's (D-5); jobs are enqueue-only here and the

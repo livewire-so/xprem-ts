@@ -5,7 +5,6 @@
 // imports platform/node/ directly (PORTING.md section 12).
 export {
   NodeLocalFileSystem,
-  nodeDashboardAssets,
   nodeLocalFileSystem,
   nodeMigrationFs,
   nodeReadFile,

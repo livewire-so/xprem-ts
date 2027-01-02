@@ -98,6 +98,7 @@ import { newBucketUpdateRepository } from "../../internal/repository/update_buck
 import { newPostgresUpdateRepository } from "../../internal/repository/update_postgres.ts";
 import { newPostgresUserRepository } from "../../internal/repository/user_postgres.ts";
 import { newRouter, scopeFromEntryContext } from "../../internal/router/router.ts";
+import { embeddedDashboardAssets } from "../../internal/router/dashboard_assets_embedded.ts";
 import type { DashboardAssetsDeps } from "../../internal/router/routes_dashboard_assets.ts";
 import {
   communityApiKeyAccessPolicy,
@@ -161,6 +162,11 @@ export interface ComposeDeps {
   ) => Promise<string | Uint8Array | null>;
   adcFilePath?: string;
   cwd?: () => string;
+  // Dashboard asset source override. Absent on every entry point:
+  // the default is the build-time embedded dashboard
+  // (dashboard_assets_embedded.ts), identical on Node, Bun, Workers,
+  // Vercel, and Supabase Edge. Tests and embedders may substitute
+  // another source through this seam.
   dashboardAssets?: DashboardAssetsDeps;
 }
 
@@ -182,21 +188,6 @@ export function versionFromEnv(
 ): string | undefined {
   const value = lookup(VERSION_ENV_KEY).trim();
   return value === "" ? undefined : value;
-}
-
-// dashboardDistPath derives the dashboard build directory from the
-// entry point module's own URL: cmd/api/<entry>.ts ->
-// <root>/apps/dashboard/dist. The Go derivation
-// (routes_dashboard_assets.getDashboardPath) keys off the binary
-// path, which for a TypeScript entry point is the Node/Bun
-// interpreter, not the application root, so it would point inside
-// the interpreter's install prefix in the Docker image. The module
-// URL gives the same layout in a repo checkout and in the image
-// (/app/cmd/api/main.ts -> /app/apps/dashboard/dist).
-export function dashboardDistPath(moduleUrl: string): string {
-  return decodeURIComponent(
-    new URL("../../apps/dashboard/dist", moduleUrl).pathname,
-  );
 }
 
 let configPhaseDone = false;
@@ -540,7 +531,7 @@ async function compose(
       patchStore,
       cache,
       jobsClient,
-      dashboardAssets: deps.dashboardAssets,
+      dashboardAssets: deps.dashboardAssets ?? embeddedDashboardAssets(),
       // F-1 explicit operator decision, logged below: community
       // policy. A keyed credential is allowed only when the
       // database proves no restriction rows exist for the key --
@@ -625,7 +616,7 @@ async function compose(
       patchStore,
       cache,
       jobsClient: null,
-      dashboardAssets: deps.dashboardAssets,
+      dashboardAssets: deps.dashboardAssets ?? embeddedDashboardAssets(),
       // Single-tenant composition: the configured app(s) are the
       // visibility evidence the fail-closed RBAC stub requires.
       // This is the explicit single-tenancy assertion F-2 requires;

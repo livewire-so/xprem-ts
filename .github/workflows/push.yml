@@ -29,6 +29,14 @@ jobs:
         run: |
           npm ci
           npm run build
+      # Embedding enforces the bundle-size budgets (raw dist and
+      # generated-module gzip) on every push. It runs before the
+      # LICENSE.md copy below so the embedded set is exactly the
+      # dashboard build output.
+      - name: Embed dashboard assets (bundle-size budget gate)
+        run: node scripts/porting/generate-dashboard-assets.mjs
+      # The ee scan reads the plain dist tree, never the encoded
+      # module: base64 would hide the content strings it looks for.
       - name: Bundle ee-exclusion scan
         run: |
           cp LICENSE.md apps/dashboard/dist/LICENSE.md

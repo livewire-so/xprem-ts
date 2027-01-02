@@ -117,6 +117,13 @@ const TS_ONLY = [
   "internal/bucketmigrations/migrations.test.ts",
   "scripts/porting/generate-pgdb.mjs",
   "scripts/porting/generate-pgdb.test.mjs",
+  // Dashboard asset embedding: build-time generator plus the
+  // embedded-assets reader the composition root defaults to. The
+  // generated module itself is gitignored and never inventoried.
+  "scripts/porting/generate-dashboard-assets.mjs",
+  "scripts/porting/generate-dashboard-assets.test.mjs",
+  "internal/router/dashboard_assets_embedded.ts",
+  "internal/router/dashboard_assets_embedded.test.ts",
   "internal/database/postgres/pgdb/runtime.ts",
   "internal/database/postgres/pgdb/runtime.test.ts",
   "internal/database/postgres/pgdb/queries.ts",
@@ -367,6 +374,9 @@ function tsOnlyNotes(path) {
   }
   if (path.startsWith("cmd/api/")) {
     return "stage-4 entry-point skeleton; boot/probe state machine in cmd/api/boot.ts";
+  }
+  if (path.includes("dashboard_assets_embedded") || path.includes("generate-dashboard-assets")) {
+    return "dashboard asset embedding (build-time generated module, gitignored); no upstream file counterpart";
   }
   if (path.includes(".marshal.") || path.includes("generate-marshal")) {
     return "stage-5 D-21 generated marshal/decode pair or generator; regenerate, do not hand-edit";

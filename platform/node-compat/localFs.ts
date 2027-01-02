@@ -1,7 +1,7 @@
 // Shared Node-API filesystem implementations behind the mirrored
 // seams: objectstore LocalFileSystem (local bucket driver), bucket
-// MigrationFs (v2 layout migration walks), the key-store PEM reader,
-// and the dashboard-assets reader. This directory is the one home
+// MigrationFs (v2 layout migration walks), and the key-store PEM
+// reader. This directory is the one home
 // for code written against the node:* surface that both Node and
 // Bun provide (Bun through its Node compatibility layer, subject to
 // the stage-6 conformance gate like the Redis socket adapter);
@@ -22,13 +22,12 @@ import {
   open as fsOpen,
   readFile,
   readdir,
-  realpath,
   rename,
   rm,
   rmdir,
   stat,
 } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { MigrationFs } from "../../internal/bucket/bucket.ts";
 import {
@@ -38,7 +37,6 @@ import {
   type LocalFileStat,
   type LocalFileSystem,
 } from "../../internal/objectstore/local.ts";
-import type { DashboardAssetsDeps } from "../../internal/router/routes_dashboard_assets.ts";
 import { PortError } from "../../internal/types/errors.ts";
 
 function isEnoent(err: unknown): boolean {
@@ -263,32 +261,4 @@ export async function nodeReadFileOrNull(
     if (isEnoent(err)) return null;
     throw err;
   }
-}
-
-// Dashboard assets reader honoring the DashboardAssetsDeps seam
-// contract: resolve the real path (symlinks included) and refuse
-// anything escaping dashboardPath with null (404), never a
-// distinguishable error.
-export function nodeDashboardAssets(
-  dashboardPath: string,
-): DashboardAssetsDeps {
-  return {
-    dashboardPath,
-    async readFile(path: string): Promise<Uint8Array | null> {
-      try {
-        const [realRoot, realPath] = await Promise.all([
-          realpath(dashboardPath),
-          realpath(path),
-        ]);
-        if (realPath !== realRoot && !realPath.startsWith(realRoot + sep)) {
-          return null;
-        }
-        const info = await stat(realPath);
-        if (!info.isFile()) return null;
-        return await readFile(realPath);
-      } catch {
-        return null;
-      }
-    },
-  };
 }

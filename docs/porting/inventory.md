@@ -8,7 +8,7 @@ repository root.
 ## Totals
 
 - Tracked files at pin: 1092
-- Mapping rows (including port-only artifacts): 1377
+- Mapping rows (including port-only artifacts): 1381
 - Go test files: 239
 - SQL files: 55 (Postgres SQL migrations 49, Go migrations 3, ClickHouse migrations 4, sqlc named queries 176)
 - Environment/config keys inventoried: 106 (defaults in inventory.json)
@@ -21,14 +21,14 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 65271 |
 | ee | 266 | 0 |
-| mit | 712 | 94117 |
+| mit | 712 | 94154 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 84333 |
-| D1 | 403 | 38842 |
+| D0 | 505 | 84345 |
+| D1 | 403 | 38867 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
 
@@ -38,16 +38,16 @@ repository root.
 | --- | --- | --- |
 | .cursor | 3 | 164 |
 | .cursor-plugin | 1 | 23 |
-| .dockerignore | 1 | 14 |
-| .github | 23 | 2245 |
-| .gitignore | 1 | 57 |
+| .dockerignore | 1 | 17 |
+| .github | 23 | 2253 |
+| .gitignore | 1 | 61 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
 | CONTRIBUTING.md | 1 | 43 |
-| Dockerfile | 1 | 100 |
-| Dockerfile-dev | 1 | 29 |
+| Dockerfile | 1 | 111 |
+| Dockerfile-dev | 1 | 36 |
 | LICENSE.md | 1 | 45 |
-| Makefile | 1 | 91 |
+| Makefile | 1 | 95 |
 | README.md | 1 | 142 |
 | SECURITY.md | 1 | 46 |
 | apps | 355 | 22244 |
@@ -76,7 +76,7 @@ repository root.
 | excluded | 169 | 6506 |
 | generated | 4 | 7728 |
 | pending | 1 | 168 |
-| ported | 652 | 144986 |
+| ported | 652 | 145023 |
 | stub | 266 | 0 |
 
 ## Apps

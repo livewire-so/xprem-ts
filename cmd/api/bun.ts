@@ -19,7 +19,6 @@ import { getBindAddress, getPort } from "../../config/config.ts";
 import { systemClock } from "../../internal/types/clock.ts";
 import { PortError } from "../../internal/types/errors.ts";
 import {
-  nodeDashboardAssets,
   nodeLocalFileSystem,
   nodeMigrationFs,
   nodeReadFile,
@@ -36,7 +35,6 @@ import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
 import type { App, RequestContext } from "./boot.ts";
 import {
   composeApp,
-  dashboardDistPath,
   initConfigPhase,
   versionFromEnv,
 } from "./compose.ts";
@@ -106,7 +104,6 @@ function bunComposeDeps(): ComposeDeps {
     readFile: nodeReadFile,
     readFileOrNull: nodeReadFileOrNull,
     cwd: () => process.cwd(),
-    dashboardAssets: nodeDashboardAssets(dashboardDistPath(import.meta.url)),
   };
 }
 

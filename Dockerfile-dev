@@ -21,6 +21,13 @@ COPY config ./config
 COPY internal ./internal
 COPY platform ./platform
 COPY apps/dashboard ./apps/dashboard
+# The composition root statically imports the generated dashboard
+# embedding; .dockerignore keeps a host copy out of the context, so
+# build and embed here. Under docker-compose the working tree mounts
+# over /app and the host's generated file (make build /
+# npm run build:dashboard) is what the server loads.
+COPY scripts/porting/generate-dashboard-assets.mjs ./scripts/porting/generate-dashboard-assets.mjs
+RUN cd apps/dashboard && npm run build && cd /app && node scripts/porting/generate-dashboard-assets.mjs
 COPY keys ./keys
 COPY updates ./updates
 COPY test ./test

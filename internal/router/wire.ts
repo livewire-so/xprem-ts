@@ -353,7 +353,7 @@ function notSupportedGroup<T extends object>(
 // Fail-closed API-key access policy: a keyed credential cannot be judged
 // without the restrictions engine, so it is refused (403 with the reason),
 // not waved through. This stays the default when the composition root
-// injects no policy (stage6-security-review.md F-1, option (a)).
+// injects no policy (F-1, option (a)).
 export const failClosedApiKeyAccess: CliAccessPolicy = {
   async authorize(): Promise<void> {
     throw new PortError(
@@ -546,7 +546,7 @@ export interface InitDependenciesDeps {
   // keeps permission routes fail-closed.
   rbacSingleTenantFallbacks?: boolean;
   // Composition choice point for the API-key access policy
-  // (stage6-security-review.md F-1): the composition root injects
+  // (F-1): the composition root injects
   // the community policy (allow only on proof that no restriction
   // rows exist for the key) in DB mode, or the stateless policy in
   // flat-env mode, and logs the choice at boot. The default is

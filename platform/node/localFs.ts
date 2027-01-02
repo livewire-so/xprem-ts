@@ -5,7 +5,6 @@
 // directory (PORTING.md section 12).
 export {
   NodeLocalFileSystem,
-  nodeDashboardAssets,
   nodeLocalFileSystem,
   nodeMigrationFs,
   nodeReadFile,
