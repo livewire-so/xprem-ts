@@ -37,7 +37,7 @@
 
 > xprem has served OTA updates in production since early 2025, to apps totaling more than a million monthly active users.
 >
-> **This repository is the TypeScript port of xprem.** The server runs on Node.js 24 (Bun is also exercised in CI) with the same environment variables, HTTP surface, and Postgres schema as the Go implementation it tracks. Upstream Enterprise features (Observe telemetry, SSO, enterprise RBAC, audit export, API token restrictions, branch protection) are not included in this distribution: the corresponding routes and tools are clean-room stubs that refuse explicitly or no-op instead of providing those capabilities, and restricted configurations that cannot be enforced are rejected rather than silently allowed. Hosted/edge runtimes (Workers, Vercel, Supabase Edge) boot in emulator/conformance CI but have not been verified on real hosting, and no public release has been published yet; see [docs/porting](docs/porting/) for the parity record and remaining gates.
+> **This repository is the TypeScript port of xprem.** The server runs on Node.js 24 (Bun is also exercised in CI) with the same environment variables, HTTP surface, and Postgres schema as the Go implementation it tracks. Upstream Enterprise features (Observe telemetry, SSO, enterprise RBAC, audit export, API token restrictions, branch protection) are not included in this distribution: the corresponding routes and tools are clean-room stubs that refuse explicitly or no-op instead of providing those capabilities, and restricted configurations that cannot be enforced are rejected rather than silently allowed. Because the runtime is now TypeScript instead of a Go binary, the same server can also be deployed to JavaScript edge environments — Cloudflare Workers, Vercel, and Supabase Edge Functions (Deno) — in addition to Node.js and Bun, which widens the range of deployment targets beyond what the original Go server could run on. The Expo Updates protocol, the eoas CLI surface, and the Postgres schema are unchanged, so existing apps and databases keep working as they are. Hosted/edge runtimes boot in emulator/conformance CI but have not been verified on real hosting yet, and no public release has been published yet; see [docs/porting](docs/porting/) for the parity record and remaining gates.
 
 ## Features
 
@@ -50,7 +50,7 @@
 - **End-to-end code signing**: the server signs every manifest with a private key you own; the matching certificate ships inside the app, and expo-updates refuses any update that does not verify against it: a compromised bucket or CDN cannot push code into your app.
 - **Signing key rotation**: an app can hold several signing keys, so a new build ships with a new certificate while older builds keep receiving updates signed with theirs.
 - **MCP server**: Your xprem server comes with an MCP server at `/mcp` that allows agents to operate branches, channels and rollouts over OAuth, with admin/member roles (Enterprise/Observe MCP tools are not included in this distribution)
-- **Deployment**: Docker image (Node 24) or Helm chart; a stateless mode runs without any database. There is no single-binary build in the TypeScript port.
+- **Deployment**: Docker image (Node 24) or Helm chart on Node.js/Bun, or the edge entrypoints for Cloudflare Workers, Vercel, and Supabase Edge Functions; a stateless mode runs without any database. There is no single-binary build in the TypeScript port.
 
 ## Storage and delivery
 
@@ -67,7 +67,7 @@ Most providers are already supported. If yours is missing, feel free to open an 
 
 ## Deployment
 
-xprem is one Node.js process (`node cmd/api/main.ts`, port 3000, `/hc` liveness and `/ready` readiness), deployed as a single instance or as many replicas as you need. The project ships a Docker image and a Helm chart to keep the deployment simple, plus `npx eoas server:init`, a utility that sets up the environment for your configuration. Server, image, and chart share one version taken from the git tag; the version policy and upstream-pin correspondence are recorded in [docs/porting/version-compatibility.md](docs/porting/version-compatibility.md).
+On Node.js, xprem is one process (`node cmd/api/main.ts`, port 3000, `/hc` liveness and `/ready` readiness), deployed as a single instance or as many replicas as you need. The TypeScript port additionally ships entrypoints for Bun (`cmd/api/bun.ts`) and for edge runtimes — Cloudflare Workers (`cmd/api/workers.ts`), Vercel (`cmd/api/vercel.ts`), and Supabase Edge Functions (`cmd/api/supabase-edge.ts`) — so the server can run in environments the original Go binary could not target. All entrypoints share the same configuration, protocol surface, and Postgres database; see [platform/README.md](platform/README.md) for the per-runtime notes. The project ships a Docker image and a Helm chart to keep the deployment simple, plus `npx eoas server:init`, a utility that sets up the environment for your configuration. Server, image, and chart share one version taken from the git tag; the version policy and upstream-pin correspondence are recorded in [docs/porting/version-compatibility.md](docs/porting/version-compatibility.md).
 
 ## Benchmark
 
