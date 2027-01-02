@@ -45,6 +45,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -53,6 +57,25 @@ jobs:
 
       - name: Log in to GitHub Container Registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # Pre-push artifact gate: build the amd64 image locally, extract
+      # its filesystem, and scan it for ee paths/content and key
+      # fixtures before anything is pushed. The tree-level
+      # --distribution gate (porting-boundary job) covers the tagged
+      # source; this covers what actually ships in the image layers.
+      - name: Scan image filesystem for ee content before push
+        run: |
+          set -eu
+          IMAGE_TAG="${GITHUB_REF#refs/tags/}"
+          docker buildx build --platform linux/amd64 \
+            --build-arg VERSION="$IMAGE_TAG" \
+            -t xprem:release-scan --load .
+          cid=$(docker create xprem:release-scan)
+          mkdir -p /tmp/image-app
+          docker cp "$cid:/app/." /tmp/image-app/
+          docker rm "$cid" >/dev/null
+          node scripts/porting/check-ee-boundary.mjs --artifact /tmp/image-app
+          test -z "$(find /tmp/image-app -type d -name ee -print -quit)"
 
       # xprem is the canonical image. The expo-open-ota path is kept in sync so
       # deployments made under the old project name keep pulling.
@@ -88,6 +111,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       - name: Update Helm values.yaml
         run: |
           IMAGE_TAG="${GITHUB_REF#refs/tags/}"
@@ -103,6 +130,18 @@ jobs:
           sed -i 's/^name: xprem$/name: expo-open-ota/' helm/Chart.yaml
           helm package ./helm -d ./charts --version "$CHART_VERSION" --app-version "$IMAGE_TAG"
           sed -i 's/^name: expo-open-ota$/name: xprem/' helm/Chart.yaml
+
+      # Pre-push artifact gate: unpack both chart archives and scan
+      # their contents for ee paths/content before pushing to GHCR.
+      - name: Scan chart packages for ee content before push
+        run: |
+          set -eu
+          mkdir -p /tmp/chart-scan
+          for tgz in ./charts/*.tgz; do
+            tar -xzf "$tgz" -C /tmp/chart-scan
+          done
+          node scripts/porting/check-ee-boundary.mjs --artifact /tmp/chart-scan
+          test -z "$(find /tmp/chart-scan -type d -name ee -print -quit)"
 
       - name: Log in to GitHub Container Registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -205,6 +244,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
           body: |
             ## Changes
+            > Independent community TypeScript port of the open-source xprem server. Not affiliated with, endorsed by, or sponsored by Mercure Technologies, and not an official xprem edition.
             - Docker image: `ghcr.io/${{ github.repository_owner }}/xprem:${{ github.ref_name }}`
             - Helm chart: `helm install xprem oci://ghcr.io/${{ env.OWNER }}/charts/xprem --version ${{ env.CHART_VERSION }}`
         env:

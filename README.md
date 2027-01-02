@@ -15,6 +15,8 @@
   <br/>
 </p>
 
+> **Independent community port.** xprem-ts is an independent community TypeScript port of the open-source xprem server. It is not affiliated with, endorsed by, or sponsored by Mercure Technologies, and it is not an official xprem edition. The name "xprem" is used only to identify the upstream project this port tracks. For the upstream project, see [mercuretechnologies/xprem](https://github.com/mercuretechnologies/xprem).
+
 <p align="center">
   <a href="https://github.com/mercuretechnologies/xprem/releases"><img src="https://img.shields.io/github/v/release/mercuretechnologies/xprem?label=release" alt="Latest release" /></a>
   <a href="https://www.npmjs.com/package/eoas"><img src="https://img.shields.io/npm/v/eoas?label=eoas%20CLI" alt="eoas on npm" /></a>

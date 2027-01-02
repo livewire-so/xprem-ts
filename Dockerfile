@@ -63,7 +63,11 @@ FROM node:24-alpine
 ARG VERSION=development
 ENV NODE_ENV=production \
     XPREM_VERSION=${VERSION}
-LABEL org.opencontainers.image.version="${VERSION}"
+LABEL org.opencontainers.image.title="xprem-ts" \
+      org.opencontainers.image.description="Independent community TypeScript port of the open-source xprem server; not affiliated with, endorsed by, or sponsored by Mercure Technologies, and not an official xprem edition." \
+      org.opencontainers.image.source="https://github.com/livewire-so/xprem-ts" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${VERSION}"
 # Fixed uid/gid so USER can be numeric below and volume ownership
 # instructions (chown 100:101 / fsGroup: 101) stay stable across
 # rebuilds. /app/updates and /app/sourcemaps are pre-created and

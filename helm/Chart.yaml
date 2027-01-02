@@ -1,7 +1,7 @@
 apiVersion: v2
 name: xprem
 icon: https://avatars.githubusercontent.com/u/12605993?v=4
-description: An open-source TypeScript implementation of the Expo Updates protocol, designed for production with support for cloud storage like S3 and CDN integration, delivering fast and reliable OTA updates for React Native apps.
+description: Independent community TypeScript port of the open-source xprem server (Expo Updates protocol). Not affiliated with, endorsed by, or sponsored by Mercure Technologies, and not an official xprem edition; the name xprem identifies the upstream project this port tracks.
 
 # A chart can be either an 'application' or a 'library' chart.
 #
