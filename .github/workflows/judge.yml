@@ -30,6 +30,15 @@ jobs:
       # lockfile, never a floating npx fetch.
       - name: Install pinned dependencies (pg runtime + pinned dev)
         run: npm ci --ignore-scripts
+      # The composition root statically imports the generated
+      # dashboard embedding, so typecheck and every boot/test below
+      # need the dashboard built and embedded first (fail-closed:
+      # without this step tsc and boot refuse, by design).
+      - name: Build dashboard and embed assets
+        run: |
+          npm --prefix apps/dashboard ci
+          npm --prefix apps/dashboard run build
+          node scripts/porting/generate-dashboard-assets.mjs
       - name: gostd golden vectors (Node)
         run: node --test internal/gostd/*.test.ts
       - name: gostd golden vectors (Bun)
@@ -54,6 +63,8 @@ jobs:
         run: |
           node --test scripts/porting/generate-pgdb.test.mjs
           node scripts/porting/generate-pgdb.mjs --check
+      - name: Dashboard asset generator proofs
+        run: node --test scripts/porting/generate-dashboard-assets.test.mjs
       # Golden vectors run against the ported TS modules (primary
       # subject) plus the reference cross-check; mutations wrap the
       # ported subject. Fuzz explores the pure functions around the
@@ -188,6 +199,15 @@ jobs:
       # pinned pg driver is installed before any of them run.
       - name: Install pinned dependencies (pg runtime for TS-booting harnesses)
         run: npm ci --ignore-scripts
+      # The composition root statically imports the generated
+      # dashboard embedding, so typecheck and every boot/test below
+      # need the dashboard built and embedded first (fail-closed:
+      # without this step tsc and boot refuse, by design).
+      - name: Build dashboard and embed assets
+        run: |
+          npm --prefix apps/dashboard ci
+          npm --prefix apps/dashboard run build
+          node scripts/porting/generate-dashboard-assets.mjs
       # The stateful suite creates its own owned database from the admin
       # URL and drops it with its ownership token; no pre-created shared
       # test database is used or mutated.

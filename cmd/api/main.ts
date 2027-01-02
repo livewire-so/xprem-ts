@@ -27,7 +27,6 @@ import { systemClock } from "../../internal/types/clock.ts";
 import { PortError } from "../../internal/types/errors.ts";
 import type { Clock } from "../../internal/types/clock.ts";
 import {
-  nodeDashboardAssets,
   nodeLocalFileSystem,
   nodeMigrationFs,
   nodeReadFile,
@@ -40,7 +39,6 @@ import { createApp, DRAIN_DEADLINE_MS } from "./boot.ts";
 import type { App, CompositionRoot, RequestContext } from "./boot.ts";
 import {
   composeApp,
-  dashboardDistPath,
   initConfigPhase,
   versionFromEnv,
 } from "./compose.ts";
@@ -106,7 +104,6 @@ function nodeComposeDeps(env: LoadedEnv, clock: Clock): ComposeDeps {
     readFile: nodeReadFile,
     readFileOrNull: nodeReadFileOrNull,
     cwd: () => process.cwd(),
-    dashboardAssets: nodeDashboardAssets(dashboardDistPath(import.meta.url)),
   };
 }
 

@@ -1,5 +1,10 @@
 # Example only — copy to wrangler.toml and fill placeholders.
-# Procedure and gate criteria: docs/porting/stage6-hosting.md
+# Per-runtime notes: platform/README.md. Before `wrangler dev` or
+# `wrangler deploy`, build and embed the dashboard
+# (`npm run build:dashboard` at the repo root): the entry point
+# statically imports the generated embedding, so bundling fails
+# closed without it, and the Worker bundle carries the dashboard
+# (~0.63 MB gzipped at the 2027-01-02 build).
 # Secrets (JWT_SECRET, storage credentials, DB_KEYS_MASTER_KEY_B64)
 # go through `wrangler secret put`, never into this file or [vars].
 # DB_URL is also a secret and is REQUIRED for DB mode: mode
@@ -18,13 +23,13 @@ compatibility_date = "2026-01-01"
 # (node:net et al. over Cloudflare sockets) to load at all. The
 # conformance emulator runs with the same flag. Hosted proof that
 # pg behaves correctly under it is still a release gate
-# (stage6.md gate 13); do not remove the flag to make an import
+# (docs/porting/compatibility.md); do not remove the flag to make an import
 # error go away, and do not read its presence as that proof.
 compatibility_flags = ["nodejs_compat"]
 
 # Postgres via Hyperdrive. Baseline: direct connection to Postgres,
 # query cache disabled so rollout/rollback/key-revocation reads are
-# never stale (stage6-hosting.md). Create with:
+# never stale. Create with:
 #   wrangler hyperdrive create xprem-ts-db --connection-string=...
 # then disable query caching on the config.
 [[hyperdrive]]
@@ -55,4 +60,4 @@ XPREM_VERSION = "v0.0.0-replace-with-release-tag"
 BASE_URL = "https://updates.example.com"
 STORAGE_MODE = "s3"
 # PROMETHEUS_ENABLED stays unset on edge unless /metrics is
-# perimeter-restricted (stage6-security-review.md F-3).
+# perimeter-restricted.

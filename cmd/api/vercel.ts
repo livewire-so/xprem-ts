@@ -10,7 +10,9 @@
 // (D-8); Redis is live but Sentinel is not — CACHE_MODE=
 // redis-sentinel refuses at composition init, never a silent local
 // fallback (D-18); no persistent filesystem, so local storage mode
-// refuses and dashboard assets are not served from here; schema
+// refuses (the dashboard needs none: its assets are embedded at
+// build time and served from the bundle, as on every runtime);
+// schema
 // migrations are the release job's step (D-5); jobs are
 // enqueue-only and platform cron runs one pollOnce cycle per
 // invocation (D-10), waiting for the jobs it starts. Cron arrives

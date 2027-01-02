@@ -55,3 +55,7 @@ coverage.html
 updates/**/*
 test/keys/**/*
 CLAUDE.md
+
+# Generated dashboard asset embedding (build-time; regenerate with
+# scripts/porting/generate-dashboard-assets.mjs, never commit)
+internal/router/dashboard_assets.generated.ts

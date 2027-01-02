@@ -46,7 +46,6 @@ import { UNKNOWN_REQUEST_CONTEXT, createApp } from "./boot.ts";
 import {
   apiKeyProbeAllows,
   composeApp,
-  dashboardDistPath,
   redactDbUrlForLog,
   resetComposeForTest,
   versionFromEnv,
@@ -114,7 +113,8 @@ test("stateless local composition serves /hc and /ready", async () => {
   resetAll();
   const bucketPath = await mkdtemp(join(tmpdir(), "compose-test-"));
   try {
-    const app = createApp(() => composeApp(deps(statelessEnv(bucketPath))));
+    const env = { ...statelessEnv(bucketPath), USE_DASHBOARD: "true" };
+    const app = createApp(() => composeApp(deps(env)));
     await app.ready;
     assert.equal(app.isReady(), true);
     const hc = await app.fetch(
@@ -127,6 +127,37 @@ test("stateless local composition serves /hc and /ready", async () => {
       UNKNOWN_REQUEST_CONTEXT,
     );
     assert.equal(ready.status, 200);
+    // No dashboardAssets dep is injected: the composition default is
+    // the build-time embedded dashboard, the same source every
+    // entry point serves. Index and env.js revalidate; the hashed
+    // bundle the index references is immutable.
+    const index = await app.fetch(
+      new Request("http://x/dashboard/"),
+      UNKNOWN_REQUEST_CONTEXT,
+    );
+    assert.equal(index.status, 200);
+    assert.equal(index.headers.get("cache-control"), "no-cache");
+    const indexHtml = await index.text();
+    assert.match(indexHtml, /<base href="\/dashboard\/">/);
+    const hashed = indexHtml.match(/assets\/index-[A-Za-z0-9_-]{8}\.js/);
+    assert.notEqual(hashed, null);
+    const bundle = await app.fetch(
+      new Request(`http://x/dashboard/${hashed?.[0]}`),
+      UNKNOWN_REQUEST_CONTEXT,
+    );
+    assert.equal(bundle.status, 200);
+    assert.equal(
+      bundle.headers.get("cache-control"),
+      "public, max-age=31536000, immutable",
+    );
+    assert.ok((await bundle.arrayBuffer()).byteLength > 100_000);
+    const envJs = await app.fetch(
+      new Request("http://x/dashboard/env.js"),
+      UNKNOWN_REQUEST_CONTEXT,
+    );
+    assert.equal(envJs.status, 200);
+    assert.equal(envJs.headers.get("cache-control"), "no-cache");
+    assert.match(await envJs.text(), /^window\.env = /);
     await app.shutdown();
   } finally {
     await rm(bucketPath, { recursive: true, force: true });
@@ -144,18 +175,6 @@ test("versionFromEnv stamps only a non-blank XPREM_VERSION", () => {
   assert.equal(
     versionFromEnv((key) => (key === "VERSION" ? "v9.9.9" : "")),
     undefined,
-  );
-});
-
-test("dashboardDistPath resolves from the entry module, not the interpreter", () => {
-  // Repo checkout layout and Docker image layout (/app) agree.
-  assert.equal(
-    dashboardDistPath("file:///app/cmd/api/main.ts"),
-    "/app/apps/dashboard/dist",
-  );
-  assert.equal(
-    dashboardDistPath("file:///srv/checkout/cmd/api/bun.ts"),
-    "/srv/checkout/apps/dashboard/dist",
   );
 });
 

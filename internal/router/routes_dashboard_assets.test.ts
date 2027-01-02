@@ -13,6 +13,8 @@ function dashboardRouter(): ReturnType<typeof newRouter> {
   const files = new Map<string, string>([
     ["/srv/dashboard/index.html", "<head><title>dash</title>"],
     ["/srv/dashboard/assets/app.js", "console.log(1)"],
+    ["/srv/dashboard/assets/index-AbCd1234.js", "console.log(2)"],
+    ["/srv/dashboard/xprem.svg", "<svg/>"],
   ]);
   return newRouter(
     makeContainer({
@@ -75,4 +77,25 @@ test("dashboard assets refuse traversal spellings", async () => {
     (await serve(router, "GET", "/dashboard/assets/missing.js")).status,
     404,
   );
+});
+
+test("dashboard cache policy: hashed immutable, index/env/unhashed no-cache", async () => {
+  const router = dashboardRouter();
+  const hashed = await serve(router, "GET", "/dashboard/assets/index-AbCd1234.js");
+  assert.equal(hashed.status, 200);
+  assert.equal(
+    hashed.headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
+  for (const target of [
+    "/dashboard/",
+    "/dashboard/env.js",
+    "/dashboard/assets/app.js",
+    "/dashboard/xprem.svg",
+    "/dashboard/some/deep/route",
+  ]) {
+    const response = await serve(router, "GET", target);
+    assert.equal(response.status, 200, target);
+    assert.equal(response.headers.get("cache-control"), "no-cache", target);
+  }
 });

@@ -6,15 +6,17 @@
 #     node_modules stays small and no bundler dependency exists in
 #     the root package to pin for the image build;
 #   - schema migrations are read as .sql files at runtime relative
-#     to platform/node/migrations.ts, and the dashboard dist path is
-#     derived from the entry module URL (cmd/api/compose.ts
-#     dashboardDistPath) -- both assume the repo layout preserved
-#     below, which a single-file bundle would break.
+#     to platform/node/migrations.ts, which assumes the repo layout
+#     preserved below; a single-file bundle would break it. The
+#     dashboard needs no layout: its build is embedded as a
+#     generated TypeScript module (base64url map) that the
+#     composition root imports on every runtime.
 # No ee path is copied into the final image: the source stage prunes
 # everything that is not runtime TypeScript/SQL/license text (Go
 # originals, tests, testdata), and the dashboard stage contributes
-# only its built dist. The release workflow's distribution gate
-# still decides when this image may be published.
+# only the generated embedding module, never the dist tree. The
+# release workflow's distribution gate still decides when this
+# image may be published.
 
 FROM --platform=$BUILDPLATFORM node:24-alpine AS dashboard-builder
 WORKDIR /app/apps/dashboard
@@ -22,6 +24,15 @@ COPY apps/dashboard/package.json apps/dashboard/package-lock.json ./
 RUN npm ci
 COPY apps/dashboard ./
 RUN npm run build
+# Embed the built dashboard as the generated module the composition
+# root statically imports (size budgets enforced by the generator).
+# The dist tree itself never reaches the final image, and a stale
+# generated file from the build context cannot leak in either:
+# .dockerignore excludes it, so this in-image generation is the
+# only source.
+WORKDIR /app
+COPY scripts/porting/generate-dashboard-assets.mjs ./scripts/porting/generate-dashboard-assets.mjs
+RUN node scripts/porting/generate-dashboard-assets.mjs
 
 # Production dependencies only (pg and its tree). Not pinned to
 # BUILDPLATFORM: node_modules must match the target architecture if
@@ -41,6 +52,7 @@ COPY cmd ./cmd
 COPY config ./config
 COPY internal ./internal
 COPY platform ./platform
+COPY --from=dashboard-builder /app/internal/router/dashboard_assets.generated.ts ./internal/router/dashboard_assets.generated.ts
 RUN find cmd config internal platform \
       \( -name testdata -o -name pgtest -o -name signingkeytest \) \
       -type d -prune -exec rm -rf {} + && \
@@ -87,7 +99,6 @@ COPY --from=server-source /app/cmd ./cmd
 COPY --from=server-source /app/config ./config
 COPY --from=server-source /app/internal ./internal
 COPY --from=server-source /app/platform ./platform
-COPY --from=dashboard-builder /app/apps/dashboard/dist ./apps/dashboard/dist
 COPY LICENSE.md ./LICENSE.md
 COPY THIRD_PARTY_NOTICES.md ./THIRD_PARTY_NOTICES.md
 # Numeric UID:GID (not "ota") so Kubernetes can verify

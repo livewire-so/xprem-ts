@@ -79,6 +79,15 @@ jobs:
           python-version: '3.x'
       - name: Install pinned dependencies (pg runtime)
         run: npm ci --ignore-scripts
+      # The composition root statically imports the generated
+      # dashboard embedding, so typecheck and every boot/test below
+      # need the dashboard built and embedded first (fail-closed:
+      # without this step tsc and boot refuse, by design).
+      - name: Build dashboard and embed assets
+        run: |
+          npm --prefix apps/dashboard ci
+          npm --prefix apps/dashboard run build
+          node scripts/porting/generate-dashboard-assets.mjs
       - name: Build the judge seed tool (own fixture code)
         run: |
           mkdir -p /tmp/conformance-bin

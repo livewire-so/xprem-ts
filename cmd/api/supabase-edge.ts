@@ -10,7 +10,8 @@
 // (D-8); local cache only — CACHE_MODE=redis refuses at composition
 // init and readiness never flips, never a silent local fallback
 // (D-18); no persistent filesystem, so local storage mode refuses
-// and dashboard assets are not served from here; Postgres through
+// (the dashboard needs none: its assets are embedded at build time
+// and served from the bundle, as on every runtime); Postgres through
 // the deno-postgres driver behind the frozen executor interface
 // (D-4); schema migrations are the release job's step (D-5); jobs
 // are enqueue-only and scheduledHandler runs one pollOnce cycle

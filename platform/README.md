@@ -85,7 +85,8 @@ is D-18; bounded-memory hashing on edge is D-9.
 | Cron / jobs host | in-process scheduler in the entry composition | in-process scheduler | cron triggers -> `scheduled` handler, waits for started jobs | platform cron -> HTTP invocation, `CRON_SECRET` required (fail-closed), waits for started jobs | unwired: `scheduledHandler` exists but no hosted scheduler can invoke it; jobs enqueue, do not execute |
 | Clock / RNG / ID | `systemClock` (`internal/types/clock.ts`) injected by entry | same | same | same | same |
 | Secrets / key storage | env, files, DB-sealed, cloud secret managers behind the key-store interface | same | bindings/secrets + DB-sealed | env + DB-sealed | env + DB-sealed |
-| Filesystem features | local object store, key files, dashboard assets | same | routed through object storage or unavailable per compatibility table | same | same |
+| Filesystem features | local object store, key files | same | routed through object storage or unavailable per compatibility table | same | same |
+| Dashboard assets | embedded at build time, served from the bundle | same | same | same | same |
 
 Job definitions are identical on every runtime; only the executing
 host differs (`docs/porting/compatibility.md`, intentional
@@ -93,6 +94,43 @@ differences). The same holds for the probe contract: every entry
 point serves the boot state (`/hc` 200, `/ready` 503 with
 `Retry-After: 15`) until its composition root completes, or records
 the difference.
+
+## Dashboard assets: embedded at build time
+
+Every entry point serves the same dashboard bytes from the bundle,
+not from a filesystem path: the composition root
+(`cmd/api/compose.ts`) defaults to the build-time embedded assets
+(`internal/router/dashboard_assets_embedded.ts`), so `/dashboard`
+works identically on Node, Bun, Workers, Vercel, and Supabase Edge
+when `USE_DASHBOARD=true`. There is no dist directory to deploy
+beside the server and no per-runtime asset wiring.
+
+The embedding is generated, never committed. Before typecheck,
+boot, bundling, or deploy on any runtime:
+
+```sh
+npm run build:dashboard
+# = npm --prefix apps/dashboard ci
+#   npm --prefix apps/dashboard run build
+#   node scripts/porting/generate-dashboard-assets.mjs
+```
+
+That writes `internal/router/dashboard_assets.generated.ts`
+(gitignored; a base64url map of `apps/dashboard/dist`, ~1.5 MB
+generated / ~0.63 MB gzipped at the 2027-01-02 build). The import
+is static, so skipping the step fails typecheck and boot closed
+instead of deploying a dashboard-less server. The generator also
+enforces the bundle-size budgets (raw dist and generated gzip) and
+refuses source maps and symlinks in the dist. The Docker image
+runs the same build + embedding in its dashboard stage; the dist
+tree never reaches the final image.
+
+Serving policy (`internal/router/routes_dashboard_assets.ts`):
+content-hashed asset names are
+`Cache-Control: public, max-age=31536000, immutable`; the SPA
+index, the dynamic `env.js`, and unhashed files are `no-cache`, so
+a redeploy's new index is picked up immediately. Decoded assets
+are cached per isolate after first serve.
 
 ## Version stamp: `XPREM_VERSION`
 

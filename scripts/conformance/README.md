@@ -11,7 +11,10 @@ CI: `.github/workflows/conformance.yml`. The composition root is
 wired (G-22): `--expect boot` boots Node/Bun stateless to `/ready`
 200 and holds the edge entries in the never-ready boot shape (no
 platform bindings locally). The seeded gates additionally need
-Postgres + the seed tool.
+Postgres + the seed tool. Every harness that boots an entry point
+needs the embedded dashboard generated first
+(`npm run build:dashboard`); CI does this before the boot and
+seeded jobs.
 
 ## The harnesses
 
@@ -26,7 +29,7 @@ Postgres + the seed tool.
 | `load-sanity.mjs` | Local 20/50 RPS open-loop manifest/asset load + publish throughput, TS vs Go baseline on the same stack | seeded env + `CONFORMANCE_GO_BIN` |
 | `recovery.mjs` | Local recovery rehearsal: database template-copy backup + bucket copy, disaster (drop/delete), restore, manifest/asset/publish verification, bucket outage, timed emergency rollback + republish, cache loss. `--pg-dump` (A-17): real `pg_dump -Fc` artifact + `pg_restore --exit-on-error` into a freshly created empty database instead of the template copy | `CONFORMANCE_PG_ADMIN_URL` + `CONFORMANCE_SEED_BIN`; `--pg-dump` also pg_dump/pg_restore client tools |
 | `d17-restrictions.mjs` | F-1/D-17 differential (A-9): Go-shaped restriction rows (`api_keys.allowed_ips` CIDR[], `api_key_branch_rules` pattern/actions) seeded into a real database; unrestricted key allowed, restricted keys refused 403 for read + publish, empty `allowed_ips` and row removal allowed again, device manifest unaffected | seeded env (no Go binary needed) |
-| `d17-limits.mjs` | Community-mode dashboard limits (stage6-hosting.md section 7) asserted on TS in DB + stateless mode, with the Go oracle's answers printed as a divergence table | seeded env + `CONFORMANCE_GO_BIN` |
+| `d17-limits.mjs` | Community-mode dashboard limits asserted on TS in DB + stateless mode, with the Go oracle's answers printed as a divergence table | seeded env + `CONFORMANCE_GO_BIN` |
 | `mixed.mjs` | Go + TS on one Postgres DB/bucket: Go publish → TS joins, reads, publishes, rolls back → TS stops, Go returns with **no restore** and reads/republishes TS-written data | seeded env + `CONFORMANCE_GO_BIN` (prebuilt oracle) |
 | `periodic.ts` | Periodic single-fire (D-10): two TS processes, same periodic job, real Postgres unique index, two buckets, exactly one execution each | `CONFORMANCE_PG_ADMIN_URL` |
 | `redis.ts` | Real-Redis conformance of the RESP client + `RedisCache` (D-18): handshake, TTL, cross-client tryLock, sadd/scard, incr script, edge semantics | `CONFORMANCE_REDIS_ADDR` |

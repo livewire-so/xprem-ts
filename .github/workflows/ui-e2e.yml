@@ -83,6 +83,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Embed dashboard assets
+        run: node scripts/porting/generate-dashboard-assets.mjs
       - name: Install the UI E2E harness (pinned Playwright)
         working-directory: tests/e2e-ui
         run: npm ci --ignore-scripts

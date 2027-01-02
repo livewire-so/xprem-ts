@@ -1,6 +1,6 @@
 // D-17 / F-1 differential fixture: restriction rows written the way
 // the Go build writes them, judged on the TS server
-// (stage6-security-review.md F-1 remainder, stage-10 A-9).
+// (F-1 remainder, stage-10 A-9).
 //
 // The community API-key policy allows a keyed credential only when
 // the database proves no restriction rows exist for the key. Until

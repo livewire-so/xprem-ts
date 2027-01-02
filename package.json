@@ -5,6 +5,8 @@
     "test:gostd": "node --test internal/gostd/*.test.ts",
     "test:entry": "node --test cmd/api/*.test.ts",
     "typecheck": "tsc --noEmit",
+    "build:dashboard": "npm --prefix apps/dashboard ci && npm --prefix apps/dashboard run build && node scripts/porting/generate-dashboard-assets.mjs",
+    "generate:dashboard-assets": "node scripts/porting/generate-dashboard-assets.mjs",
     "check:mapping": "node scripts/porting/check-mapping.mjs",
     "check:lint": "node scripts/porting/check-rulebook-lint.mjs",
     "check:promises": "node scripts/porting/check-floating-promises.mjs",

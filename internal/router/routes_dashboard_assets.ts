@@ -1,13 +1,17 @@
 // Port of internal/router/routes_dashboard_assets.go.
 //
 // os.Executable / os.Getwd / os.ReadFile / http.ServeFile are
-// platform surface (PORTING.md section 15). The composition root injects
-// the dashboard dist path and a file reader through DashboardAssetsDeps;
-// getDashboardPath below keeps Go's path derivation as a pure function of
-// the injected executable/working-directory values. ServeFile's range and
-// conditional-request handling is not reproduced: the reader seam returns
-// whole files, so a Range request gets the full body (recorded divergence
-// for the platform layer to close).
+// platform surface (PORTING.md section 15). The dashboard build is
+// embedded at build time (dashboard_assets_embedded.ts) and the
+// composition root supplies it through DashboardAssetsDeps on every
+// runtime; the seam stays so tests and embedders can substitute
+// another asset source. getDashboardPath below keeps Go's path
+// derivation as a pure function of the injected
+// executable/working-directory values for embedders serving from a
+// dist directory. ServeFile's range and conditional-request handling
+// is not reproduced: the reader seam returns whole files, so a Range
+// request gets the full body (recorded divergence for the platform
+// layer to close).
 
 import { baseUrl, getEnv, publicHref } from "../../config/config.ts";
 import { isDashboardEnabled } from "../dashboard/dashboard.ts";
@@ -28,15 +32,39 @@ export interface DashboardAssetsDeps {
   // dashutils.IsDashboardEnabled() when undefined.
   enabled?: boolean;
   dashboardPath: string;
-  // readFile seam contract: the composition root MUST resolve the
+  // readFile seam contract: a filesystem reader MUST resolve the
   // real path (symlinks included) and refuse anything whose real
   // path escapes dashboardPath, returning null. This handler checks
   // the lexical path only; a symlink inside dist pointing outside it
   // is invisible here, so a reader that opens the lexical path
-  // directly reopens the traversal the lexical check closed. Null
-  // means "not served" for any reason (missing, escaped, unreadable)
-  // and answers 404, never a distinguishable error.
+  // directly reopens the traversal the lexical check closed. The
+  // embedded reader has no filesystem to escape and answers from
+  // its build-time map only. Null means "not served" for any reason
+  // (missing, escaped, unreadable) and answers 404, never a
+  // distinguishable error.
   readFile(path: string): Promise<Uint8Array | null>;
+}
+
+// Cache policy: Vite content-hashes built asset filenames
+// (assets/index-<hash>.js), so a hashed name's bytes never change
+// and browsers/CDNs may keep them for a year without revalidation.
+// Everything else -- the SPA index, the dynamic env.js, unhashed
+// files like the favicon -- is no-cache: stored but revalidated
+// before reuse, so a redeploy's new index (and the hashed names it
+// references) is picked up immediately. There is no ETag/Last-
+// Modified on these responses, so revalidation refetches; that is
+// the deliberate cost of never serving a stale index.
+export const HASHED_ASSET_CACHE_CONTROL =
+  "public, max-age=31536000, immutable";
+export const DASHBOARD_NO_CACHE = "no-cache";
+
+// Vite/Rollup content hash: "-<8 base64url chars>" before the
+// extension (index-BdJ-kf0O.js, inter-latin-...-B-_oQOMI.woff2).
+const HASHED_ASSET_NAME = /-[A-Za-z0-9_-]{8}\.[^.]+$/;
+
+export function isHashedAssetPath(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return HASHED_ASSET_NAME.test(name);
 }
 
 export function getDashboardPath(
@@ -109,6 +137,7 @@ export function registerDashboardAssets(
           status: 200,
           headers: {
             "Content-Type": "application/javascript",
+            "Cache-Control": DASHBOARD_NO_CACHE,
             "X-Content-Type-Options": "nosniff",
           },
         });
@@ -161,6 +190,9 @@ export function registerDashboardAssets(
             status: 200,
             headers: {
               "Content-Type": contentTypeForExtension(ext),
+              "Cache-Control": isHashedAssetPath(relative)
+                ? HASHED_ASSET_CACHE_CONTROL
+                : DASHBOARD_NO_CACHE,
               "X-Content-Type-Options": "nosniff",
             },
           });
@@ -201,6 +233,7 @@ export async function serveIndexWithBaseHref(
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": DASHBOARD_NO_CACHE,
       "Content-Security-Policy": "frame-ancestors 'none'",
       "X-Frame-Options": "DENY",
       "X-Content-Type-Options": "nosniff",
