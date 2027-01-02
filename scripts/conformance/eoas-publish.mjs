@@ -3,9 +3,9 @@
 //
 // A minimal but real Expo project fixture (expo ~52, react,
 // react-native, expo-asset, expo-constants, babel-preset-expo) is
-// generated in a temp directory and installed with npm; the shipped
-// eoas binary (apps/eoas/bin/run.js, built by the caller exactly as
-// the test-eoas CI job builds it) then drives:
+// generated in a temp directory and installed with npm; the
+// upstream npm eoas CLI at the tracked release (eoasCommand in
+// lib.mjs) then drives:
 //
 //   publish v1   --platform all --nonInteractive --emitMetadata
 //                (real `expo export` for ios+android, Hermes bundles)
@@ -32,7 +32,7 @@
 // fixture package.json below must match what was installed there).
 //
 // Requires CONFORMANCE_PG_ADMIN_URL + CONFORMANCE_SEED_BIN (seeded TS
-// server booted by this harness) and apps/eoas built. python3 is
+// server booted by this harness). python3 is
 // required for the pty driver.
 
 import { execFile } from "node:child_process";
@@ -53,6 +53,7 @@ import {
   Checker,
   createSeeded,
   dropSeeded,
+  eoasCommand,
   execFileP,
   fetchBounded,
   fetchManifest,
@@ -161,9 +162,10 @@ async function makeFixtureProject(workDir, base) {
 
 function runEoas(projectDir, args, env, timeoutMs = 600_000) {
   return new Promise((resolve) => {
+    const eoas = eoasCommand();
     execFile(
-      "node",
-      [join(repoRoot, "apps/eoas/bin/run.js"), ...args],
+      eoas.command,
+      [...eoas.prefix, ...args],
       { cwd: projectDir, env, timeout: timeoutMs, maxBuffer: 64 << 20 },
       (error, stdout, stderr) => {
         resolve({
@@ -224,9 +226,7 @@ async function main() {
   if (!adminURL || !seedBin) {
     return notRun("eoas-publish", "CONFORMANCE_PG_ADMIN_URL and CONFORMANCE_SEED_BIN are required");
   }
-  if (!existsSync(join(repoRoot, "apps/eoas/dist/commands/publish.js"))) {
-    return notRun("eoas-publish", "apps/eoas is not built (npm ci && npm run build in apps/eoas)");
-  }
+  // eoas comes from upstream npm (eoasCommand); nothing to build.
   const workDir = makeWorkDir("eoas-publish");
   const checker = new Checker("eoas-publish/republish unmodified");
   let seeded = null;
@@ -388,7 +388,7 @@ async function main() {
           "--step", "Select a runtime version=>\\r",
           "--step", "Select an update to republish=>\\x1b[B\\r",
           "--",
-          "node", join(repoRoot, "apps/eoas/bin/run.js"),
+          eoasCommand().command, ...eoasCommand().prefix,
           "republish", "--branch", "main", "--platform", "ios", "--serverUrl", base,
         ],
         { env, timeout: 180_000, maxBuffer: 64 << 20 },

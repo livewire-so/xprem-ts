@@ -2,7 +2,7 @@
 """Drive an interactive CLI under a pseudo-terminal.
 
 eoas republish is interactive-only: it refuses to prompt unless
-stdin is a TTY (apps/eoas/src/lib/prompts.ts). This helper gives it
+stdin is a TTY (eoas prompts module). This helper gives it
 a real pty and plays an expect/send script, so the unmodified CLI
 can be driven unattended without patching it.
 

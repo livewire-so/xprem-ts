@@ -57,7 +57,7 @@ decision. No publish was performed.
   `--distribution` gate output.
 - Decision owner: repository owner with legal counsel.
 - Publish-blocking: yes -- any public distribution (image, chart,
-  npm packages, source release).
+  source release).
 - Decision: _open_ (mechanical wording application recorded
   2027-01-01; legal conclusion still open)
 
@@ -95,76 +95,58 @@ decision. No publish was performed.
       than load-bearing.
 - [x] Third-party notices inventoried in `THIRD_PARTY_NOTICES.md`
       (2027-01-01): bsdiff BSD-style license reproduced (full text
-      also at `internal/bsdiff/LICENSE`), eas-cli MIT excerpts
-      (`apps/eoas/THIRD_PARTY_NOTICES`), Inter font OFL-1.1 (full
+      also at `internal/bsdiff/LICENSE`), Inter font OFL-1.1 (full
       text ships with the dashboard bundle via
-      `apps/dashboard/public/THIRD_PARTY_NOTICES.txt`), example-app
-      assets and test keys stated never-distributed, vendor-logo
+      `apps/dashboard/public/THIRD_PARTY_NOTICES.txt`), test keys
+      stated never-distributed, vendor-logo
       trademark note, dependency-license handling.
-- [x] npm tarball gap closed (2027-01-01): `apps/eoas/LICENSE` and
-      `apps/control-center/LICENSE` added and listed in each
-      `files` array; eoas already shipped `THIRD_PARTY_NOTICES`.
-      Release dry run artifact scans for both tarballs no longer
-      report BLOCKED for missing license notice (registry-guard
-      BLOCKED under `--registry` remains, item 4).
+- [x] npm tarballs: moot since 2027-01-02. The eoas CLI and
+      control-center were removed from this repository and are
+      consumed from upstream npm; this repo publishes no npm
+      packages, so there are no tarballs to carry notices.
 - [x] Helm chart and Docker image carry notices (2027-01-01):
       `helm/LICENSE.md` (same text as root) ships in the chart
       package; the image already copied `LICENSE.md` and now also
       copies `THIRD_PARTY_NOTICES.md`; `internal/bsdiff/LICENSE`
       already survived the image source prune.
 - Evidence: `LICENSE.md`, `THIRD_PARTY_NOTICES.md`,
-  `internal/bsdiff/LICENSE`, `apps/eoas/LICENSE`,
-  `apps/eoas/THIRD_PARTY_NOTICES`, `apps/control-center/LICENSE`,
+  `internal/bsdiff/LICENSE`,
   `apps/dashboard/public/THIRD_PARTY_NOTICES.txt`, `helm/LICENSE.md`,
   `Dockerfile`, `scripts/release/dry-run.mjs` output.
 - Decision owner: repository owner with legal counsel (notice
   text/holder); engineering applied the best-practice text above.
-- Publish-blocking: mechanically resolved for npm tarballs, image,
-  and chart; the item closes when the owner accepts the notice
+- Publish-blocking: mechanically resolved for image and chart; the item closes when the owner accepts the notice
   text/holder.
 - Decision: _open_ (mechanical application recorded 2027-01-01)
 
 ## 4. Names, namespaces, and publishing identity
 
-- [ ] Trademark/namespace review for publishing `eoas` and
-      `@xprem/control-center` to npm and `xprem` /
-      `expo-open-ota` images and charts to GHCR under this
-      repository's owner, including the deprecated-name copies in
-      `release.yml` (image and chart), which assume upstream
-      ownership continuity.
-- [ ] Decide: publish under the upstream names above the current
-      registry versions (needs upstream agreement), rename (new
-      unscoped names or a new scope), no npm publish, or full
-      rename.
-- [ ] Confirm npm provenance identity: both `package.json`
-      `repository` fields point at the upstream repository, while
-      provenance attestation binds the publishing repository.
-      Decide the `repository` values that match the chosen
-      namespace before the first publish.
+- [x] npm namespace: resolved by removal (2027-01-02, owner
+      decision). The eoas CLI and control-center are not carried
+      in this repository and are consumed from upstream npm
+      (`eoas`, `@xprem/control-center`) at the tracked upstream
+      release; this repo publishes no npm packages, so no npm
+      name, scope, or provenance identity is needed. The options
+      record is retained in
+      `docs/porting/publish-namespace-options.md`.
+- [ ] Trademark/namespace review for `xprem` / `expo-open-ota`
+      images and charts published to GHCR under this repository's
+      owner, including the deprecated-name copies in `release.yml`
+      (image and chart), which assume upstream ownership
+      continuity.
 - [ ] Confirm GHCR namespace and the `helm/values.yaml` image
       repository for the chosen owner, and whether the
       `expo-open-ota` deprecated copies continue.
-- Mechanical application (2027-01-01): none -- by owner direction
-  this item is bound to the publish decision and no name was
-  changed. Options and measured registry state (including
-  candidate-name 404s and their limits) are recorded in
-  `docs/porting/publish-namespace-options.md` for that decision.
 - Evidence: `docs/porting/publish-namespace-options.md`,
-  `apps/eoas/package.json`, `apps/control-center/package.json`
-  (name, version, repository), `.github/workflows/release.yml`
-  (deprecated image/chart copies), `.github/workflows/release-eoas.yml`,
-  `.github/workflows/release-control-center.yml` (provenance,
-  registry guard), `scripts/release/package-release.mjs`
-  `guard-registry`, `helm/Chart.yaml`, `helm/values.yaml`,
+  `.github/workflows/release.yml` (deprecated image/chart
+  copies), `helm/Chart.yaml`, `helm/values.yaml`,
   `docs/porting/version-compatibility.md`.
 - Decision owner: repository owner with legal counsel
   (trademark/namespace); engineering applies the chosen names.
-- Publish-blocking: yes -- mechanically enforced for npm by the
-  registry guard at current versions; image/chart naming blocks
-  the server release.
-- Decision: _open_ (deferred to the publish decision by owner
-  direction, 2027-01-01)
-
+- Publish-blocking: image/chart naming blocks the server release;
+  npm no longer blocks anything.
+- Decision: _open_ for GHCR/Helm naming (npm part closed
+  2027-01-02 by the no-npm-publish decision)
 ## 5. ee-feature screenshots and test fixtures
 
 - [x] ee-feature screenshots removed (2027-01-01, best-practice
@@ -177,18 +159,15 @@ decision. No publish was performed.
       historical porting ledgers mention the filenames, kept as
       record). Their `MAPPING.tsv` rows are now `excluded` with the
       removal recorded.
-- [ ] Confirm `test/keys/` private keys and example-app
-      certificates are fixtures only, and confirm their absence
-      from every final artifact (image, chart, npm tarballs).
-      (Mechanical evidence: the artifact scan blocks `.pem`/`.key`,
-      `test/keys/`, and `example-app/certs/` in scanned artifacts,
+- [ ] Confirm `test/keys/` private keys are fixtures only, and
+      confirm their absence from every final artifact (image,
+      chart). (Mechanical evidence: the artifact scan blocks
+      `.pem`/`.key` and `test/keys/` in scanned artifacts,
       and `THIRD_PARTY_NOTICES.md` states the never-distributed
       status; owner confirmation still open.)
 - Evidence: `.github/img/` listing, `test/keys/`,
-  `apps/example-app/` certificate material,
   `scripts/porting/check-ee-boundary.mjs` `--artifact` mode
-  (blocks `.pem`/`.key`, `test/keys/`, `example-app/certs/` in
-  scanned artifacts), `.github/workflows/docker.yml` image
+  (blocks `.pem`/`.key` and `test/keys/` in scanned artifacts), `.github/workflows/docker.yml` image
   filesystem scan, `docs/porting/license-inventory.md`
   (fixtures never distributed).
 - Decision owner: repository owner (retain/remove -- applied as

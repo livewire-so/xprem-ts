@@ -3,12 +3,12 @@
   "generated_by": "scripts/porting/generate-inventory.mjs",
   "totals": {
     "tracked_files": 1092,
-    "mapping_rows": 1382
+    "mapping_rows": 1377
   },
   "by_license": {
     "asset": {
       "files": 114,
-      "loc": 83681
+      "loc": 65271
     },
     "ee": {
       "files": 266,
@@ -16,17 +16,17 @@
     },
     "mit": {
       "files": 712,
-      "loc": 108499
+      "loc": 94075
     }
   },
   "by_difficulty": {
     "D0": {
       "files": 505,
-      "loc": 103386
+      "loc": 84295
     },
     "D1": {
       "files": 403,
-      "loc": 52581
+      "loc": 38838
     },
     "D2": {
       "files": 113,
@@ -52,11 +52,11 @@
     },
     ".github": {
       "files": 23,
-      "loc": 2283
+      "loc": 2213
     },
     ".gitignore": {
       "files": 1,
-      "loc": 58
+      "loc": 57
     },
     "AI_POLICY.md": {
       "files": 1,
@@ -96,7 +96,7 @@
     },
     "apps": {
       "files": 355,
-      "loc": 55007
+      "loc": 22244
     },
     "cmd": {
       "files": 1,
@@ -169,8 +169,8 @@
   },
   "by_status": {
     "excluded": {
-      "files": 91,
-      "loc": 18184
+      "files": 169,
+      "loc": 6506
     },
     "generated": {
       "files": 4,
@@ -181,8 +181,8 @@
       "loc": 168
     },
     "ported": {
-      "files": 730,
-      "loc": 166100
+      "files": 652,
+      "loc": 144944
     },
     "stub": {
       "files": 266,
@@ -192,7 +192,7 @@
   "packages": {
     ".": {
       "files": 17,
-      "loc": 1340,
+      "loc": 1339,
       "license": "mit",
       "deps": []
     },
@@ -234,19 +234,19 @@
     },
     ".github/workflows": {
       "files": 4,
-      "loc": 448,
+      "loc": 378,
       "license": "mit",
       "deps": []
     },
     "apps/control-center": {
       "files": 3,
-      "loc": 156,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/control-center/src": {
       "files": 7,
-      "loc": 972,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
@@ -522,181 +522,181 @@
     },
     "apps/eoas": {
       "files": 10,
-      "loc": 9543,
+      "loc": 0,
       "license": "mixed",
       "deps": []
     },
     "apps/eoas/bin": {
       "files": 4,
-      "loc": 25,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src": {
       "files": 1,
-      "loc": 7,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/commands": {
       "files": 6,
-      "loc": 1611,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/commands/__tests__": {
       "files": 5,
-      "loc": 1169,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/commands/server": {
       "files": 2,
-      "loc": 981,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/lib": {
       "files": 17,
-      "loc": 2385,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/lib/__tests__": {
       "files": 10,
-      "loc": 1854,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/lib/serverConfig": {
       "files": 4,
-      "loc": 1252,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/lib/serverConfig/__tests__": {
       "files": 1,
-      "loc": 400,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/lib/vcs": {
       "files": 5,
-      "loc": 272,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/eoas/src/lib/vcs/clients": {
       "files": 3,
-      "loc": 458,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app": {
       "files": 14,
-      "loc": 8526,
+      "loc": 0,
       "license": "mixed",
       "deps": []
     },
     "apps/example-app/app": {
       "files": 3,
-      "loc": 102,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/app/(tabs)": {
       "files": 2,
-      "loc": 39,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/app/(tabs)/catalog": {
       "files": 3,
-      "loc": 30,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/app/(tabs)/lab": {
       "files": 3,
-      "loc": 26,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/assets/fonts": {
       "files": 1,
-      "loc": 486,
+      "loc": 0,
       "license": "asset",
       "deps": []
     },
     "apps/example-app/assets/images": {
       "files": 8,
-      "loc": 484,
+      "loc": 0,
       "license": "asset",
       "deps": []
     },
     "apps/example-app/certs": {
       "files": 3,
-      "loc": 54,
+      "loc": 0,
       "license": "asset",
       "deps": []
     },
     "apps/example-app/components": {
       "files": 3,
-      "loc": 165,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/components/__tests__": {
       "files": 1,
-      "loc": 10,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/components/__tests__/__snapshots__": {
       "files": 1,
-      "loc": 24,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/components/ui": {
       "files": 2,
-      "loc": 75,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/constants": {
       "files": 1,
-      "loc": 26,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/hooks": {
       "files": 3,
-      "loc": 43,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/navigation": {
       "files": 3,
-      "loc": 227,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/screens": {
       "files": 7,
-      "loc": 1191,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/example-app/scripts": {
       "files": 3,
-      "loc": 164,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
     "apps/updates-debugger": {
       "files": 1,
-      "loc": 6,
+      "loc": 0,
       "license": "mit",
       "deps": []
     },
@@ -2213,15 +2213,6 @@
         "internal/router/wire.go"
       ]
     },
-    "EXPO_PUBLIC_NAV": {
-      "default": null,
-      "files": [
-        "apps/example-app/index.js",
-        "apps/example-app/metro.config.js",
-        "apps/example-app/navigation/mode.ts",
-        "apps/example-app/package.json"
-      ]
-    },
     "GCS_BUCKET_NAME": {
       "default": null,
       "files": [
@@ -3027,7 +3018,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 164230
+        "loc": 131396
       },
       "config": {
         "files": 2,
@@ -3094,34 +3085,6 @@
       "ee_files": 88,
       "package_name": "dashboard",
       "package_version": "0.0.0"
-    },
-    "eoas": {
-      "files": 68,
-      "loc": 19957,
-      "ee_files": 0,
-      "package_name": "eoas",
-      "package_version": "2.3.0"
-    },
-    "example-app": {
-      "files": 61,
-      "loc": 11672,
-      "ee_files": 0,
-      "package_name": "example-app",
-      "package_version": "1.0.0"
-    },
-    "control-center": {
-      "files": 10,
-      "loc": 1128,
-      "ee_files": 0,
-      "package_name": "@xprem/control-center",
-      "package_version": "0.1.0"
-    },
-    "updates-debugger": {
-      "files": 1,
-      "loc": 6,
-      "ee_files": 0,
-      "package_name": "",
-      "package_version": ""
     }
   }
 }

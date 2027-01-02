@@ -40,12 +40,6 @@ Test fixtures under `internal/bsdiff/testdata/` carry their own license
 files (`expo-bspatch/LICENSE`, `expo-fixtures/LICENSE`) and are not part
 of any distribution artifact.
 
-## eas-cli excerpts in the eoas CLI (MIT)
-
-Parts of `apps/eoas/src/` are copied from eas-cli v16.3.1
-(650 Industries, Inc. / Expo), MIT-licensed. The file list and full MIT
-text ship in the eoas package at `apps/eoas/THIRD_PARTY_NOTICES`.
-
 ## Inter font in the dashboard bundle (SIL OFL 1.1)
 
 The dashboard bundles the Inter variable font via
@@ -54,16 +48,12 @@ The dashboard bundles the Inter variable font via
 with the built dashboard at `apps/dashboard/public/THIRD_PARTY_NOTICES.txt`
 (copied into the dashboard `dist/` output at build time).
 
-## Example app assets (not distributed)
+## Test fixtures (not distributed)
 
-`apps/example-app/` is a reference client kept for development. Its
-assets (including `assets/fonts/SpaceMono-Regular.ttf`) and certificate
-fixtures under `apps/example-app/certs/` are not part of the server
-image, the Helm chart, or either npm package; the artifact scan in
-`scripts/porting/check-ee-boundary.mjs` blocks key/certificate fixtures
-from scanned artifacts. Test private keys under `test/keys/` are
-fixtures with the same never-distributed status.
-
+Test private keys under `test/keys/` are fixtures and are not part
+of the server image or the Helm chart; the artifact scan in
+`scripts/porting/check-ee-boundary.mjs` blocks key/certificate
+fixtures from scanned artifacts.
 ## Logos and trademarks
 
 Vendor logos under `.github/img/logos/` and product names referenced in

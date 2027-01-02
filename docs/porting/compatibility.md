@@ -28,7 +28,7 @@ suite.
   storage complete in P1);
   pre-signing of fixed bodies plus request-time fallback for dynamic
   variants; signing failure fails closed, never unsigned.
-- Publishing API used by the unmodified eoas CLI (2.3.0): requestUploadUrl,
+- Publishing API used by the unmodified upstream eoas CLI: requestUploadUrl,
   markUpdateAsUploaded, rollback, republish, uploadLocalFile,
   runtimeVersions, publish-groups, including error semantics and the
   staged-upload, hash-verify, promote sequence.
@@ -73,12 +73,14 @@ criteria. Order: multi-storage, stateless, MCP, bsdiff.
 
 ## P2 — confirmed at stage 0
 
-- `apps/control-center` (10 files, MIT, `@xprem/control-center`): P1
-  management surface, verified with the dashboard stage E2E.
-- `apps/example-app` (61 files, MIT): reference client, kept as-is;
-  excluded from server parity.
-- `apps/updates-debugger` (1 file, MIT): empty placeholder; excluded
-  unless judge fixtures need it.
+- eoas CLI and `@xprem/control-center`: not carried in this
+  repository (removed 2027-01-02); consumed from upstream npm at
+  the tracked upstream release. The server's obligation is the
+  wire surface they speak, verified by driving the unmodified
+  upstream CLI in CI.
+- `apps/example-app` / `apps/updates-debugger`: upstream reference
+  clients, not carried in this repository; excluded from server
+  parity.
 - `skills/`, `test/` fixtures and sample exports: kept as-is; test fixtures
   are assets, not port targets.
 

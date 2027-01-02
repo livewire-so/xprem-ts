@@ -15,66 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  test-eoas:
-    runs-on: ubuntu-latest
-
-    defaults:
-      run:
-        working-directory: apps/eoas
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      # 18 is the floor declared in the package's engines field.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 18
-          cache: npm
-          cache-dependency-path: apps/eoas/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Type-check and build
-        run: npm run build
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Run tests
-        run: npm test
-
-  # The picker ships TypeScript sources straight to consumers, so nothing but the
-  # compiler stands between a broken package and every app that installs it.
-  typecheck-control-center:
-    runs-on: ubuntu-latest
-
-    defaults:
-      run:
-        working-directory: apps/control-center
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Type-check
-        run: npm run typecheck
-
-      - name: Verify the published contents
-        run: npm pack --dry-run
-
   dashboard-build:
     runs-on: ubuntu-latest
     steps:

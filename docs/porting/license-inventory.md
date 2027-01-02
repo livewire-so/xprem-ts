@@ -21,7 +21,7 @@ distribution.
   inside the MIT tree keeps its own license (for example
   `internal/bsdiff/LICENSE`, test fixture licenses, fonts, logos, and npm
   dependencies; inventory in `THIRD_PARTY_NOTICES.md`). Test
-  private keys under `test/keys/` and example-app certs are fixtures and
+  private keys under `test/keys/` are fixtures and
   are never distributed.
 - The ee license allows free production use of some features (for example
   Observe) but that permission does not extend to a build that adds or
@@ -33,9 +33,9 @@ distribution.
 
 | License | Files | LOC |
 | --- | --- | --- |
-| asset | 114 | 83681 |
+| asset | 114 | 65271 |
 | ee | 266 | 0 |
-| mit | 712 | 108499 |
+| mit | 712 | 94075 |
 
 ## Distribution allowlist
 
