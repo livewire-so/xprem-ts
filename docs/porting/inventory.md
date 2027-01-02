@@ -21,13 +21,13 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 65271 |
 | ee | 266 | 0 |
-| mit | 712 | 94119 |
+| mit | 712 | 94117 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 84335 |
+| D0 | 505 | 84333 |
 | D1 | 403 | 38842 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
@@ -39,7 +39,7 @@ repository root.
 | .cursor | 3 | 164 |
 | .cursor-plugin | 1 | 23 |
 | .dockerignore | 1 | 14 |
-| .github | 23 | 2247 |
+| .github | 23 | 2245 |
 | .gitignore | 1 | 57 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
@@ -76,7 +76,7 @@ repository root.
 | excluded | 169 | 6506 |
 | generated | 4 | 7728 |
 | pending | 1 | 168 |
-| ported | 652 | 144988 |
+| ported | 652 | 144986 |
 | stub | 266 | 0 |
 
 ## Apps

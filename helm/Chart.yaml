@@ -16,15 +16,15 @@ type: application
 # This is the chart version. This version number should be incremented each time you make changes
 # to the chart and its templates, including the app version.
 # Versions are expected to follow Semantic Versioning (https://semver.org/)
-version: 0.0.0-ts.0
+version: 0.0.0
 
 # This is the version number of the application being deployed. This version number should be
 # incremented each time you make changes to the application. Versions are not expected to
 # follow Semantic Versioning. They should reflect the version the application is using.
 # It is recommended to use it with quotes.
 # Server, image, and chart share one version (docs/porting/
-# version-compatibility.md): chart version is X.Y.Z-ts.N,
-# appVersion and the image tag are vX.Y.Z-ts.N (upstream version
+# version-compatibility.md): chart version is X.Y.Z,
+# appVersion and the image tag are vX.Y.Z (the tracked upstream version
 # plus fork build number). The release workflow stamps all three
 # from the git tag; these in-tree values are the placeholder pair.
-appVersion: "v0.0.0-ts.0"
+appVersion: "v0.0.0"

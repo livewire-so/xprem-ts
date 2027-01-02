@@ -17,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       server_tag:
-        description: "Simulated server tag (vX.Y.Z-ts.N, optionally -alpha1 / -beta1 / -rc1)"
+        description: "Simulated server tag (vX.Y.Z, exactly the tracked upstream version)"
         required: false
-        default: "v3.2.10-ts.1"
+        default: "v3.2.10"
       strict:
         description: "Fail on BLOCKED (owner/legal) items too"
         type: boolean

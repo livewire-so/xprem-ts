@@ -234,7 +234,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ./charts/*.tgz
-          prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
+          prerelease: false
           body: |
             ## Changes
             > Independent community TypeScript port of the open-source xprem server. Not affiliated with, endorsed by, or sponsored by Mercure Technologies, and not an official xprem edition.
