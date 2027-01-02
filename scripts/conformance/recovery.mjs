@@ -1,5 +1,4 @@
-// Recovery rehearsal, local form (stage6.md gate 12;
-// stage6-hosting.md section 5).
+// Recovery rehearsal, local form.
 //
 // Rehearsed here, each step timed:
 //   1. Backup: Postgres database copy (CREATE DATABASE ... TEMPLATE,
@@ -32,7 +31,7 @@
 // material, and rotation is a dashboard/admin flow refused in
 // community DB mode -- see d17-limits.mjs), CDN/origin switch, and
 // hosted object-store outage semantics. Those stay in the hosted
-// rehearsal (stage6-hosting.md section 5 steps 2/3/5).
+// rehearsal.
 //
 // Requires CONFORMANCE_PG_ADMIN_URL, CONFORMANCE_SEED_BIN.
 // The admin connection must be able to CREATE/DROP/RENAME databases

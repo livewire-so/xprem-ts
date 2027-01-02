@@ -1,4 +1,4 @@
-// Load / latency sanity, local form (stage6.md gate 11).
+// Load / latency sanity, local form).
 //
 // Open-loop rate generator against a seeded local stack: manifest
 // (signed and unsigned), asset fetch, and publish throughput, TS
@@ -12,8 +12,7 @@
 // the load generator sharing the CPU with the server. Numbers here
 // are a regression sanity check and a Go-vs-TS ratio on identical
 // local conditions -- they do not close the hosted load gate
-// (stage6-hosting.md section 4 needs a production-shaped stack;
-// test/load/loadtest.js is the k6 fleet model for that).
+//.
 //
 // Manifest phases run twice per rate: fixed device id (warm local
 // cache envelope) and rotating device ids (cache-miss path through

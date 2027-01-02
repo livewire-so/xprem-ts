@@ -7,7 +7,7 @@ name: Conformance
 # sequence + publish flow, eoas unmodified E2E, Go<->TS mixed
 # operation on one database, and -- since stage 10 -- the
 # Go<->TS concurrent mixed-race harness; adoption evidence and
-# failure triage in docs/porting/stage10-mixed-race.md).
+# failure triage in scripts/conformance/mixed-race.mjs).
 #
 # The seeded gates require the TS composition root to complete
 # initialization (/ready 200). Until that wiring lands they fail at
@@ -221,7 +221,7 @@ jobs:
         run: node scripts/conformance/eoas-e2e.mjs
       - name: Go<->TS mixed operation on one database (no-restore return)
         run: node scripts/conformance/mixed.mjs
-      # Stage-10 adoption (docs/porting/stage10-mixed-race.md):
+      # Adoption (scripts/conformance/mixed-race.mjs):
       # 14 clean local runs across stage 9 and stage 10 (16/16
       # each, 7-10s per run on a 2-vCPU host), tolerated
       # pk_updates (SQLSTATE 23505) collisions at most 1 per

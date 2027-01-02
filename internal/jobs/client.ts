@@ -10,7 +10,7 @@
 // other's jobs; during mixed operation periodic firing is owned by
 // one side only (the Go leader's inserts carry no period unique key,
 // so they do not conflict with a TS insert) — a deployment
-// precondition recorded in stage4-freeze.md section 9.
+// precondition recorded in interface-decisions.md section 9.
 //
 // The River schema DDL embedded below is the rivermigrate bundle of
 // river v0.45.0 (the go.mod pin), applied under the river-migration

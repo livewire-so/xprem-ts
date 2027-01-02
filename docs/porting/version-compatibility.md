@@ -3,7 +3,7 @@
 Verified 2027-01-01 on branch `stage7/coordinator` (base `dab9d1f`);
 release-line split and dry-run procedure updated 2027-01-01
 (stage 9 shard A, base `5404ccf`). Companion to
-`docs/porting/stage7-distribution.md` and `stage8.md`. Nothing here
+the porting record and the porting record. Nothing here
 is published; this is the policy to adopt before the first tag.
 
 ## Current versions (measured, not assumed)

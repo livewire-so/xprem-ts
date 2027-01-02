@@ -2,7 +2,7 @@
 
 This directory holds the runtime-specific implementations;
 `cmd/api/*.ts` holds the thin entry points that wire them. The
-per-runtime Postgres driver decision (stage4-freeze.md D-4) is
+per-runtime Postgres driver decision (interface-decisions.md D-4) is
 implemented here: the shared node-postgres core in
 `postgres/pg-executor.ts`, thin wrappers in `node/`, `bun/`,
 `workers/` (Hyperdrive, pool max 1, named statements) and `vercel/`

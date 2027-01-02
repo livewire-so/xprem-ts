@@ -1,4 +1,4 @@
-// D-21 deterministic marshal/decode generator (stage4-freeze.md
+// D-21 deterministic marshal/decode generator (interface-decisions.md
 // section 2, PORTING.md sections 1 and 4).
 //
 // Input: MIT Go source struct declarations with json tags and

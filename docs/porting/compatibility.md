@@ -112,7 +112,7 @@ documentation.
   accepts HS384/HS512 and exp-less tokens at sites that do not check
   manually (PORTING.md section 9). No token Go mints is affected.
 - Graceful shutdown on the Node/Bun entry points (D-8,
-  `stage4-freeze.md` section 7): Go has no signal handling and
+  `interface-decisions.md` section 7): Go has no signal handling and
   SIGTERM kills without drain; the port stops accepting, flips
   `/ready` to 503, drains in-flight handlers up to a fixed 25-second
   deadline, and exits 0 (second signal exits immediately, also
@@ -121,7 +121,7 @@ documentation.
   env-capture order (it loads `.env` before user code), and entry
   points without a raw request target (Bun/Workers/Vercel/Supabase
   Edge) judge probes/routing on the platform-normalized path
-  (stage4-freeze.md section 6).
+  (interface-decisions.md section 6).
 - Job execution host per runtime (Workers cron triggers, Vercel
   platform cron with required `CRON_SECRET`, in-process scheduler
   on Node/Bun) behind identical job definitions; edge cycles wait

@@ -1,5 +1,5 @@
 // D-17 community-mode dashboard limits, differential fixture
-// (stage6-hosting.md section 7; stage6.md gates 15/16 audit).
+//.
 //
 // The section-7 contract: permission-gated dashboard routes refuse
 // every dashboard principal (admins included) because the community

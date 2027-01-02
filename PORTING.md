@@ -3,14 +3,13 @@
 Status: stage-3 amended rulebook (2026-12-31), expanding the stage-1 minimal
 rulebook the judge was built against. Companion documents:
 `docs/porting/gap-inventory.md` (what these rules do not cover, with measured
-usage sites) and `docs/porting/stage3-pilot-selection.md` (the shakedown
-sample that will test this rulebook). A rule here is normative for translated
+usage sites). A rule here is normative for translated
 code. Anything not covered is not license to improvise: record it as a
 decision item (last section) or a divergence in `MAPPING.tsv`. Every
-decision item D-4–D-22 is decided in `docs/porting/stage4-freeze.md`
+decision item D-4–D-22 is decided in `docs/porting/interface-decisions.md`
 (2026-12-31); the decision table in the last section mirrors it.
 Changing a frozen interface is a freeze amendment
-(`stage4-freeze.md` section 15), never an implementer choice inside a
+(`interface-decisions.md` section 15), never an implementer choice inside a
 translation batch.
 
 How to read each rule: **Rule** — what to write. *Why* — the Go/JS semantic
@@ -27,9 +26,7 @@ text, and state transitions — not by idiomatic TypeScript. Idiomatic cleanup
 is a later stage, behind the judge.
 
 Stage-3 pilot amendments (2026-12-31) are marked *(pilot: …)* with the
-shard evidence that forced them (`docs/porting/pilot/notes-d1.md`,
-`double-d2.md`, `double-d3.md`, `probes.md`, integration tests in
-`scripts/porting/pilot/integration.test.ts`). Where a pilot finding
+shard evidence that forced them. Where a pilot finding
 could not be decided from evidence, it is a D-item, not a silent
 default.
 
@@ -200,7 +197,7 @@ default.
   `json:"-"`, RawMessage compaction, bigint decimal) and decoding a
   matching `decode<Name>` (§4); there is no generic serializer and no
   `toJSON`. Marshal/decode pairs are generated from struct tags,
-  never hand-translated (D-21, `stage4-freeze.md` section 2) — the
+  never hand-translated (D-21, `interface-decisions.md` section 2) — the
   pilot measured types.go at 2.10x TS expansion from this
   boilerplate.
   *Verify:* `golden` per struct; review of copy sites.
@@ -232,10 +229,10 @@ default.
   these rules require (`url.Parse`, `strconv`, `fmt` subset, JSON
   quoting/compaction, Go time, unicode predicates) live in
   `internal/gostd/`, whose file list, API surface, and import
-  boundary are frozen (D-20, `stage4-freeze.md` section 1, including
+  boundary are frozen (D-20, `interface-decisions.md` section 1, including
   the sole `PortError` import exception). No bundle may invent its
   own stub shape; pilot stubs
-  (`scripts/porting/pilot/src/stubs/`, 867 LOC) are throwaway evidence
+  (the pilot record, 867 LOC) are throwaway evidence
   of the required surface, not the home. Context packaging ships stub
   *signatures*, not bodies. *Verify:* `lint` import-boundary check.
 
@@ -1139,7 +1136,7 @@ must not be parsed; `error.name` equals the class name.
   pinned by a cross-verify vector against Go's actual
   `CompareHashAndPassword` behavior before implementation, not assumed
   to truncate. WebCrypto has no bcrypt; the implementation
-  is decided (D-11, `stage4-freeze.md` section 10): a pure-TS
+  is decided (D-11, `interface-decisions.md` section 10): a pure-TS
   implementation at `internal/crypto/bcrypt.ts`, `$2a$`
   format-compatible, async with periodic yields. It must verify
   Go-produced hashes and produce hashes Go verifies; edge CPU cost
@@ -1156,13 +1153,13 @@ must not be parsed; `error.name` equals the class name.
   byte so existing blobs open. MD5/SHA-512 asset hashing (`CreateHash`)
   and SHA-256 are byte-exact; WebCrypto has no MD5 and `digest` is
   whole-input — bounded-memory hashing uses the pure-TS incremental
-  gostd hashers (D-9, `stage4-freeze.md` section 8), golden-vector
+  gostd hashers (D-9, `interface-decisions.md` section 8), golden-vector
   tested, never hand-waved.
   *Verify:* `cross-verify` seal/unseal + hash vectors.
 - **Rule:** X.509 certificate generation (`crypto.go` self-signed template:
   serial, subject, validity, key usages) produces DER that clients parse;
   WebCrypto cannot mint certificates. The DER encoder is ported for exactly
-  this template shape (D-12, `stage4-freeze.md` section 11:
+  this template shape (D-12, `interface-decisions.md` section 11:
   `internal/crypto/x509.ts`, no general ASN.1/X.509 library; gap
   G-15); field-for-field equivalence (not byte
   identity — serial/signature randomness) is judged by parsing both certs
@@ -1314,7 +1311,7 @@ and connection layer are ported.
   code, and `FOR UPDATE` appears in 4 sqlc queries, transaction-scoped.
   The request path is therefore transaction-pooler compatible by inventory;
   the driver/pooler choice and the `TryAdvisoryLock` replacement on
-  pooled paths are decided (D-4/D-5, `stage4-freeze.md` sections
+  pooled paths are decided (D-4/D-5, `interface-decisions.md` sections
   4–5: one executor interface, transaction-scoped advisory locks
   only); real-pooler proof is a stage-6 gate. River's hidden
   session use inside the dependency is gap G-07. *Verify:*
@@ -1393,7 +1390,7 @@ and connection layer are ported.
   surviving mismatch answers 405 with an empty body), and the
   public-path prefix strip in
   `internal/router/public_path.go`. This is a ported gorilla/mux
-  subset in `internal/router/` (D-6, `stage4-freeze.md` section 6),
+  subset in `internal/router/` (D-6, `interface-decisions.md` section 6),
   not a configured library; the semantics above are not negotiable
   either way. Middleware order (logging → request-meta → geo →
   per-surface CORS/body-limit/auth) is observable in headers and error
@@ -1675,7 +1672,7 @@ The judge is the gate; compilation is not evidence of parity.
   `main` blocks on `select {}` after swapping in the router, `log.Fatalf`
   exits 1 without running deferred cleanup, and SIGTERM kills without
   graceful drain. Graceful shutdown is adopted as a recorded
-  intentional difference (D-8, `stage4-freeze.md` section 7),
+  intentional difference (D-8, `interface-decisions.md` section 7),
   Node/Bun entry points only: on SIGTERM/SIGINT stop accepting, flip
   `/ready` to 503, drain in-flight handlers up to a fixed 25-second
   deadline, abort what remains, exit 0; a second signal exits
@@ -1710,7 +1707,7 @@ The judge is the gate; compilation is not evidence of parity.
   Go does it, and bounding it is a recorded divergence with Go's effective
   limit (body-limit middleware) as the bound. Hashing-while-streaming
   (upload verification, asset hashing) must not require whole-input
-  buffering on edge runtimes (D-9, `stage4-freeze.md` section 8).
+  buffering on edge runtimes (D-9, `interface-decisions.md` section 8).
   *Verify:* `differential`
   slow-consumer/disconnect cases; `conformance` memory smoke.
 - **Rule:** Filesystem semantics are per-feature, not assumed: local object
@@ -1736,9 +1733,9 @@ The judge is the gate; compilation is not evidence of parity.
 
 Stage-2 disposition of every stage-1 open question, plus new items the gap
 inventory raised. Items D-4–D-22 are decided in
-`docs/porting/stage4-freeze.md` (2026-12-31); this table mirrors that
+`docs/porting/interface-decisions.md` (2026-12-31); this table mirrors that
 document and is updated in the same change as any freeze amendment
-(`stage4-freeze.md` section 15). A `TODO(port)` referencing a decided
+(`interface-decisions.md` section 15). A `TODO(port)` referencing a decided
 item marks implementation not yet landed, which keeps the file out of
 `ported` status (§12); it never licenses guessing a different
 interface.
@@ -1748,22 +1745,22 @@ interface.
 | D-1 | Error convention, base class, `code` naming, sentinel home | **Decided** (§5): thrown `PortError`, code = Go sentinel name, sentinel singletons in mirroring files, helpers in `internal/types/errors.ts`. Only the physical home may move at stage-4 freeze. |
 | D-2 | 64-bit JSON on Go-compatible wires | **Decided**: byte-exact Go decimal via the ported encoder everywhere Go emits a number; string form only on TS-internal/new surfaces (§2, §4). Revisit only with client evidence. |
 | D-3 | Numeric `TODO(port)` / `any` caps | **Decided from pilot measurements** (§12: `TODO(port)` 0 in `ported` files, ≤7/file in `pending` files each referencing an open D-item, burn-down on decision; explicit `any` 0, `@ts-ignore` 0). |
-| D-4 | Per-runtime Postgres driver; `AbortSignal`/prepared-statement/type-mapping proof | **Decided** (docs/porting/stage4-freeze.md §4): node-postgres (`pg`) on Node/Bun, Workers via Hyperdrive (query cache disabled), Vercel via transaction pooler; deno-postgres (`jsr:@db/postgres@^0.19.5`) on Supabase Edge; frozen executor interface (positional rows, isolation, DbError shape), per-column type mapping, adapter-owned `pg_cancel_backend` cancellation on a connection outside the pool cap (pid+query_start verified, 57014 distinguished), named prepared statements only where the path supports them. Real-pooler verification is a stage-6 gate, separate from the decision (gap G-06). |
-| D-5 | `TryAdvisoryLock` replacement on transaction-pooler paths (xact lock vs lease row vs unlocked) | **Decided** (docs/porting/stage4-freeze.md §5): transaction-scoped advisory locks only (try form in the job transaction; blocking `AcquireAdvisoryLock` keeps its 5-minute wait via `SET LOCAL lock_timeout` + `pg_advisory_xact_lock`); session locks forbidden in TS code on every path. Migration exclusion rests on the single release job plus the lock backstop; the lock is released/re-acquired around NO TRANSACTION segments (measured concurrent-index deadlock). Lease-row and unlocked alternatives rejected with grounds (gap G-05). Stage-6 composition amendment: Node/Bun boot runs schema + River migrations (Go parity; server runtime is its own release step), Vercel/edge assume the release job applied them; bucket migrations run at composition init on every runtime under their cache lock. |
-| D-6 | Router: ported gorilla/mux subset vs configured library, per runtime | **Decided** (docs/porting/stage4-freeze.md §6): ported gorilla/mux subset in `internal/router/` implementing the §11 semantics exactly (SkipClean, registration order, match-time middleware, raw-target matching, 404/405 bytes). Routing-matrix differential is the gate. |
+| D-4 | Per-runtime Postgres driver; `AbortSignal`/prepared-statement/type-mapping proof | **Decided** (docs/porting/interface-decisions.md §4): node-postgres (`pg`) on Node/Bun, Workers via Hyperdrive (query cache disabled), Vercel via transaction pooler; deno-postgres (`jsr:@db/postgres@^0.19.5`) on Supabase Edge; frozen executor interface (positional rows, isolation, DbError shape), per-column type mapping, adapter-owned `pg_cancel_backend` cancellation on a connection outside the pool cap (pid+query_start verified, 57014 distinguished), named prepared statements only where the path supports them. Real-pooler verification is a stage-6 gate, separate from the decision (gap G-06). |
+| D-5 | `TryAdvisoryLock` replacement on transaction-pooler paths (xact lock vs lease row vs unlocked) | **Decided** (docs/porting/interface-decisions.md §5): transaction-scoped advisory locks only (try form in the job transaction; blocking `AcquireAdvisoryLock` keeps its 5-minute wait via `SET LOCAL lock_timeout` + `pg_advisory_xact_lock`); session locks forbidden in TS code on every path. Migration exclusion rests on the single release job plus the lock backstop; the lock is released/re-acquired around NO TRANSACTION segments (measured concurrent-index deadlock). Lease-row and unlocked alternatives rejected with grounds (gap G-05). Stage-6 composition amendment: Node/Bun boot runs schema + River migrations (Go parity; server runtime is its own release step), Vercel/edge assume the release job applied them; bucket migrations run at composition init on every runtime under their cache lock. |
+| D-6 | Router: ported gorilla/mux subset vs configured library, per runtime | **Decided** (docs/porting/interface-decisions.md §6): ported gorilla/mux subset in `internal/router/` implementing the §11 semantics exactly (SkipClean, registration order, match-time middleware, raw-target matching, 404/405 bytes). Routing-matrix differential is the gate. |
 | D-7 | Channel/select random ready-case dependence | **Resolved by inventory**: 3 channel sites, 4 `select` sites in MIT production code; none observably depends on random selection (gap G-03). Deterministic priority, recorded. |
-| D-8 | Graceful shutdown / signal handling (Go has none) | **Decided** (docs/porting/stage4-freeze.md §7): adopted as a recorded intentional difference, Node/Bun entry points only — stop accepting, `/ready` 503, 25s fixed drain deadline, second signal forces exit, detached scopes bounded by the same deadline, no new env keys. Edge entry points invent no signal handling (gap G-22). |
-| D-9 | Bounded-memory SHA-256/MD5 on edge (WebCrypto `digest` is whole-input) | **Decided** (docs/porting/stage4-freeze.md §8): pure-TS incremental SHA-256/MD5/SHA-512 hashers in `internal/gostd/` (D-20), synchronous and constant-memory; WebCrypto whole-input digest forbidden on unbounded paths (upload/asset hashing, cache keys, bucketing). Edge CPU/memory proof is a stage-6 conformance gate (gap G-13). |
-| D-10 | River replacement (TS queue with same tables/semantics vs poll-only reimplementation vs external runner) | **Decided** (docs/porting/stage4-freeze.md §9): poll-only TS queue on the same River tables and semantics — `SKIP LOCKED` fetch at ≤1s poll, no LISTEN, no leader election, periodic single-fire by unique-key insert (mixed operation: one periodic owner), rescuer claim transition at `max(1h, worker Timeout)`, at-least-once, non-atomic enqueue, unique-skip as `ErrAlreadyRunning`; schema migration stays a release-job step; edge enqueues only (gap G-07). Stage-6 composition amendment: Node/Bun in-process poll loop; edge enqueue-only with one pollOnce per platform cron (Workers scheduled handler, Vercel x-vercel-cron header with optional CRON_SECRET bearer, Supabase Edge scheduledHandler export; HTTP cron to the Supabase fetch URL not dispatched). |
-| D-11 | bcrypt implementation (dependency vs platform) and edge CPU cost | **Decided** (docs/porting/stage4-freeze.md §10): pure-TS bcrypt at `internal/crypto/bcrypt.ts`, `$2a$` format-compatible, `DefaultCost`, >72-byte generation rejected per §9. Cross-verify both directions; edge CPU measured at stage 6, excess becomes a recorded per-runtime restriction, never an algorithm substitution (gap G-14). |
-| D-12 | X.509 certificate minting implementation | **Decided** (docs/porting/stage4-freeze.md §11): ported template-shaped DER encoder at `internal/crypto/x509.ts` for the one self-signed template; RSA keygen/signing via WebCrypto. Judged by parsed-field equivalence plus cross-parse/signature verification, not byte identity (gap G-15). |
-| D-13 | Sub-millisecond `timestamptz` representation in generated layer (string vs `{seconds, nanos}`) | **Decided** (docs/porting/stage4-freeze.md §12): `bigint` nanoseconds since epoch for every `timestamptz` column, parsed from raw driver text (microsecond precision preserved, §8/§10); same scalar as the injected clock. Pair/string/`Date` forms rejected with grounds. |
+| D-8 | Graceful shutdown / signal handling (Go has none) | **Decided** (docs/porting/interface-decisions.md §7): adopted as a recorded intentional difference, Node/Bun entry points only — stop accepting, `/ready` 503, 25s fixed drain deadline, second signal forces exit, detached scopes bounded by the same deadline, no new env keys. Edge entry points invent no signal handling (gap G-22). |
+| D-9 | Bounded-memory SHA-256/MD5 on edge (WebCrypto `digest` is whole-input) | **Decided** (docs/porting/interface-decisions.md §8): pure-TS incremental SHA-256/MD5/SHA-512 hashers in `internal/gostd/` (D-20), synchronous and constant-memory; WebCrypto whole-input digest forbidden on unbounded paths (upload/asset hashing, cache keys, bucketing). Edge CPU/memory proof is a stage-6 conformance gate (gap G-13). |
+| D-10 | River replacement (TS queue with same tables/semantics vs poll-only reimplementation vs external runner) | **Decided** (docs/porting/interface-decisions.md §9): poll-only TS queue on the same River tables and semantics — `SKIP LOCKED` fetch at ≤1s poll, no LISTEN, no leader election, periodic single-fire by unique-key insert (mixed operation: one periodic owner), rescuer claim transition at `max(1h, worker Timeout)`, at-least-once, non-atomic enqueue, unique-skip as `ErrAlreadyRunning`; schema migration stays a release-job step; edge enqueues only (gap G-07). Stage-6 composition amendment: Node/Bun in-process poll loop; edge enqueue-only with one pollOnce per platform cron (Workers scheduled handler, Vercel x-vercel-cron header with optional CRON_SECRET bearer, Supabase Edge scheduledHandler export; HTTP cron to the Supabase fetch URL not dispatched). |
+| D-11 | bcrypt implementation (dependency vs platform) and edge CPU cost | **Decided** (docs/porting/interface-decisions.md §10): pure-TS bcrypt at `internal/crypto/bcrypt.ts`, `$2a$` format-compatible, `DefaultCost`, >72-byte generation rejected per §9. Cross-verify both directions; edge CPU measured at stage 6, excess becomes a recorded per-runtime restriction, never an algorithm substitution (gap G-14). |
+| D-12 | X.509 certificate minting implementation | **Decided** (docs/porting/interface-decisions.md §11): ported template-shaped DER encoder at `internal/crypto/x509.ts` for the one self-signed template; RSA keygen/signing via WebCrypto. Judged by parsed-field equivalence plus cross-parse/signature verification, not byte identity (gap G-15). |
+| D-13 | Sub-millisecond `timestamptz` representation in generated layer (string vs `{seconds, nanos}`) | **Decided** (docs/porting/interface-decisions.md §12): `bigint` nanoseconds since epoch for every `timestamptz` column, parsed from raw driver text (microsecond precision preserved, §8/§10); same scalar as the injected clock. Pair/string/`Date` forms rejected with grounds. |
 | D-14 | PEM flavors in *stored* signing keys | **Unknowable from the repo**; §9 requires DER-dispatch handling all flavors Go accepts, so no decision is needed. No fingerprint golden vectors exist — the judge's `signing.json` carries test keys and signature bodies only, and MIT code has no signing-key fingerprint to pin (§9); the certificate-serial derivation gets its vector with the crypto port. |
 | D-15 | Session-scoped SQL inventory | **Resolved** (§10): advisory lock on startup paths only; no LISTEN/NOTIFY/SET/temp/PREPARE in MIT code. |
 | D-16 | `hash/maphash`, map-iteration dependence, reflection | **Resolved by inventory** (gap G-01/G-02/G-16): no maphash, no production reflection outside the MCP SDK's schema inference, 10 true map ranges triaged in the gap inventory. One is order-observable — stateless `config.ListApps` order reaches the `/api/apps` JSON array unsorted — and is decided there: the port emits bytewise-sorted-by-id order (inside Go's documented unspecified order, recorded as a divergence from any single Go run), and the judge compares that array as a set on the Go side. |
 | D-17 | ee fail-open exceptions | **Policy decided, verification open**: no exceptions; §12 fail-closed governs and the compatibility/license docs state refusal, not record-and-allow (corrected 2026-12-31 after adversarial review found the escape still present). Closure additionally requires the §12 differential fixtures — a restricted API key and a protected branch whose rows were written by the Go side — which the judge seed does not yet contain; until those cases exist and pass, fail-closed is decided but unproven. |
-| D-18 | Redis cache semantics vs local cache (TryLock/Incr/Sadd atomicity, Lua script) and which runtimes may use which | **Decided** (docs/porting/stage4-freeze.md §13): semantics per §6/gap G-08 incl. TryLock/Clear asymmetries and verbatim Lua; availability — Node/Bun redis+Sentinel, Vercel redis only, Workers/Supabase Edge local only (premise corrected: TCP connect APIs exist there; the bar is per-request sockets, Sentinel's long-lived subscription, and TLS-CA expressibility), and `CACHE_MODE=redis` on an unsupported runtime refuses (Node/Bun exit at init; edge never-ready with `/hc` 200 + `/ready` 503; no silent local fallback). In-memory scope frozen to regenerable state; shared-state correctness lives in Postgres/Redis. Stage-6 composition amendment (activation, availability unchanged): Node/Bun/Vercel socket adapters wired with boot ping; Workers/Supabase adapters stay unwired and CACHE_MODE=redis there refuses at composition init. |
-| D-19 | Difficulty regrading: D1 contains only 8 MIT production Go files (rest is tests/already-TS), so pilot/fan-out estimates by grade are skewed | **Decided and applied 2026-12-31** (stage-3 integration): deterministic regrade (`scripts/porting/regrade-difficulty.mjs`) written into the `MAPPING.tsv` difficulty column only — 71 of 203 MIT production rows changed, D1 8→60 / D2 137→72 / D3 58→71 files, existing D3 kept as floor. Criteria, transitions, and the test-support exclusion rationale are in `docs/porting/difficulty-regrade.md`. |
-| D-20 | Go stdlib emulation home and API surface (url/strconv/fmt/JSON/time/unicode predicates, marshal/decode helpers) | **Decided** (docs/porting/stage4-freeze.md §1): single package `internal/gostd/`, files mirror Go package names (`strings.ts`, `strconv.ts`, `fmt.ts`, `encoding_json.ts`, `time.ts`, `net_url.ts`, `unicode.ts`, `encoding_base64.ts`, …), pure and dependency-free except the sole `PortError` import from `internal/types/errors.ts` (amendment in freeze section 1), API surface from the pilot stub requirements (867 LOC). Import-boundary lint from the first fan-out batch; additions only by freeze amendment. |
-| D-21 | Struct marshal/decode generation from tags vs hand translation | **Decided** (docs/porting/stage4-freeze.md §2): deterministic generation from Go struct tags by `scripts/porting/generate-marshal.mjs`, output `*.marshal.ts` beside the declaring file, calling the gostd decode runtime for §4 semantics. Hand translation and hand-editing generated output forbidden; generator golden tests + `--check` zero-diff are the gate. Stage-6 composition amendment: registry covers all 33 generated outputs (string = whole-file + package completeness, object = file/`--only` subset) and `--check` also fails on any unregistered `*.marshal.ts` on disk. |
-| D-22 | Async-coloring inventory: which sync callers absorb WebCrypto async at which boundary (cache-key, bucket checks) | **Decided and frozen** (docs/porting/stage4-freeze.md §3): WebCrypto boundary inventoried (RSA sign/verify, key import/generate, AES-GCM seal/unseal, HMAC JWT/rate-limit) with its absorbing request/job boundaries; cache keys and bucketing stay synchronous via gostd hashing (precompute-or-sync rule). Fan-out adds entries only by freeze amendment; async-inventory lint diff per batch. |
+| D-18 | Redis cache semantics vs local cache (TryLock/Incr/Sadd atomicity, Lua script) and which runtimes may use which | **Decided** (docs/porting/interface-decisions.md §13): semantics per §6/gap G-08 incl. TryLock/Clear asymmetries and verbatim Lua; availability — Node/Bun redis+Sentinel, Vercel redis only, Workers/Supabase Edge local only (premise corrected: TCP connect APIs exist there; the bar is per-request sockets, Sentinel's long-lived subscription, and TLS-CA expressibility), and `CACHE_MODE=redis` on an unsupported runtime refuses (Node/Bun exit at init; edge never-ready with `/hc` 200 + `/ready` 503; no silent local fallback). In-memory scope frozen to regenerable state; shared-state correctness lives in Postgres/Redis. Stage-6 composition amendment (activation, availability unchanged): Node/Bun/Vercel socket adapters wired with boot ping; Workers/Supabase adapters stay unwired and CACHE_MODE=redis there refuses at composition init. |
+| D-19 | Difficulty regrading: D1 contains only 8 MIT production Go files (rest is tests/already-TS), so pilot/fan-out estimates by grade are skewed | **Decided and applied 2026-12-31** (stage-3 integration): deterministic regrade (a deterministic regrade script) written into the `MAPPING.tsv` difficulty column only — 71 of 203 MIT production rows changed, D1 8→60 / D2 137→72 / D3 58→71 files, existing D3 kept as floor. Criteria, transitions, and the test-support exclusion rationale are in the porting record. |
+| D-20 | Go stdlib emulation home and API surface (url/strconv/fmt/JSON/time/unicode predicates, marshal/decode helpers) | **Decided** (docs/porting/interface-decisions.md §1): single package `internal/gostd/`, files mirror Go package names (`strings.ts`, `strconv.ts`, `fmt.ts`, `encoding_json.ts`, `time.ts`, `net_url.ts`, `unicode.ts`, `encoding_base64.ts`, …), pure and dependency-free except the sole `PortError` import from `internal/types/errors.ts` (amendment in freeze section 1), API surface from the pilot stub requirements (867 LOC). Import-boundary lint from the first fan-out batch; additions only by freeze amendment. |
+| D-21 | Struct marshal/decode generation from tags vs hand translation | **Decided** (docs/porting/interface-decisions.md §2): deterministic generation from Go struct tags by `scripts/porting/generate-marshal.mjs`, output `*.marshal.ts` beside the declaring file, calling the gostd decode runtime for §4 semantics. Hand translation and hand-editing generated output forbidden; generator golden tests + `--check` zero-diff are the gate. Stage-6 composition amendment: registry covers all 33 generated outputs (string = whole-file + package completeness, object = file/`--only` subset) and `--check` also fails on any unregistered `*.marshal.ts` on disk. |
+| D-22 | Async-coloring inventory: which sync callers absorb WebCrypto async at which boundary (cache-key, bucket checks) | **Decided and frozen** (docs/porting/interface-decisions.md §3): WebCrypto boundary inventoried (RSA sign/verify, key import/generate, AES-GCM seal/unseal, HMAC JWT/rate-limit) with its absorbing request/job boundaries; cache keys and bucketing stay synchronous via gostd hashing (precompute-or-sync rule). Fan-out adds entries only by freeze amendment; async-inventory lint diff per batch. |

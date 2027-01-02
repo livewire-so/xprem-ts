@@ -2,8 +2,7 @@
 
 Real-browser (Playwright + Chromium) checks of the built dashboard
 served by the TS server, in stateless and seeded-DB community
-shapes. Flow list, measured results, and limits:
-`docs/porting/stage10-ui-e2e.md`. The harness header in `run.mjs`
+shapes.
 is the contract (exit codes, required env, browser resolution).
 
 ```sh

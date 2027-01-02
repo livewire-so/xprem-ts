@@ -6,7 +6,7 @@
 // belong in this path (PORTING.md section 12). The composition
 // root is shared with every runtime (cmd/api/compose.ts).
 //
-// Runtime constraints (stage4-freeze.md): no signals, so no drain
+// Runtime constraints (interface-decisions.md): no signals, so no drain
 // (D-8); Redis is live but Sentinel is not — CACHE_MODE=
 // redis-sentinel refuses at composition init, never a silent local
 // fallback (D-18); no persistent filesystem, so local storage mode
@@ -121,7 +121,7 @@ export default function handler(request: Request): Promise<Response> {
       },
     );
   }
-  // Frozen context (stage4-freeze.md section 6): Vercel exposes no
+  // Frozen context (interface-decisions.md section 6): Vercel exposes no
   // raw target or HTTP version to the fetch handler, so both are
   // null. x-forwarded-for is set by the platform edge; its first
   // entry is the client IP (no port). It is trusted only because

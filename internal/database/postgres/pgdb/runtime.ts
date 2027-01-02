@@ -3,7 +3,7 @@
 // directory, emitted by scripts/porting/generate-pgdb.mjs). The
 // generated files contain only per-query SQL text, parameter/row
 // shapes and positional mapping; everything with semantics lives
-// here once: the frozen executor interface (stage4-freeze.md D-4),
+// here once: the frozen executor interface (interface-decisions.md D-4),
 // the DbError shape, timestamptz as bigint nanoseconds (D-13), the
 // pgtype NULL-vs-zero rules (PORTING.md section 10) and the
 // per-column-type codecs the generator selects from.

@@ -4,7 +4,7 @@
 // the first probe, swap in the real router when initialization
 // completes, then block serving. Unlike Go, which has no signal
 // handling, SIGTERM/SIGINT drain gracefully (D-8,
-// docs/porting/stage4-freeze.md section 7): stop accepting, /ready
+// docs/porting/interface-decisions.md section 7): stop accepting, /ready
 // flips to 503, in-flight handlers get the fixed 25-second
 // deadline, a second signal exits immediately, no new env keys. The
 // divergence is recorded in MAPPING.tsv and the compatibility table.
@@ -157,7 +157,7 @@ function initDependencies(
 }
 
 // The frozen RequestContext for one node:http request
-// (stage4-freeze.md section 6): req.url is the raw request target
+// (interface-decisions.md section 6): req.url is the raw request target
 // exactly as it arrived (origin-form, absolute-form, or "*"),
 // the socket peer in Go RemoteAddr form, and the HTTP version in
 // Go Proto form. Passing these beside the Request is what keeps
@@ -638,7 +638,7 @@ if (
   const started = startServer();
   // D-8 signal wiring: first SIGTERM/SIGINT drains and exits 0, a
   // second exits immediately, also with code 0 (frozen in
-  // stage4-freeze.md section 7; Go's default SIGTERM death is 143,
+  // interface-decisions.md section 7; Go's default SIGTERM death is 143,
   // part of the recorded D-8 divergence). One log line at drain start, one at
   // exit (through the same log wrapper as every other line; the
   // section 14 redaction wrapper ports with the logging middleware).

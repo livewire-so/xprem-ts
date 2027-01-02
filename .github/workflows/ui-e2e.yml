@@ -5,7 +5,7 @@ name: Dashboard UI E2E
 # stateless with a fixture bucket (login, app/branch/update reads,
 # ee explanations, rollout refusals) and DB mode on a judge-seeded
 # Postgres (fail-closed dashboard surface). See
-# docs/porting/stage10-ui-e2e.md for the flow list and limits.
+# tests/e2e-ui/README.md for the flow list and limits.
 #
 # Cost shape: three npm ci installs (root, dashboard, harness), a
 # dashboard build, a seed-tool build, and a Playwright Chromium

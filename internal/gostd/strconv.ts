@@ -144,7 +144,7 @@ function parseInteger(
 // outside the bitSize range is the same range error Go returns
 // (Go also returns the clamped value beside the error; the throw
 // convention here carries only the error, recorded in
-// stage4-freeze.md section 16). Underscores are base-0 only.
+// interface-decisions.md section 16). Underscores are base-0 only.
 export function strconvParseInt(s: string, base = 10, bitSize = 64): bigint {
   return parseInteger("ParseInt", s, base, true, bitSize);
 }

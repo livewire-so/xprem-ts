@@ -5,7 +5,7 @@
 // part of the observable contract when a format string reaches a
 // log or error body (PORTING.md section 3). A Go verb outside the
 // frozen subset throws (a missing gostd surface is a freeze
-// amendment, stage4-freeze.md section 1); only a verb Go itself
+// amendment, interface-decisions.md section 1); only a verb Go itself
 // does not define renders Go's %!verb(BADTYPE) form, because that
 // rendering is Go's observable behavior for a bad format string.
 //
@@ -694,7 +694,7 @@ const UNIMPLEMENTED_VERBS = new Set([..."bceEfFgGoOptUxX"]);
 function unsupportedDirective(directive: string): PortError {
   return new PortError(
     `fmt: unsupported format directive ${directive} in gostd subset; ` +
-      `a freeze amendment (stage4-freeze.md section 15) must land the ` +
+      `a freeze amendment (interface-decisions.md section 15) must land the ` +
       `surface before a caller uses it`,
   );
 }

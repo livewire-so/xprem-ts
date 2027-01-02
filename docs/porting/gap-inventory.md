@@ -1,7 +1,7 @@
 # Gap inventory: what the basic PORTING.md rules do not cover
 
 Stage 2, 2026-12-31. Companion to `PORTING.md` (rulebook) and
-`docs/porting/stage3-pilot-selection.md`.
+the porting record.
 
 ## Method and scope
 
