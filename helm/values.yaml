@@ -11,7 +11,7 @@ image:
   # repository owner by release.yml before packaging. Empty tag
   # defaults to the chart appVersion in the deployment template,
   # keeping image tag, appVersion, and the runtime version stamp
-  # on the same vX.Y.Z-ts.N.
+  # on the same vX.Y.Z.
   repository: ghcr.io/OWNER/xprem-ts
   tag: ""
   pullPolicy: IfNotPresent

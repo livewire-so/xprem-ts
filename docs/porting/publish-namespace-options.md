@@ -7,8 +7,8 @@
 > **Decision (2027-01-02): GHCR/Helm naming is `xprem-ts`.**
 > Docker image `ghcr.io/<owner>/xprem-ts`, Helm chart
 > `oci://ghcr.io/<owner>/charts/xprem-ts`, version
-> `vX.Y.Z-ts.N` (tracked upstream version plus fork build
-> number; first release `v3.2.10-ts.1`). The deprecated
+> `vX.Y.Z` (exactly the tracked upstream version, no fork
+> suffix; first release `v3.2.10`). The deprecated
 > `expo-open-ota` image/chart copies were removed 2027-01-02
 > (owner decision); only the canonical `xprem-ts` image/chart
 > are published. See `version-compatibility.md`.

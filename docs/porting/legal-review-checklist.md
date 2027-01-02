@@ -168,7 +168,7 @@ decision. No publish was performed.
 - [x] GHCR/Helm naming decided (2027-01-02, owner decision):
       image `ghcr.io/<owner>/xprem-ts`, chart
       `oci://ghcr.io/<owner>/charts/xprem-ts`, version
-      `vX.Y.Z-ts.N`; `helm/values.yaml` image repository set
+      `vX.Y.Z`; `helm/values.yaml` image repository set
       accordingly. Trademark registration search (USPTO/EUIPO/
       INPI) still not performed; residual risk accepted with
       the non-affiliation notices.
@@ -186,7 +186,7 @@ decision. No publish was performed.
   upstream has renamed over trademark before). Deprecated
   `expo-open-ota` copies removed 2027-01-02 (owner decision);
   GHCR/Helm naming decided 2027-01-02 (`xprem-ts`, version
-  `vX.Y.Z-ts.N`); npm part closed 2027-01-02 by the
+  `vX.Y.Z`); npm part closed 2027-01-02 by the
   no-npm-publish decision. Residual: trademark registration
   search not performed.
 ## 5. ee-feature screenshots and test fixtures
