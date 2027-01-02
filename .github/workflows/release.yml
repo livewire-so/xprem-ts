@@ -1,11 +1,10 @@
 name: Release Workflow
 
 # Server release line only: v* tags publish the Docker image, Helm
-# chart, cosign signatures, and the GitHub release. The npm packages
-# release independently on their own tag namespaces
-# (release-eoas.yml: eoas-v*, release-control-center.yml:
-# control-center-v*) with their own semver; a server tag must never
-# publish or re-version them (docs/porting/version-compatibility.md).
+# chart, cosign signatures, and the GitHub release. This repo
+# publishes no npm packages: the eoas CLI and control-center are
+# consumed from upstream npm at the tracked upstream release
+# (docs/porting/version-compatibility.md).
 
 on:
   push:

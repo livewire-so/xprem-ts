@@ -10,8 +10,8 @@ name: eoas E2E (heavy fixture)
 # runs first as the cheap smoke half of the same gate.
 #
 # Shape follows the seeded job in conformance.yml (Postgres
-# service, judge seed tool built from this repo, eoas built exactly
-# as the test-eoas job builds it), minus the Go oracle artifact:
+# service, judge seed tool built from this repo, upstream npm eoas at the
+# tracked release), minus the Go oracle artifact:
 # both harnesses boot the TS Node entry themselves and need only
 # CONFORMANCE_PG_ADMIN_URL + CONFORMANCE_SEED_BIN. No eoas patch,
 # no upstream checkout.
@@ -43,8 +43,8 @@ concurrency:
 jobs:
   eoas-e2e:
     runs-on: ubuntu-latest
-    # Fixture install (~60s locally) + two real expo exports +
-    # eoas build; generous headroom over the seeded job's 30.
+    # Fixture install (~60s locally) + two real expo exports;
+    # generous headroom over the seeded job's 30.
     timeout-minutes: 45
     services:
       postgres:
@@ -83,13 +83,16 @@ jobs:
         run: |
           mkdir -p /tmp/conformance-bin
           go build -o "$CONFORMANCE_SEED_BIN" ./scripts/judge/seed
-      # eoas is built exactly as the test-eoas job builds it, then
-      # driven unmodified against the TS server.
-      - name: Build eoas (unmodified)
-        working-directory: apps/eoas
+      # The eoas CLI is not carried in this repo; CI drives the
+      # upstream npm package at the tracked upstream release
+      # (UPSTREAM.md), which is the exact CLI users run.
+      - name: Install upstream eoas CLI (npm, tracked release)
         run: |
-          npm ci
-          npm run build
+          VERSION="$(grep -o 'Tracked upstream release: `v[^`]*`' UPSTREAM.md | grep -o '[0-9][^`]*')"
+          test -n "$VERSION"
+          npm install --prefix /tmp/eoas-cli --no-save --no-audit --no-fund "eoas@$VERSION"
+          echo "EOAS_BIN=/tmp/eoas-cli/node_modules/.bin/eoas" >> "$GITHUB_ENV"
+          /tmp/eoas-cli/node_modules/.bin/eoas --version
       - name: eoas unmodified E2E against the TS server (doctor/rollback)
         run: node scripts/conformance/eoas-e2e.mjs
       - name: eoas publish/republish with the heavy Expo fixture

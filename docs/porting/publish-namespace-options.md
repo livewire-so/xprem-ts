@@ -1,5 +1,13 @@
 # Publish namespace options (decision deferred)
 
+> **Decision (2027-01-02): no npm publish.** The eoas CLI and
+> control-center were removed from this repository and are consumed
+> from upstream npm at the tracked upstream release. The npm
+> namespace options below are retained as the decision record only;
+> the remaining namespace question is GHCR/Helm naming for the
+> server image and chart.
+
+
 Options record for legal-review item 4 (`legal-review-checklist.md`).
 **No option is chosen here.** Names, namespaces, and trademark posture
 are bound to the publish decision and remain the repository owner's

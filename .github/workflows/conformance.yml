@@ -210,13 +210,16 @@ jobs:
         run: node scripts/conformance/runtime.mjs --runtime node --expect ready
       - name: Ready conformance (Bun entry, seeded)
         run: node scripts/conformance/runtime.mjs --runtime bun --expect ready
-      # eoas is built exactly as the test-eoas job builds it, then
-      # driven unmodified against the TS server.
-      - name: Build eoas (unmodified)
-        working-directory: apps/eoas
+      # The eoas CLI is not carried in this repo; CI drives the
+      # upstream npm package at the tracked upstream release
+      # (UPSTREAM.md), which is the exact CLI users run.
+      - name: Install upstream eoas CLI (npm, tracked release)
         run: |
-          npm ci
-          npm run build
+          VERSION="$(grep -o 'Tracked upstream release: `v[^`]*`' UPSTREAM.md | grep -o '[0-9][^`]*')"
+          test -n "$VERSION"
+          npm install --prefix /tmp/eoas-cli --no-save --no-audit --no-fund "eoas@$VERSION"
+          echo "EOAS_BIN=/tmp/eoas-cli/node_modules/.bin/eoas" >> "$GITHUB_ENV"
+          /tmp/eoas-cli/node_modules/.bin/eoas --version
       - name: eoas unmodified E2E against the TS server
         run: node scripts/conformance/eoas-e2e.mjs
       - name: Go<->TS mixed operation on one database (no-restore return)

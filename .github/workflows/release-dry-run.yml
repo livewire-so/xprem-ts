@@ -1,16 +1,14 @@
 name: Release dry run
 
-# Publish-free rehearsal of all three release lines (server v*,
-# eoas-v*, control-center-v*): tag simulation, ee boundary and
-# artifact scans, npm pack for both packages, version-stamp
+# Publish-free rehearsal of the server release line (v*): tag
+# simulation, ee boundary and artifact scans, version-stamp
 # verification, helm lint/template/package, and a no-push Docker
 # build stamped with the simulated server tag. Nothing is tagged,
-# pushed, signed, or published; every job runs read-only. The only
-# network access beyond dependency installs is the opt-in read-only
-# registry guard (npm view).
+# pushed, signed, or published; every job runs read-only. This
+# repo publishes no npm packages (eoas/control-center come from
+# upstream npm), so there is no npm pack or registry guard.
 #
-# Mechanics failures fail the run. Owner/legal blockers (missing
-# license notice in the npm tarballs, registry namespace) are
+# Mechanics failures fail the run. Owner/legal blockers are
 # reported as BLOCKED by the dry-run script and fail the run only
 # when the strict input is set -- use strict as the pre-publish gate
 # once those items close (docs/porting/legal-review-checklist.md).
@@ -22,11 +20,6 @@ on:
         description: "Simulated server tag (vX.Y.Z, optionally -alpha1 / -beta1 / -rc1)"
         required: false
         default: "v0.1.0-alpha1"
-      check_registry:
-        description: "Also run the read-only npm registry downgrade guard"
-        type: boolean
-        required: false
-        default: false
       strict:
         description: "Fail on BLOCKED (owner/legal) items too"
         type: boolean
@@ -57,11 +50,9 @@ jobs:
       - name: Run release dry run
         env:
           SERVER_TAG: ${{ inputs.server_tag }}
-          CHECK_REGISTRY: ${{ inputs.check_registry }}
           STRICT: ${{ inputs.strict }}
         run: |
-          ARGS=(--server-tag "$SERVER_TAG" --build-eoas --require-yaml)
-          if [ "$CHECK_REGISTRY" = "true" ]; then ARGS+=(--registry); fi
+          ARGS=(--server-tag "$SERVER_TAG" --require-yaml)
           if [ "$STRICT" = "true" ]; then ARGS+=(--strict); fi
           node scripts/release/dry-run.mjs "${ARGS[@]}"
       - name: Release script unit tests

@@ -3,8 +3,8 @@ name: Promote release to latest
 # Manually promotes an already-released version to the "latest" Docker tag,
 # on the canonical xprem image and the deprecated expo-open-ota path.
 # The release workflow never touches "latest" anymore. Server line
-# only: npm dist-tags belong to the independent eoas/control-center
-# release lines and are never moved here.
+# only: this repo publishes no npm packages, so no npm
+# dist-tags are ever moved here.
 
 on:
   workflow_dispatch:

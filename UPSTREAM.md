@@ -12,7 +12,9 @@ structure so upstream changes can be diffed and translated file by file.
   `v3.2.10` published 2026-12-30).
 - Tracked upstream release: `v3.2.10`
 - Last synchronized upstream commit: `6c8db842db761fffe1c755247623b8df1b59048c`
-- eoas CLI version at the pin: 2.3.0
+- eoas CLI / control-center: not carried in this repository;
+  consumed from upstream npm (`eoas`, `@xprem/control-center`) at
+  the tracked upstream release version (currently 3.2.10).
 
 ## Branches
 

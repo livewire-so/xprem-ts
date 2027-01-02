@@ -25,6 +25,19 @@ import { parseMultipartStrict } from "../judge/blackbox.mjs";
 
 export const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+// The eoas CLI is not carried in this repo. Harnesses drive the
+// upstream npm package at the tracked upstream release (UPSTREAM.md)
+// -- the exact CLI users run. EOAS_BIN overrides the binary (CI
+// installs eoas@<tracked> into /tmp and points here); without it,
+// npx fetches the same pinned version.
+export function eoasCommand() {
+  if (process.env.EOAS_BIN) return { command: process.env.EOAS_BIN, prefix: [] };
+  const upstream = readFileSync(join(repoRoot, "UPSTREAM.md"), "utf8");
+  const m = /Tracked upstream release: `v([^`]+)`/.exec(upstream);
+  if (!m) throw new Error("UPSTREAM.md has no tracked upstream release");
+  return { command: "npx", prefix: ["--yes", `eoas@${m[1]}`] };
+}
+
 // Seed identity. Must match scripts/judge/livekit/livekit.go and
 // scripts/judge/live.mjs: the seed tool creates this app/channel/
 // branch/runtime, the fixture signing keys (main + secondary), and

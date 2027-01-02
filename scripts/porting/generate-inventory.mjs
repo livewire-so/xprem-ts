@@ -199,14 +199,11 @@ const TS_ONLY = [
   ".github/workflows/eoas-e2e.yml",
   ".github/workflows/judge.yml",
   ".github/workflows/postgres-contract.yml",
-  ".github/workflows/release-control-center.yml",
   ".github/workflows/release-dry-run.yml",
-  ".github/workflows/release-eoas.yml",
   ".github/workflows/ui-e2e.yml",
   ".github/workflows/upstream-sync.yml",
   // port-only root/app configuration.
   "PORTING.md",
-  "apps/eoas/vitest.config.mjs",
   "tsconfig.json",
   // porting stage reports and ledgers.
   "docs/porting/gap-inventory.md",
@@ -215,8 +212,6 @@ const TS_ONLY = [
   "docs/porting/publish-namespace-options.md",
   // stage-12 legal shard: license notices (legal item 3).
   "THIRD_PARTY_NOTICES.md",
-  "apps/eoas/LICENSE",
-  "apps/control-center/LICENSE",
   "apps/dashboard/public/THIRD_PARTY_NOTICES.txt",
   "helm/LICENSE.md",
   "docs/porting/interface-decisions.md",
@@ -496,7 +491,24 @@ function tsPathOf(path, license) {
   return path;
 }
 
+// Upstream apps consumed as-is from outside this repo (eoas and
+// control-center from upstream npm at the tracked release;
+// example-app/updates-debugger are reference clients). They are
+// not carried in the tree and not tracked file-by-file; the rows
+// stay as the removal record.
+const NOT_CARRIED = /^apps\/(eoas|control-center|example-app|updates-debugger)\//;
+function notCarriedNote(path) {
+  if (path.startsWith("apps/eoas/")) {
+    return "not carried in this repo; consumed from upstream npm (eoas) at the tracked upstream release";
+  }
+  if (path.startsWith("apps/control-center/")) {
+    return "not carried in this repo; consumed from upstream npm (@xprem/control-center) at the tracked upstream release";
+  }
+  return "not carried in this repo; upstream reference client, out of server parity";
+}
+
 function statusOf(path, license) {
+  if (NOT_CARRIED.test(path)) return "excluded";
   if (license === "ee") return "excluded";
   if (path.includes("/pgdb/")) return "generated";
   if (path === "go.mod" || path === "go.sum") return "excluded";
@@ -680,6 +692,12 @@ const TS_PATH_OVERRIDES = {
 };
 
 for (const r of rows) {
+  if (NOT_CARRIED.test(r.go_path)) {
+    r.status = "excluded";
+    r.ts_path = "";
+    r.divergence = notCarriedNote(r.go_path);
+    r.notes = notCarriedNote(r.go_path);
+  }
   const override = TS_PATH_OVERRIDES[r.go_path];
   if (override) {
     r.ts_path = override;
@@ -887,7 +905,7 @@ const inventory = {
     /^(Dockerfile|docker-compose|prometheus\.yml|mcp\.json|Makefile|\.dockerignore|sqlc\.yaml|helm\/|grafana\/|scripts\/|\.github\/workflows\/)/.test(f) ||
     /^apps\/[^/]+\/(package\.json|vite\.config\.[tj]s|app\.json|metro\.config\.js)$/.test(f)),
   apps: Object.fromEntries(
-    ["dashboard", "eoas", "example-app", "control-center", "updates-debugger"].map((app) => {
+    ["dashboard"].map((app) => {
       const appFiles = rows.filter((r) => r.go_path.startsWith(`apps/${app}/`));
       const pkgJson = readText(`apps/${app}/package.json`);
       let name = "", version = "";
@@ -1025,7 +1043,7 @@ distribution.
   inside the MIT tree keeps its own license (for example
   \`internal/bsdiff/LICENSE\`, test fixture licenses, fonts, logos, and npm
   dependencies; inventory in \`THIRD_PARTY_NOTICES.md\`). Test
-  private keys under \`test/keys/\` and example-app certs are fixtures and
+  private keys under \`test/keys/\` are fixtures and
   are never distributed.
 - The ee license allows free production use of some features (for example
   Observe) but that permission does not extend to a build that adds or

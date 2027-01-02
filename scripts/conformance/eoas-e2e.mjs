@@ -1,12 +1,10 @@
 // eoas unmodified end-to-end against the TypeScript server.
 //
-// The existing test-eoas CI job (push.yml) builds, lints, and unit
-// tests apps/eoas in isolation; nothing ever pointed the real CLI at
-// a real server. This harness closes that gap without touching
-// apps/eoas: it builds nothing there (CI runs its build first, as
-// test-eoas does), generates a minimal Expo project fixture in a temp
-// directory, and drives the shipped binary (apps/eoas/bin/run.js)
-// through:
+// The eoas CLI is not carried in this repo: this harness drives the
+// upstream npm package at the tracked upstream release (UPSTREAM.md,
+// via eoasCommand in lib.mjs) -- the exact CLI users run -- against
+// a real server, generating a minimal Expo project fixture in a
+// temp directory and driving:
 //
 //   doctor    manifest probe as a v2 client (expo-app-id header)
 //   rollback  authenticated rollback publish for ios
@@ -44,6 +42,7 @@ import {
   Checker,
   createSeeded,
   dropSeeded,
+  eoasCommand,
   execFileP,
   fetchManifest,
   SEEDED_IOS_UPDATE_UUID,
@@ -59,9 +58,10 @@ import {
 
 async function runEoas(projectDir, args, env) {
   try {
+    const eoas = eoasCommand();
     const { stdout, stderr } = await execFileP(
-      "node",
-      [join(repoRoot, "apps/eoas/bin/run.js"), ...args],
+      eoas.command,
+      [...eoas.prefix, ...args],
       { cwd: projectDir, env },
     );
     return { code: 0, output: stdout + stderr };
