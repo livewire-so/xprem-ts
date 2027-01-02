@@ -5,7 +5,7 @@
 // requires: Go's context.Context values (principal, CLI credential, app,
 // request meta, mux vars) travel in RequestScope, never in ambient state.
 // rawTarget / peerAddress / httpVersion are the stage-4 frozen context
-// fields (docs/porting/stage4-freeze.md section 6).
+// fields (docs/porting/interface-decisions.md section 6).
 //
 // The helpers below mirror the Go net/http semantics handlers rely on:
 // http.Error header preservation, streaming body caps, FormValue

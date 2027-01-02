@@ -6,7 +6,7 @@
 // arriving through env, and waitUntil for work that must outlive
 // the response.
 //
-// Runtime constraints (stage4-freeze.md): no signals, so no drain
+// Runtime constraints (interface-decisions.md): no signals, so no drain
 // (D-8); local cache only — CACHE_MODE=redis refuses at composition
 // init and readiness never flips, never a silent local fallback
 // (D-18); no filesystem, so local storage mode refuses; Postgres
@@ -101,7 +101,7 @@ export default {
     if (!app.isReady()) {
       ctx.waitUntil(app.ready.catch(() => undefined));
     }
-    // Frozen context (stage4-freeze.md section 6): Workers exposes
+    // Frozen context (interface-decisions.md section 6): Workers exposes
     // no raw target, so rawTarget is null and decisions are
     // platform-normalized. cf-connecting-ip is set and overwritten
     // by Cloudflare itself (not client-spoofable) and carries the

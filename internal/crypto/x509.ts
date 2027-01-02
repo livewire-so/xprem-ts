@@ -1,5 +1,5 @@
 // X.509 self-signed certificate minting for exactly the one template
-// shape in crypto.go (decision D-12, stage4-freeze.md section 11):
+// shape in crypto.go (decision D-12, interface-decisions.md section 11):
 // serial from the SHA-256 prefix of the public-key PEM, subject =
 // issuer = CN only, validity window, critical keyUsage
 // (digitalSignature) and extKeyUsage (codeSigning) extensions, no

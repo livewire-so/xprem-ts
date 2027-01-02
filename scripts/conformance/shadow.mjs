@@ -1,4 +1,4 @@
-// Shadow read parallel, local form (stage6.md gate 14).
+// Shadow read parallel, local form.
 //
 // Go primary and TS shadow run against the same seeded database and
 // bucket. Identical read requests go to both; responses are compared
@@ -9,7 +9,7 @@
 //
 // What local shadow cannot prove: production-shaped data volume and
 // topology, CDN/proxy in path, and device verification. Those stay
-// release-gate items (stage6-hosting.md section 6). Shared-cache
+// release-gate items. Shared-cache
 // namespace isolation is the --shared-redis mode below (stage-10
 // A-16): both legs run CACHE_MODE=redis against one Redis with
 // distinct CACHE_KEY_PREFIX namespaces, the two namespaces must

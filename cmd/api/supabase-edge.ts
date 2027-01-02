@@ -6,7 +6,7 @@
 // specifiers stay out of this path without a conformance proof per
 // API (PORTING.md section 12).
 //
-// Runtime constraints (stage4-freeze.md): no signals, so no drain
+// Runtime constraints (interface-decisions.md): no signals, so no drain
 // (D-8); local cache only — CACHE_MODE=redis refuses at composition
 // init and readiness never flips, never a silent local fallback
 // (D-18); no persistent filesystem, so local storage mode refuses
@@ -85,7 +85,7 @@ function ensureApp(): App {
   return app;
 }
 
-// Frozen context (stage4-freeze.md section 6): Deno.serve exposes
+// Frozen context (interface-decisions.md section 6): Deno.serve exposes
 // the socket peer through the serve info, but no raw target or
 // HTTP version, so those are null and decisions are
 // platform-normalized on this runtime.

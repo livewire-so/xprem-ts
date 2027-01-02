@@ -35,7 +35,7 @@ Measured 2027-01-01 on `main` `08d1582`:
 | Allowed inputs | MIT-side import/call sites and their interface signatures, the community-mode behavior specification in `compatibility.md` / `license-inventory.md`, and path metadata (file names) only |
 | Forbidden inputs | Enterprise Edition source content in any form: not read in context, not via search, not via review (PORTING.md section 12, "ee clean room" rule) |
 | Per-file marker | Every stub states its clean-room origin in its header (`clean-room stub: written from the MIT import points and the community ...`); the boundary check fails on unmarked ee-path files |
-| Ledger | `MAPPING.tsv` (`license=ee`, `status=stub` rows), `stage8.md`, `stage8-ledger-disposition.md`, `scripts/porting/ee-import-baseline.tsv` (frozen MIT->ee import sites; may only shrink) |
+| Ledger | `MAPPING.tsv` (`license=ee`, `status=stub` rows), the porting record, the porting record, `scripts/porting/ee-import-baseline.tsv` (frozen MIT->ee import sites; may only shrink) |
 
 The rule predates the stubs: it was fixed in the porting plan before
 implementation (ee excluded from the parity guarantee, implementers

@@ -1,5 +1,5 @@
 // crypto/sha512, pure TS and incremental (PORTING.md D-9, frozen in
-// docs/porting/stage4-freeze.md sections 1 and 8): same shape as
+// docs/porting/interface-decisions.md sections 1 and 8): same shape as
 // crypto_sha256.ts. digest() (Go Sum) reads the current digest
 // without disturbing the state. 64-bit words are bigint, wrapped
 // after every addition (PORTING.md section 2). String helpers
@@ -7,7 +7,7 @@
 //
 // The Hash interface and bytesToHex helper are duplicated here
 // rather than shared through an internal module: the frozen gostd
-// file list (stage4-freeze.md section 1) has no common hash file.
+// file list (interface-decisions.md section 1) has no common hash file.
 
 import { utf8Bytes } from "./strings.ts";
 

@@ -3,7 +3,7 @@
 // configuration from the environment, and the Engine that pairs
 // the generated Queries with the driver handle.
 //
-// The driver itself is a seam (stage4-freeze.md D-4): node-postgres
+// The driver itself is a seam (interface-decisions.md D-4): node-postgres
 // on Node/Bun/Workers/Vercel, deno-postgres on Supabase Edge, both
 // behind the frozen Executor interface in pgdb/runtime.ts and both
 // living in platform/<runtime>/. The composition root injects the

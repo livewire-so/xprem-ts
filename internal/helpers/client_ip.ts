@@ -12,7 +12,7 @@ import { trimSpace } from "../gostd/strings.ts";
 // clientIp resolves the caller's address for IP-based access restrictions.
 //
 // By default it is the TCP peer (Go's RemoteAddr, carried here as the entry
-// context's peerAddress — stage4-freeze.md §6): unforgeable, but behind a
+// context's peerAddress — interface-decisions.md §6): unforgeable, but behind a
 // load balancer every request carries the balancer's address. When
 // TRUST_PROXY_HEADERS=true the client is read from X-Forwarded-For instead.
 //

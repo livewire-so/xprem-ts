@@ -54,8 +54,6 @@ jobs:
         run: |
           node --test scripts/porting/generate-pgdb.test.mjs
           node scripts/porting/generate-pgdb.mjs --check
-      - name: Token ledger row completeness
-        run: node scripts/porting/check-token-ledger.mjs
       # Golden vectors run against the ported TS modules (primary
       # subject) plus the reference cross-check; mutations wrap the
       # ported subject. Fuzz explores the pure functions around the

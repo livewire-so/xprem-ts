@@ -11,13 +11,13 @@
 // Retry-After: 15. Once initialization completes, the handler swaps
 // atomically to the real router, where /ready answers 200 like /hc.
 //
-// Drain (D-8, docs/porting/stage4-freeze.md section 7): beginDrain()
+// Drain (D-8, docs/porting/interface-decisions.md section 7): beginDrain()
 // flips the app back to the boot probe shape while the Node/Bun entry
 // point stops accepting connections and lets in-flight handlers
 // finish inside the fixed drain deadline. Edge entry points never
 // call beginDrain (no signals there).
 
-// Frozen entry-point request context (stage4-freeze.md section 6).
+// Frozen entry-point request context (interface-decisions.md section 6).
 // Fetch Request.url is normalized by the platform (dot segments
 // resolved, absolute-form rewritten), so the values Go reads off
 // http.Request that normalization would destroy travel explicitly:
@@ -39,7 +39,7 @@
 //   ctx.waitUntil) for work that must outlive the response, or
 //   absent/null where the process outlives the request anyway
 //   (Node/Bun servers). Added by the stage-6 composition amendment
-//   (stage4-freeze.md section 6); the three frozen fields above are
+//   (interface-decisions.md section 6); the three frozen fields above are
 //   unchanged.
 export interface RequestContext {
   rawTarget: string | null;

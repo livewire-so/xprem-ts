@@ -1,4 +1,4 @@
-// Go <-> TS concurrent mixed operation (stage6.md gate 4, the
+// Go <-> TS concurrent mixed operation (the
 // concurrency half mixed.mjs does not exercise).
 //
 // Both servers share one seeded database and bucket and are driven
@@ -20,7 +20,7 @@
 //   R5  same update republished concurrently through both servers:
 //       manifest serves that update's launch asset.
 //
-// No-5xx criterion (stage-8 decision, docs/porting/stage7-gates.md
+// No-5xx criterion (upstream-defect parity decision
 // gate 4): the DB contract is unchanged and the upstream
 // update-id collision -- concurrent inserts violating the
 // pk_updates unique constraint (SQLSTATE 23505) -- is preserved

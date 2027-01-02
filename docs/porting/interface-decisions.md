@@ -4,9 +4,8 @@ Status: **frozen 2026-12-31**, branch `stage4/interface-freeze`, base
 `ee7fd74` (stage-3 merge). Amended 2026-12-31 after the PR #5
 adversarial review (20 findings): entry-point request context
 frozen (§6), cancellation/lock/queue mechanisms completed
-(§§4, 5, 9), gostd target-vs-current surface separated (§1),
-executor interface and driver versions frozen (§4), D-18 premises
-corrected (§13), token-ledger accounting defined (§14). Each
+(§§4, 5, 9), gostd target-vs-current surface separatedexecutor interface and driver versions frozen (§4), D-18 premises
+corrected (§13), token-cap accounting defined (§14). Each
 amendment is marked where it lands; unmarked text is the original
 freeze. This document decides every decision item
 that `PORTING.md` left open for stage 4 and replaces each
@@ -17,10 +16,7 @@ to conflict, the rulebook rule governs and the conflict is a freeze
 amendment (§15), not an implementer choice.
 
 Evidence base: `PORTING.md` decision table and §§1–15,
-`docs/porting/stage3.md` (pilot measurements, §4 token cap, §7 gates),
-`docs/porting/gap-inventory.md` (measured usage sites),
-`docs/porting/spikes/db-connection.md` (pooler/session measurements),
-pilot stub surface (`scripts/porting/pilot/src/stubs/`, 867 LOC).
+`docs/porting/gap-inventory.md`, and the pilot measurements.
 Excluded-side (`ee/`) source was not read for any decision here;
 excluded-side impact is stated from MIT call sites and metadata only.
 
@@ -30,7 +26,7 @@ How to read each decision: **Decision** — what fan-out implements.
 in §16 and does not reopen the decision. Decision and verification are
 separate throughout: choosing now and proving at stage 6 is the
 pattern, because fan-out cannot start against undecided interfaces
-(stage3.md judgment), while hosted/pooler/device proof cannot exist
+(the pilot record judgment), while hosted/pooler/device proof cannot exist
 before stage 6 environments do.
 
 ## 0. Summary
@@ -50,7 +46,7 @@ before stage 6 environments do.
 | D-12 | Template-shaped DER encoder ported for the one self-signed certificate shape | parsed-field equivalence + cross-verify (5) |
 | D-13 | `timestamptz` = `bigint` nanoseconds in the generated layer | db-contract round-trip (5/6) |
 | D-18 | Redis availability per runtime (§13); unsupported `CACHE_MODE=redis` refuses startup | conformance + startup-refusal differential (6) |
-| Cap | Translation 9.0M, stages 4–6 all-in 18M, checkpoint 100 files / 4.5M (`token-ledger.md`) | checkpoint re-estimate |
+| Cap | Translation 9.0M, stages 4–6 all-in 18M, checkpoint 100 files / 4.5M | checkpoint re-estimate |
 | Entry context | `FetchHandler(request, {rawTarget, peerAddress, httpVersion})` on every entry point; null where the platform cannot supply a value (§6) | boot/probe tests (4), routing matrix (5) |
 | Freeze | Frozen interfaces change only through the integrator (§15) | review gate |
 
@@ -314,8 +310,7 @@ hashers. This is the load-bearing half of the inventory:
   the gostd SHA-256 of the salted client id (§2 conversion order);
   `bucket` and its callers stay sync.
 - **Interface rule.** Where an interface method is async because one
-  implementation touches this boundary (cache, key store, limiter),
-  every implementation is async with the identical return type,
+  implementation touches this boundary  every implementation is async with the identical return type,
   including the in-memory one (§5 substitutability rule).
 - **Re-validation rule.** Callers that do absorb an `await` in a
   check-then-act sequence re-validate after the `await` or hold the
@@ -402,8 +397,7 @@ type IsolationLevel =
   name collisions and integer-like key reordering are exactly the
   §4 hazards), and no streaming/cursor form until a call site
   proves it needs one by amendment.
-- **Isolation** defaults to the database default (read committed),
-  matching pgx's default; a stronger level is requested per
+- **Isolation** defaults to the database default  matching pgx's default; a stronger level is requested per
   transaction, never set as a session default. `transaction` on a
   transaction executor nests via `SAVEPOINT`, as pgx nested `Begin`
   does; a failed inner transaction rolls back to the savepoint and
@@ -812,10 +806,7 @@ incremental hashers: `update(chunk)` / `digest()` over
 hashing path for anything whose size is not bounded by construction:
 
 - upload hash verification and legacy asset hashing over bundles,
-- manifest/body hashing for signature-cache keys (D-22 cache-key
-  rule),
-- rollout bucketing (D-22 bucketing rule),
-- any stream hashing-while-reading (§15).
+- manifest/body hashing for signature-cache keys- rollout bucketing- any stream hashing-while-reading (§15).
 
 WebCrypto `subtle.digest` (whole-input) is forbidden on those paths
 and allowed only where the input is small and bounded by
@@ -830,7 +821,7 @@ point; byte entry points take `Uint8Array`.
 *Rationale.* `subtle.digest` requires the whole input in memory;
 bundles are the largest objects in the system and edge runtimes cap
 memory and CPU. The pilot streaming/bounded-hash spikes passed
-locally with incremental hashing (stage3.md §7 gate 1); what
+locally with incremental hashing (the pilot record §7 gate 1); what
 remains unproven is edge CPU cost, which is a stage-6 measurement,
 not a reason to buffer whole bundles. Pure TS (not WASM) keeps the
 code in the tree-mirroring, reviewable, no-binary-asset shape, and
@@ -1220,53 +1211,15 @@ pending a future availability amendment with its measurement.
 
 ## 14. Token cap adoption
 
-**Decision.** The stage-3 measured cap proposal (stage3.md §4) is
-adopted as the operating cap for stages 4–6, with the ledger format
-and checkpoint rules in `docs/porting/token-ledger.md`:
-
-- Translation (203-file population): **cap 9.0M tokens**.
-- Stages 4–6 all-in: **cap 18M metered-equivalent tokens**,
-  including opposite-family review, fix rounds, P0 test translation
-  (plan §4.3 scope only — full test-population translation is
-  outside this cap and needs its own decision), generators,
-  platform, and glue.
-- Checkpoint at **100 files or 4.5M translation tokens, whichever
-  first**: re-fit grade rates from fan-out ledgers, re-estimate both
-  caps including metered reviewer tokens, before spending the
-  second half. Re-estimate again at stage-4 exit.
-- Exceeding 12M all-in before core parity is demonstrably close
-  triggers a scope/pace decision, not silent continuation.
-- Quota bands unchanged: <40% normal allocation, 40–70% reserved
-  for key work, ≥70% fan-out stops (stage3.md §5–6).
-
-Accounting definitions (amendment, PR #5 review).
-**Metered-equivalent** is defined, not a conversion: one
-metered-equivalent token is one token as reported by the running
-family's own session meter (input + output), summed across
-families with no cross-family weighting; quota percentages are
-recorded beside the counts and are never converted into tokens.
-The pilot's measurement shortfall (stage3.md §2) must not recur
-where measurement is possible: a row's token fields are either
-metered (split, or a total where the meter reports only a total)
-or the literal `unknown` with the reason in notes, and an
-unknown-token row is incomplete and excluded from checkpoint
-re-estimation until completed. Fields no meter exposes — the
-four-way context composition, and quota before/after where the
-operator did not read it — are optional recordings, not required
-fields; requiring the unmeasurable only manufactures estimates.
-`token-ledger.md` is normative for the row format, and
-`scripts/porting/check-token-ledger.mjs` enforces it in CI.
-Stage-4 actuals are recorded retroactively in
-`docs/porting/ledger-stage4.tsv` with unknown values explicit.
+Historical: token caps and ledger accounting governed the porting
+fan-out (stages 4-6) and closed with it; the ledger files were
+removed in the post-port cleanup. No operating rule remains here.
 
 ## 15. Interface freeze rules
 
 Frozen set: gostd home/API/import boundaries (D-20), marshal/decode
 generator and output shape (D-21), async inventory (D-22), executor
-interface and driver configuration (D-4), lock discipline (D-5),
-router surface (D-6), shutdown scope (D-8), hashing paths (D-9),
-queue semantics (D-10), bcrypt/X.509 shapes (D-11/D-12),
-`timestamptz` representation (D-13), cache availability and
+interface and driver configuration (D-4), lock disciplinerouter surface (D-6), shutdown scope (D-8), hashing pathsqueue semantics (D-10), bcrypt/X.509 shapes`timestamptz` representation (D-13), cache availability and
 in-memory scope (D-18), plus the previously frozen error convention
 (D-1) and clock contract (§8). Dependency stub shapes for
 untranslated packages join the frozen set when the integrator lands
@@ -1276,8 +1229,7 @@ one dependency is a merge blocker.
 Change procedure:
 
 1. A frozen-interface change is proposed as an amendment to this
-   document (decision, rationale, rejected alternative, gate),
-   listing every caller/package affected. Implementers do not change
+   document   listing every caller/package affected. Implementers do not change
    frozen interfaces inside a translation batch, and do not paper
    over a mismatch with an adapter in a translated file.
 2. The integrator lands the amendment first (interface + lint/judge
@@ -1321,7 +1273,7 @@ decision carries, with its stage.
 | Fail-closed differential fixtures (restricted API key, protected branch, Go-written rows) | D-17 (policy already decided) | 5–6 |
 | bzip2 codec choice (gap G-17) — **not decided here**; blocks only the bsdiff generation path, which is runner-hosted | — | before bsdiff fan-out |
 
-Explicitly still unproven after this freeze, carried from stage3.md
+Explicitly still unproven after this freeze, carried from the pilot record
 §7: service/keyStore logic (pilot ran on glue), hosted/device
 behavior, history-import memory at scale, Go↔TS sealed-key
 cross-verify. The freeze removes interface indecision as a fan-out

@@ -1,7 +1,7 @@
 # Legal review checklist (pre-publish)
 
-Checklist form of the five legal review points in `stage8.md`
-("Legal review points") and `stage7-distribution.md` section 5.
+Checklist form of the five legal review points in the porting record
+("Legal review points") and the porting record section 5.
 This document records questions, evidence locations, decision
 owners, and publish-blocking status only. It draws no legal
 conclusion; every item stays open until its decision owner closes
@@ -15,7 +15,7 @@ best-practice defaults, while the namespace/trademark decision
 was applied 2027-01-01 (stage 12, legal shard) and is recorded per
 item below as "Mechanical application". It does not close any item:
 the legal conclusions (substitution clause, provenance sufficiency,
-trademark/namespace) remain open, and `stage8.md` still lists this
+trademark/namespace) remain open, and the porting record still lists this
 review under "Remaining before publish", so each item remains
 publish-blocking for the artifacts it touches until the owner
 records otherwise. Engineering gates that already enforce part of
@@ -76,7 +76,7 @@ decision. No publish was performed.
   and a contributor attestation template for future stub-area work
   (also referenced from `CONTRIBUTING.md`).
 - Evidence: `docs/porting/clean-room-provenance.md`,
-  `docs/porting/stage8.md`, `docs/porting/stage8-ledger-disposition.md`,
+  the porting record, the porting record,
   `MAPPING.tsv`, stub markers (grep above),
   `scripts/porting/ee-import-baseline.tsv`,
   `.github/workflows/porting-boundary.yml`.

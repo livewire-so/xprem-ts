@@ -1,5 +1,5 @@
 // time package subset (PORTING.md section 8, frozen in
-// docs/porting/stage4-freeze.md sections 1 and 12): a time value is a
+// docs/porting/interface-decisions.md sections 1 and 12): a time value is a
 // bigint nanosecond count since the Unix epoch - the same scalar as
 // the injected clock (internal/types/clock.ts) and the generated
 // layer's timestamptz - so sub-millisecond precision and the year-1
@@ -160,7 +160,7 @@ export function formatRFC3339Nano(unixNanos: bigint): string {
 // truncating past nanoseconds, as Go's parser does. Offset forms
 // are accepted and normalized to UTC: the frozen bigint scalar
 // does not preserve the offset (decision recorded in
-// stage4-freeze.md section 12), so re-formatting an offset input
+// interface-decisions.md section 12), so re-formatting an offset input
 // yields the Z form of the same instant - instant-equal, not
 // byte-equal. A call site that must preserve wire bytes keeps the
 // original string. Field ranges are validated the way Go validates

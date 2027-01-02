@@ -1,5 +1,5 @@
 // crypto/md5, pure TS and incremental (PORTING.md D-9, frozen in
-// docs/porting/stage4-freeze.md section 8): WebCrypto has no MD5 and
+// docs/porting/interface-decisions.md section 8): WebCrypto has no MD5 and
 // its digest is whole-input only, so bounded-memory hashing on edge
 // runtimes needs a streaming implementation whose state is a
 // fixed-size block buffer. The API mirrors Go's hash.Hash: update()
@@ -10,7 +10,7 @@
 //
 // The Hash interface and bytesToHex helper are duplicated in
 // crypto_sha256.ts rather than shared through an internal module:
-// frozen gostd file list (stage4-freeze.md section 1) has no common
+// frozen gostd file list (interface-decisions.md section 1) has no common
 // hash file, and the duplication is a few lines.
 
 import { utf8Bytes } from "./strings.ts";

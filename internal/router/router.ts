@@ -1,5 +1,5 @@
 // Port of internal/router/router.go, plus the ported gorilla/mux subset
-// D-6 froze (docs/porting/stage4-freeze.md section 6, PORTING.md section 11).
+// D-6 froze (docs/porting/interface-decisions.md section 6, PORTING.md section 11).
 // The matcher is a tree-recursive port of mux v1.8.1 Router.Match /
 // Route.Match, not a flattened approximation, because the 405 rule is a
 // state machine over matchers in registration order:
@@ -544,7 +544,7 @@ export function newMuxRouter(): MuxRouter {
 // empty path Go's url.ParseRequestURI produces, not "/": it matches no
 // slash template. Without a raw target (null), the platform-normalized
 // Request.url decides: a recorded per-runtime divergence
-// (stage4-freeze.md section 6), never a reconstructed "raw" target.
+// (interface-decisions.md section 6), never a reconstructed "raw" target.
 export function decodeRawTargetPath(
   request: Request,
   rawTarget: string | null,

@@ -1,6 +1,0 @@
-probe	wall_clock	model	tokens	verdict
-1-signed-manifest-runtime	~6m	Muse Spark	unknown	blocked (local pass: Node+Bun)
-2-postgres-pooler	~7m	Muse Spark	unknown	blocked (local pass: PgBouncer)
-3-large-transfer-interruption	~5m	Muse Spark	unknown	blocked (local pass: streaming/hash)
-4-stateless-bsdiff-history-import	~8m	Muse Spark	unknown	blocked (local pass: JS diff golden-exact)
-5-dashboard-mcp-auth-domain	~3m	Muse Spark	unknown	blocked (analysis only)

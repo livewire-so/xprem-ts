@@ -1,5 +1,5 @@
 // eoas publish + republish, unmodified CLI, real Expo export
-// (stage6.md gate 3, the half eoas-e2e.mjs does not drive).
+//.
 //
 // A minimal but real Expo project fixture (expo ~52, react,
 // react-native, expo-asset, expo-constants, babel-preset-expo) is

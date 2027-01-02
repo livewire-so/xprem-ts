@@ -2,7 +2,7 @@
 // (PORTING.md section 4): string quoting with HTML escaping,
 // RawMessage compaction, whole-input unmarshal, struct field lookup,
 // and the raw-token scan decoder that generated marshal/decode pairs
-// call. Per-struct pairs are generated (stage4-freeze.md section 2);
+// call. Per-struct pairs are generated (interface-decisions.md section 2);
 // this file is the shared runtime they build on, implementing Go's
 // decoder semantics once: syntax validation of the whole input before
 // any mutation, duplicate-key merge, null no-op on non-pointer

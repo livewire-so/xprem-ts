@@ -9,7 +9,7 @@
 // in-process jobs host.
 //
 // Graceful shutdown mirrors the Node entry (D-8,
-// docs/porting/stage4-freeze.md section 7): SIGTERM/SIGINT flips
+// docs/porting/interface-decisions.md section 7): SIGTERM/SIGINT flips
 // /ready to 503, stops accepting, drains in-flight handlers up to
 // the fixed 25-second deadline, then force-stops and exits 0; a
 // second signal exits immediately, also with code 0. No new env
@@ -82,7 +82,7 @@ declare const process: {
 // pre-dotenv environment, PORTING.md section 14) cannot be
 // reproduced here; a .env-only value is indistinguishable from a
 // real env value and loadDotenv is a no-op. Recorded divergence
-// (stage4-freeze.md section 7); the Node entry preserves the order.
+// (interface-decisions.md section 7); the Node entry preserves the order.
 function bunComposeDeps(): ComposeDeps {
   return {
     env: (key) => process.env[key] ?? "",
@@ -121,7 +121,7 @@ function ensureApp(): App {
 
 // Bun hands over an already-normalized Request: the raw target and
 // HTTP version are not exposed, so both are null in the frozen
-// context (stage4-freeze.md section 6) and probe/routing decisions
+// context (interface-decisions.md section 6) and probe/routing decisions
 // are platform-normalized on this runtime. The socket peer is
 // available through server.requestIP.
 function requestContext(
