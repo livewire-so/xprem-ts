@@ -8,6 +8,28 @@ conclusion; every item stays open until its decision owner closes
 it in writing (record the decision and date in the item's
 "Decision" line).
 
+Status as of 2027-01-02: a risk assessment (external references
+plus an independent model cross-check; not legal advice) rated
+item 1 (ee substitution clause) low, item 2 (clean-room
+provenance) low, and item 4 (trademark/name) medium -- the name,
+not ee, is the largest residual risk. The owner decided
+2027-01-02 to keep the `xprem-ts` name and strengthen
+non-affiliation notices instead of renaming. Mitigations applied
+2027-01-02: non-affiliation notice in the README intro, Docker
+image labels, Helm chart description, and GitHub release body;
+pre-push ee artifact scans for the image filesystem and chart
+packages in `release.yml` (the tagged tree is already covered by
+the `--distribution` gate; git history and the `upstream` branch
+still contain ee originals as a public fork, which is why the
+artifact scans, not the tree, are the distribution boundary);
+AI provenance record-retention policy in
+`clean-room-provenance.md`. Residuals: the deprecated
+`expo-open-ota` image/chart copies in `release.yml` still assume
+upstream naming continuity (item 4, undecided); no trademark
+register search (USPTO/EUIPO/INPI) has been done; formal counsel
+is still recommended before competitive hosted offerings, any
+actual Enterprise-feature implementation, or if upstream objects.
+
 Status as of 2027-01-01: the repository owner directed that every
 mechanical item separable from the publish decision be applied on
 best-practice defaults, while the namespace/trademark decision
@@ -59,7 +81,11 @@ decision. No publish was performed.
 - Publish-blocking: yes -- any public distribution (image, chart,
   source release).
 - Decision: _open_ (mechanical wording application recorded
-  2027-01-01; legal conclusion still open)
+  2027-01-01; 2027-01-02 risk assessment: low -- the ee license
+  scopes itself to ee-directory code, this distribution ships no
+  ee code and includes no free ee features, so the substitution
+  clause's permission is not needed; no case law interprets the
+  clause. Legal conclusion still open)
 
 ## 2. Clean-room provenance record
 
@@ -82,8 +108,12 @@ decision. No publish was performed.
   `.github/workflows/porting-boundary.yml`.
 - Decision owner: repository owner with legal counsel.
 - Publish-blocking: yes -- any public distribution.
-- Decision: _open_ (record completed 2027-01-01; sufficiency still
-  open)
+- Decision: _open_ (record completed 2027-01-01; 2027-01-02 risk
+  assessment: low -- deny/no-op stubs leave little room for
+  expression copying; residual gap is AI-specific evidence
+  (instruction vs technical non-access, training exposure),
+  mitigated by the isolated-checkout + record-retention policy in
+  `clean-room-provenance.md`. Sufficiency still open)
 
 ## 3. License notices in tree and artifacts
 
@@ -145,8 +175,12 @@ decision. No publish was performed.
   (trademark/namespace); engineering applies the chosen names.
 - Publish-blocking: image/chart naming blocks the server release;
   npm no longer blocks anything.
-- Decision: _open_ for GHCR/Helm naming (npm part closed
-  2027-01-02 by the no-npm-publish decision)
+- Decision: name kept with strengthened non-affiliation notices
+  (owner decision 2027-01-02; 2027-01-02 risk assessment: medium --
+  `xprem-ts` could be read as an official TypeScript edition and
+  upstream has renamed over trademark before). GHCR/Helm naming
+  and the deprecated `expo-open-ota` copies remain _open_; npm
+  part closed 2027-01-02 by the no-npm-publish decision
 ## 5. ee-feature screenshots and test fixtures
 
 - [x] ee-feature screenshots removed (2027-01-01, best-practice

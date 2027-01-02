@@ -52,10 +52,14 @@ expectations derived from the community specification.
   stubs fail; mapping/license inconsistencies fail) and mapping
   reverse-completeness.
 - Artifact scans (`check-ee-boundary.mjs --artifact`) on the dashboard
-  bundle, the Docker image filesystem, and both npm tarballs: ee paths
+  bundle, the Docker image filesystem, and the packaged Helm chart: ee paths
   or ee-referencing content in a distribution artifact fail the build.
+  The release workflow runs the image and chart scans before pushing
+  either artifact (pre-push gates in `release.yml`); this repo
+  publishes no npm packages (eoas/control-center come from upstream
+  npm), so there are no tarballs to scan.
 - The release dry run (`scripts/release/dry-run.mjs`) runs the
-  distribution gate and both tarball scans before any publish step.
+  distribution gate before any publish step.
 
 ## Retention
 
@@ -85,6 +89,29 @@ request description:
 
 Pull requests that implement an enterprise capability, or that cannot
 make this statement, are not merged (see `CONTRIBUTING.md`).
+
+## AI-assisted work: record retention policy
+
+Stub and fallback work in this repository is AI-assisted. The
+evidentiary weak point of an instruction not to read ee source is
+that it is a direction, not a technical access block, and model
+training exposure cannot be ruled out from inside the process.
+Policy from 2027-01-02:
+
+- Future stub/fallback changes are generated from an isolated
+  checkout that contains neither ee source nor git history reaching
+  it (for example a fresh export of the MIT-side tree at the tracked
+  pin with ee paths removed before the agent session starts), so
+  non-access is structural rather than instructed.
+- For each such change, retain with the pull request or the porting
+  record: the prompt/instruction text, the model identifier and
+  provider, the tool-access log or session transcript reference, and
+  the isolated-checkout construction (base commit, paths removed).
+- The contributor attestation above still applies; the retained
+  records are what make it auditable after the fact.
+- Marketing and release wording must not describe the stubs as
+  replacing, unlocking, or working around Enterprise features; they
+  deny or no-op them.
 
 ## Open decision
 

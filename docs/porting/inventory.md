@@ -21,14 +21,14 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 65271 |
 | ee | 266 | 0 |
-| mit | 712 | 94075 |
+| mit | 712 | 94121 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 84295 |
-| D1 | 403 | 38838 |
+| D0 | 505 | 84337 |
+| D1 | 403 | 38842 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
 
@@ -39,16 +39,16 @@ repository root.
 | .cursor | 3 | 164 |
 | .cursor-plugin | 1 | 23 |
 | .dockerignore | 1 | 14 |
-| .github | 23 | 2213 |
+| .github | 23 | 2253 |
 | .gitignore | 1 | 57 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
 | CONTRIBUTING.md | 1 | 43 |
-| Dockerfile | 1 | 96 |
+| Dockerfile | 1 | 100 |
 | Dockerfile-dev | 1 | 29 |
 | LICENSE.md | 1 | 45 |
 | Makefile | 1 | 91 |
-| README.md | 1 | 140 |
+| README.md | 1 | 142 |
 | SECURITY.md | 1 | 44 |
 | apps | 355 | 22244 |
 | cmd | 1 | 82 |
@@ -76,7 +76,7 @@ repository root.
 | excluded | 169 | 6506 |
 | generated | 4 | 7728 |
 | pending | 1 | 168 |
-| ported | 652 | 144944 |
+| ported | 652 | 144990 |
 | stub | 266 | 0 |
 
 ## Apps
