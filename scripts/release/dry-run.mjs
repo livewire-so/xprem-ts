@@ -4,7 +4,7 @@
 // (eoas/control-center come from upstream npm), so there is no
 // npm pack or registry guard here.
 //
-//   node scripts/release/dry-run.mjs [--server-tag v0.1.0-alpha1]
+//   node scripts/release/dry-run.mjs [--server-tag v3.2.10-ts.1]
 //     [--require-helm] [--require-docker] [--require-yaml] [--strict]
 //
 // Step statuses: PASS / FAIL (mechanics broken; exit 1) / BLOCKED
@@ -29,7 +29,7 @@ const opt = (name, fallback) => {
   return i === -1 ? fallback : argv[i + 1];
 };
 
-const serverTag = opt("--server-tag", "v0.1.0-alpha1");
+const serverTag = opt("--server-tag", "v3.2.10-ts.1");
 
 const results = [];
 function record(step, status, detail) {
@@ -102,7 +102,7 @@ function tail(text, lines = 6) {
   if (!parsedServer || parsedServer.line !== "server") {
     problems.push(`server tag ${serverTag} does not parse as a server release`);
   }
-  for (const bad of ["eoas-v2.4.0", "control-center-v0.2.0", "v1.2.3-test"]) {
+  for (const bad of ["eoas-v2.4.0", "control-center-v0.2.0", "v3.2.10", "v3.2.10-ts.1-test"]) {
     if (parseReleaseTag(bad)) problems.push(`non-server tag ${bad} parsed as releasable`);
   }
   record(

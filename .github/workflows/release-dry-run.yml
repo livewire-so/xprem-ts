@@ -17,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       server_tag:
-        description: "Simulated server tag (vX.Y.Z, optionally -alpha1 / -beta1 / -rc1)"
+        description: "Simulated server tag (vX.Y.Z-ts.N, optionally -alpha1 / -beta1 / -rc1)"
         required: false
-        default: "v0.1.0-alpha1"
+        default: "v3.2.10-ts.1"
       strict:
         description: "Fail on BLOCKED (owner/legal) items too"
         type: boolean
@@ -73,8 +73,10 @@ jobs:
           CHART_VERSION="${SERVER_TAG#v}"
           # Same values.yaml stamp release.yml applies before packaging.
           sed -i "s/tag: .*/tag: ${SERVER_TAG}/" helm/values.yaml
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          sed -i "s|repository: ghcr.io/OWNER/xprem-ts|repository: ghcr.io/${OWNER}/xprem-ts|" helm/values.yaml
           helm lint ./helm
-          helm template xprem ./helm --set "image.tag=${SERVER_TAG}" > /tmp/rendered.yaml
+          helm template xprem-ts ./helm --set "image.tag=${SERVER_TAG}" > /tmp/rendered.yaml
           grep -q "$SERVER_TAG" /tmp/rendered.yaml
           helm package ./helm -d /tmp/charts --version "$CHART_VERSION" --app-version "$SERVER_TAG"
           ls -l /tmp/charts
@@ -97,20 +99,20 @@ jobs:
           docker buildx build \
             --load \
             --build-arg VERSION="$SERVER_TAG" \
-            -t xprem:dry-run \
+            -t xprem-ts:dry-run \
             .
       - name: Verify version stamp and artifact scan
         env:
           SERVER_TAG: ${{ inputs.server_tag }}
         run: |
           set -eu
-          docker run --rm -e EXPECTED_VERSION="$SERVER_TAG" --entrypoint sh xprem:dry-run -c '
+          docker run --rm -e EXPECTED_VERSION="$SERVER_TAG" --entrypoint sh xprem-ts:dry-run -c '
             set -eu
             test "$XPREM_VERSION" = "$EXPECTED_VERSION"
             test ! -e /app/ee
             test -z "$(find /app -type d -name ee -print -quit)"
           '
-          cid=$(docker create xprem:dry-run)
+          cid=$(docker create xprem-ts:dry-run)
           mkdir -p /tmp/image-app
           docker cp "$cid:/app/." /tmp/image-app/
           docker rm "$cid" >/dev/null

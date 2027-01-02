@@ -1,13 +1,13 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "xprem.fullname" . }}
+  name: {{ include "xprem-ts.fullname" . }}
   labels:
-    {{- include "xprem.labels" . | nindent 4 }}
+    {{- include "xprem-ts.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
   ports:
     - port: {{ .Values.service.port }}
       protocol: TCP
   selector:
-    {{- include "xprem.selectorLabels" . | nindent 4 }}
+    {{- include "xprem-ts.selectorLabels" . | nindent 4 }}

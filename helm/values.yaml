@@ -6,12 +6,13 @@ replicaCount: 1 # Do not use more than 1 replica if storageMode is set to local
 
 image:
   # The registry the release workflow pushes to
-  # (ghcr.io/<repository_owner>/xprem). Empty tag defaults to the
-  # chart appVersion in the deployment template, keeping image tag,
-  # appVersion, and the runtime version stamp on the same vX.Y.Z.
-  # Placeholder owner: set to the registry namespace the release
-  # workflow pushes to (legal-review namespace decision pending).
-  repository: ghcr.io/OWNER/xprem
+  # (ghcr.io/<repository_owner>/xprem-ts; owner decision
+  # 2027-01-02). The OWNER placeholder is stamped with the
+  # repository owner by release.yml before packaging. Empty tag
+  # defaults to the chart appVersion in the deployment template,
+  # keeping image tag, appVersion, and the runtime version stamp
+  # on the same vX.Y.Z-ts.N.
+  repository: ghcr.io/OWNER/xprem-ts
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -27,7 +28,7 @@ serviceAccount:
     # eks.amazonaws.com/role-arn: "arn:aws:iam::..."
   # The name of the service account to use.
   # If not set and create is true, a name is generated using the fullname template
-  name: "xprem-sa"
+  name: "xprem-ts-sa"
 
 secretName: "xprem-secrets" # If set, environment variables will be read from this secret, else they will be read from the values.yaml file or passed in via the helm command line
 

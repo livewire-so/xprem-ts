@@ -165,25 +165,30 @@ decision. No publish was performed.
       (2027-01-02, owner decision): `release.yml` and
       `promote-latest.yml` publish only the canonical `xprem`
       image/chart; no upstream naming continuity is assumed.
-- [ ] Trademark/namespace review for the `xprem` image and chart
-      published to GHCR under this repository's owner.
-- [ ] Confirm GHCR namespace and the `helm/values.yaml` image
-      repository for the chosen owner.
+- [x] GHCR/Helm naming decided (2027-01-02, owner decision):
+      image `ghcr.io/<owner>/xprem-ts`, chart
+      `oci://ghcr.io/<owner>/charts/xprem-ts`, version
+      `vX.Y.Z-ts.N`; `helm/values.yaml` image repository set
+      accordingly. Trademark registration search (USPTO/EUIPO/
+      INPI) still not performed; residual risk accepted with
+      the non-affiliation notices.
 - Evidence: `docs/porting/publish-namespace-options.md`,
   `.github/workflows/release.yml`, `helm/Chart.yaml`,
   `helm/values.yaml`,
   `docs/porting/version-compatibility.md`.
 - Decision owner: repository owner with legal counsel
   (trademark/namespace); engineering applies the chosen names.
-- Publish-blocking: image/chart naming blocks the server release;
-  npm no longer blocks anything.
+- Publish-blocking: no longer blocking on naming (decided
+  2027-01-02); residual trademark-search risk noted above.
 - Decision: name kept with strengthened non-affiliation notices
   (owner decision 2027-01-02; 2027-01-02 risk assessment: medium --
   `xprem-ts` could be read as an official TypeScript edition and
   upstream has renamed over trademark before). Deprecated
   `expo-open-ota` copies removed 2027-01-02 (owner decision);
-  GHCR/Helm naming remains _open_; npm part closed 2027-01-02 by
-  the no-npm-publish decision
+  GHCR/Helm naming decided 2027-01-02 (`xprem-ts`, version
+  `vX.Y.Z-ts.N`); npm part closed 2027-01-02 by the
+  no-npm-publish decision. Residual: trademark registration
+  search not performed.
 ## 5. ee-feature screenshots and test fixtures
 
 - [x] ee-feature screenshots removed (2027-01-01, best-practice

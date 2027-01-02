@@ -35,10 +35,12 @@ to the GitHub Actions identity of the workflow and recorded in the public Sigsto
 transparency log.
 
 ```
-cosign verify ghcr.io/mercuretechnologies/xprem:vX.Y.Z \
-  --certificate-identity-regexp '^https://github.com/mercuretechnologies/xprem/\.github/workflows/release\.yml@refs/tags/v' \
+cosign verify ghcr.io/<owner>/xprem-ts:vX.Y.Z-ts.N \
+  --certificate-identity-regexp '^https://github.com/<owner>/xprem-ts/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The same command verifies the Helm chart with `ghcr.io/mercuretechnologies/charts/xprem:X.Y.Z`
+(`<owner>` is this repository's owner.)
+
+The same command verifies the Helm chart with `ghcr.io/<owner>/charts/xprem-ts:X.Y.Z-ts.N`
 as the reference.

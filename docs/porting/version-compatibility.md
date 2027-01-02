@@ -1,8 +1,22 @@
 # Version compatibility: semver policy and upstream-pin correspondence
 
 Updated 2027-01-02: the eoas CLI and control-center were removed
-from this repository. Nothing here is published yet; this is the
-policy to adopt before the first tag.
+from this repository, and the owner decided the release naming
+and version scheme below. Nothing here is published yet; the
+first release will be `v3.2.10-ts.1` when the owner directs it.
+
+## Artifact names (decided 2027-01-02)
+
+| Artifact | Name |
+| --- | --- |
+| Docker image | `ghcr.io/<owner>/xprem-ts` |
+| Helm chart | `oci://ghcr.io/<owner>/charts/xprem-ts` (chart name `xprem-ts`) |
+| GitHub release | tag `vX.Y.Z-ts.N` on this repository |
+
+No deprecated `expo-open-ota` copies are published. The image
+and chart names carry the `-ts` suffix so they are not read as
+upstream artifacts; non-affiliation notices ship in the README,
+image labels, chart description, and release notes.
 
 ## CLI and control-center: upstream npm, not this repo
 
@@ -38,7 +52,7 @@ dashboard deployments add `SINGLE_TENANT_DASHBOARD=true` manually
 | Dashboard | 0.0.0, private | `apps/dashboard/package.json` |
 | Server (root package) | none: `private: true`, no `version` field | `package.json` |
 | Server runtime version string | `"development"` until stamped | `internal/version/version.ts`; entry points resolve `XPREM_VERSION` via `versionFromEnv` (`cmd/api/compose.ts`); Docker stamps it from the `VERSION` build arg, hosted runtimes set it per `platform/README.md` |
-| Helm chart / appVersion | 1.0.0 / `"1.0.0"` | `helm/Chart.yaml` (placeholder values; release workflow overwrites both from the tag) |
+| Helm chart / appVersion | 0.0.0-ts.0 / `"v0.0.0-ts.0"` | `helm/Chart.yaml` (placeholder values; release workflow overwrites both from the tag) |
 | Docker image | untagged locally; release workflow tags from the server git tag | `Dockerfile`, `.github/workflows/release.yml`, `.github/workflows/docker.yml` |
 | Node runtime target | 24 | `Dockerfile`, `release.yml`, `platform/vercel/vercel.json.example` |
 
@@ -52,54 +66,57 @@ against that release.
 
 | xprem-ts release | Upstream pin | eoas CLI (upstream npm) | control-center (upstream npm) | Helm chart | Status |
 | --- | --- | --- | --- | --- | --- |
-| (unreleased) | `6c8db842db761fffe1c755247623b8df1b59048c` (`v3.2.10`) | 3.2.10 | 3.2.10 | 1.0.0 placeholder | ee gate passing (0 originals); legal review open; not published |
+| `v3.2.10-ts.1` (planned first release) | `6c8db842db761fffe1c755247623b8df1b59048c` (`v3.2.10`) | 3.2.10 | 3.2.10 | 3.2.10-ts.1 | ee gate passing (0 originals); naming/version decided 2027-01-02; not yet tagged or published |
 
 Rules for keeping the table true:
 
 - Every release adds a row before tagging; the pin column copies
   `UPSTREAM.md`'s last-synchronized commit and tracked release at
   tag time.
-- A synchronization that moves the pin is a minor-version event at
-  minimum (behavior surface changed), even if the diff is small;
-  security syncs may ride a patch release with the pin change
-  called out in the release notes.
+- A synchronization that moves the pin moves `X.Y.Z` to the new
+  tracked upstream release and resets `N` to 1, even if the diff
+  is small; the pin change is called out in the release notes.
 - `MAPPING.tsv` `last_synced_sha` and `SYNC_LEDGER.tsv` remain the
   per-file/per-commit record; this table is the release-level
   summary and must not contradict them.
 
-## Semver policy (draft)
+## Version scheme (decided 2027-01-02)
 
-- **One release line**: server `vX.Y.Z`, optionally
-  `-(alpha|beta|rc)N` (no dot: `v0.1.0-alpha1`). Tags are created
-  through `create-tag.yml`; the "Protect release tags" ruleset
-  covers the `v*` pattern. There are no npm package tag
-  namespaces.
-- **Server, Docker image, Helm chart share one version**: the git
-  tag `vX.Y.Z` (prereleases marked as GitHub prereleases by
-  `release.yml`). Chart version = `X.Y.Z[-...]`, appVersion =
-  `vX.Y.Z`, image tag = `vX.Y.Z`, runtime version string =
-  `vX.Y.Z` via the `VERSION` build arg -> `XPREM_VERSION` stamp
-  (hosted runtimes set `XPREM_VERSION` themselves;
-  `platform/README.md`). Cache keys embed the version, so a
-  stamped release rotates cache namespaces by design and an
-  unstamped (`development`) deployment never does.
-- **Pre-1.0**: `0.MINOR.PATCH`. Minor bumps for upstream-pin moves,
-  new runtime support claims, or config/env changes; patch for
-  fixes against the same pin. Breaking changes to the update
-  protocol surface are not expected (parity is the product); if
-  parity itself changes intentionally, that is a minor bump with a
-  `compatibility.md` amendment.
-- **1.0.0** when: ee gate green in a published release, hosted
-  conformance gates passed for every runtime claimed in the
-  release notes, and one full upstream sync cycle completed under
-  this policy.
+- **One release line**: `vX.Y.Z-ts.N`, where `X.Y.Z` is the
+  tracked upstream release version (`UPSTREAM.md`) and `N` is
+  this fork's build number against that upstream release,
+  starting at 1. First release: `v3.2.10-ts.1`. A bare `vX.Y.Z`
+  tag is never valid here -- it would be indistinguishable from
+  an upstream release -- and `create-tag.yml` /
+  `scripts/release/package-release.mjs` reject it.
+- **Fork-only fixes** against the same upstream release bump
+  `N` (`v3.2.10-ts.2`). **Upstream syncs** move `X.Y.Z` to the
+  new tracked release and reset `N` to 1. There is no separate
+  fork semver line and no pre-1.0 phase: the version always
+  names the upstream baseline it claims parity with.
+- **Prereleases** append `-(alpha|beta|rc)M` after the suffix
+  (`v3.2.10-ts.2-beta1`); `release.yml` marks them as GitHub
+  prereleases and they are never promoted to `latest`.
+  `promote-latest.yml` accepts only stable `vX.Y.Z-ts.N` tags.
+- **Server, Docker image, Helm chart share one version**: git
+  tag and image tag `vX.Y.Z-ts.N`, chart version `X.Y.Z-ts.N`
+  (valid semver prerelease shape), appVersion `vX.Y.Z-ts.N`,
+  runtime version string `vX.Y.Z-ts.N` via the `VERSION` build
+  arg -> `XPREM_VERSION` stamp (hosted runtimes set
+  `XPREM_VERSION` themselves; `platform/README.md`). Cache keys
+  embed the version, so a stamped release rotates cache
+  namespaces by design and an unstamped (`development`)
+  deployment never does.
+- Tags are created through `create-tag.yml`; the "Protect
+  release tags" ruleset covers the `v*` pattern. There are no
+  npm package tag namespaces.
 - **Dashboard** is not versioned separately; it ships inside the
   server image at the server version.
 - Database schema is not versioned by this policy: migrations and
   SQL text stay identical to upstream at the pin, and mixed
   Go/TS operation against one database remains supported. A
   release that cannot run against the previous pin's database is
-  a stop condition (UPSTREAM.md rule 6), not a major bump.
+  a stop condition (UPSTREAM.md rule 6), not a version bump.
 
 ## Release procedure
 
@@ -123,7 +140,7 @@ Preconditions, all hard gates:
 Release steps:
 
 1. Create the tag through `create-tag.yml`
-   (`gh workflow run create-tag.yml -f tag=vX.Y.Z`). Tagging is
+   (`gh workflow run create-tag.yml -f tag=vX.Y.Z-ts.N`). Tagging is
    the publish trigger; nobody tags before the preconditions hold.
 2. Server workflow: boundary gate -> multi-arch image build/push
    -> chart package/push -> cosign sign + verify -> GitHub

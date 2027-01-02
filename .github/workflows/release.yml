@@ -69,15 +69,16 @@ jobs:
           IMAGE_TAG="${GITHUB_REF#refs/tags/}"
           docker buildx build --platform linux/amd64 \
             --build-arg VERSION="$IMAGE_TAG" \
-            -t xprem:release-scan --load .
-          cid=$(docker create xprem:release-scan)
+            -t xprem-ts:release-scan --load .
+          cid=$(docker create xprem-ts:release-scan)
           mkdir -p /tmp/image-app
           docker cp "$cid:/app/." /tmp/image-app/
           docker rm "$cid" >/dev/null
           node scripts/porting/check-ee-boundary.mjs --artifact /tmp/image-app
           test -z "$(find /tmp/image-app -type d -name ee -print -quit)"
 
-      # Only the canonical xprem image is published. The upstream
+      # Only the canonical xprem-ts image is published
+      # (ghcr.io/<owner>/xprem-ts; owner decision 2027-01-02). The upstream
       # deprecated expo-open-ota copy is not carried: this fork has no
       # legacy-name deployments, and that name was dropped upstream
       # over trademark concerns (owner decision 2027-01-02).
@@ -85,7 +86,7 @@ jobs:
         id: build
         run: |
           IMAGE_TAG="${GITHUB_REF#refs/tags/}"
-          REPO="ghcr.io/${{ github.repository_owner }}/xprem"
+          REPO="ghcr.io/${{ github.repository_owner }}/xprem-ts"
 
           echo "Building Docker image with tag: $IMAGE_TAG"
           docker buildx build \
@@ -103,7 +104,7 @@ jobs:
       contents: read
       packages: write
     outputs:
-      xprem_digest: ${{ steps.push.outputs.xprem_digest }}
+      chart_digest: ${{ steps.push.outputs.chart_digest }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -117,9 +118,12 @@ jobs:
       - name: Update Helm values.yaml
         run: |
           IMAGE_TAG="${GITHUB_REF#refs/tags/}"
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           sed -i "s/tag: .*/tag: ${IMAGE_TAG}/" helm/values.yaml
+          sed -i "s|repository: ghcr.io/OWNER/xprem-ts|repository: ghcr.io/${OWNER}/xprem-ts|" helm/values.yaml
 
-      # Only the canonical xprem chart is published (no deprecated
+      # Only the canonical xprem-ts chart is published
+      # (oci://ghcr.io/<owner>/charts/xprem-ts; no deprecated
       # expo-open-ota copy; see the docker job note).
       - name: Package Helm chart
         run: |
@@ -148,15 +152,15 @@ jobs:
           IMAGE_TAG="${GITHUB_REF#refs/tags/}"
           CHART_VERSION="${IMAGE_TAG#v}"
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          DIGEST=$(helm push "./charts/xprem-${CHART_VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts" 2>&1 | tee /dev/stderr | sed -n 's/^Digest: //p')
-          echo "xprem_digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          DIGEST=$(helm push "./charts/xprem-ts-${CHART_VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts" 2>&1 | tee /dev/stderr | sed -n 's/^Digest: //p')
+          echo "chart_digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       # The chart ships as a release asset under a versioned name.
       - name: Rename chart archive for release assets
         run: |
           IMAGE_TAG="${GITHUB_REF#refs/tags/}"
           CHART_VERSION="${IMAGE_TAG#v}"
-          mv "./charts/xprem-${CHART_VERSION}.tgz" "./charts/xprem-helm-charts-${IMAGE_TAG}.tgz"
+          mv "./charts/xprem-ts-${CHART_VERSION}.tgz" "./charts/xprem-ts-helm-charts-${IMAGE_TAG}.tgz"
 
       - name: Upload chart artifact
         uses: actions/upload-artifact@v4
@@ -182,18 +186,18 @@ jobs:
       - name: Sign Docker images and Helm charts
         env:
           IMAGE_DIGEST: ${{ needs.docker.outputs.digest }}
-          XPREM_CHART_DIGEST: ${{ needs.helm.outputs.xprem_digest }}
+          CHART_DIGEST: ${{ needs.helm.outputs.chart_digest }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          for DIGEST in "$IMAGE_DIGEST" "$XPREM_CHART_DIGEST"; do
+          for DIGEST in "$IMAGE_DIGEST" "$CHART_DIGEST"; do
             if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::Missing or malformed digest: '$DIGEST'"
               exit 1
             fi
           done
-          REFS="ghcr.io/$OWNER/xprem@$IMAGE_DIGEST \
-                ghcr.io/$OWNER/charts/xprem@$XPREM_CHART_DIGEST"
+          REFS="ghcr.io/$OWNER/xprem-ts@$IMAGE_DIGEST \
+                ghcr.io/$OWNER/charts/xprem-ts@$CHART_DIGEST"
           cosign sign --yes --new-bundle-format=false --use-signing-config=false $REFS
 
           for REF in $REFS; do
@@ -234,7 +238,7 @@ jobs:
           body: |
             ## Changes
             > Independent community TypeScript port of the open-source xprem server. Not affiliated with, endorsed by, or sponsored by Mercure Technologies, and not an official xprem edition.
-            - Docker image: `ghcr.io/${{ github.repository_owner }}/xprem:${{ github.ref_name }}`
-            - Helm chart: `helm install xprem oci://ghcr.io/${{ env.OWNER }}/charts/xprem --version ${{ env.CHART_VERSION }}`
+            - Docker image: `ghcr.io/${{ github.repository_owner }}/xprem-ts:${{ github.ref_name }}`
+            - Helm chart: `helm install xprem-ts oci://ghcr.io/${{ env.OWNER }}/charts/xprem-ts --version ${{ env.CHART_VERSION }}`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
