@@ -2,14 +2,14 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "xprem.fullname" . }}
+  name: {{ include "xprem-ts.fullname" . }}
   labels:
-    {{- include "xprem.labels" . | nindent 4 }}
+    {{- include "xprem-ts.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ include "xprem.fullname" . }}
+    name: {{ include "xprem-ts.fullname" . }}
   minReplicas: {{ .Values.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.autoscaling.maxReplicas }}
   metrics:

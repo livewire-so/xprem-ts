@@ -21,13 +21,13 @@ repository root.
 | --- | --- | --- |
 | asset | 114 | 65271 |
 | ee | 266 | 0 |
-| mit | 712 | 94109 |
+| mit | 712 | 94119 |
 
 ## By difficulty (draft)
 
 | Difficulty | Files | LOC |
 | --- | --- | --- |
-| D0 | 505 | 84325 |
+| D0 | 505 | 84335 |
 | D1 | 403 | 38842 |
 | D2 | 113 | 22257 |
 | D3 | 71 | 13956 |
@@ -39,7 +39,7 @@ repository root.
 | .cursor | 3 | 164 |
 | .cursor-plugin | 1 | 23 |
 | .dockerignore | 1 | 14 |
-| .github | 23 | 2241 |
+| .github | 23 | 2247 |
 | .gitignore | 1 | 57 |
 | AI_POLICY.md | 1 | 19 |
 | CODE_OF_CONDUCT.md | 1 | 128 |
@@ -49,7 +49,7 @@ repository root.
 | LICENSE.md | 1 | 45 |
 | Makefile | 1 | 91 |
 | README.md | 1 | 142 |
-| SECURITY.md | 1 | 44 |
+| SECURITY.md | 1 | 46 |
 | apps | 355 | 22244 |
 | cmd | 1 | 82 |
 | config | 4 | 1891 |
@@ -58,7 +58,7 @@ repository root.
 | go.mod | 1 | 124 |
 | go.sum | 1 | 402 |
 | grafana | 1 | 1196 |
-| helm | 13 | 1674 |
+| helm | 13 | 1676 |
 | internal | 398 | 69525 |
 | keys | 1 | 0 |
 | mcp.json | 1 | 12 |
@@ -76,7 +76,7 @@ repository root.
 | excluded | 169 | 6506 |
 | generated | 4 | 7728 |
 | pending | 1 | 168 |
-| ported | 652 | 144978 |
+| ported | 652 | 144988 |
 | stub | 266 | 0 |
 
 ## Apps

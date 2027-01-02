@@ -1,7 +1,7 @@
 name: Promote release to latest
 
 # Manually promotes an already-released version to the "latest" Docker tag
-# on the canonical xprem image. No deprecated expo-open-ota copy is
+# on the canonical xprem-ts image (ghcr.io/<owner>/xprem-ts). No deprecated expo-open-ota copy is
 # published (owner decision 2027-01-02).
 # The release workflow never touches "latest" anymore. Server line
 # only: this repo publishes no npm packages, so no npm
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Stable release tag to promote (e.g. v3.0.0)"
+        description: "Stable release tag to promote (e.g. v3.2.10-ts.1)"
         required: true
 
 permissions:
@@ -26,8 +26,8 @@ jobs:
     steps:
       - name: Validate tag
         run: |
-          if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Only stable tags (vX.Y.Z) can be promoted to latest, got: $TAG"
+          if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+-ts\.[0-9]+$'; then
+            echo "::error::Only stable tags (vX.Y.Z-ts.N) can be promoted to latest, got: $TAG"
             exit 1
           fi
 
@@ -39,5 +39,5 @@ jobs:
 
       - name: Tag Docker image as latest
         run: |
-          REPO="ghcr.io/${{ github.repository_owner }}/xprem"
+          REPO="ghcr.io/${{ github.repository_owner }}/xprem-ts"
           docker buildx imagetools create -t "$REPO:latest" "$REPO:$TAG"

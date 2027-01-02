@@ -4,7 +4,7 @@ One release line (`docs/porting/version-compatibility.md`):
 
 | Line | Tag | Workflow | Version source |
 | --- | --- | --- | --- |
-| Server (image, chart, GitHub release) | `vX.Y.Z[-(alpha\|beta\|rc)N]` | `.github/workflows/release.yml` | the tag |
+| Server (image, chart, GitHub release) | `vX.Y.Z-ts.N[-(alpha\|beta\|rc)M]` | `.github/workflows/release.yml` | the tag |
 
 This repo publishes no npm packages. The eoas CLI and
 control-center are not carried in the tree; users and CI consume

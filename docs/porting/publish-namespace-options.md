@@ -1,19 +1,22 @@
-# Publish namespace options (decision deferred)
+# Publish namespace options (decided 2027-01-02)
 
 > **Decision (2027-01-02): no npm publish.** The eoas CLI and
 > control-center were removed from this repository and are consumed
 > from upstream npm at the tracked upstream release. The npm
 > namespace options below are retained as the decision record only;
-> the remaining namespace question is GHCR/Helm naming for the
-> server image and chart. The deprecated `expo-open-ota`
-> image/chart copies were removed 2027-01-02 (owner decision);
-> only the canonical `xprem` image/chart are published.
+> **Decision (2027-01-02): GHCR/Helm naming is `xprem-ts`.**
+> Docker image `ghcr.io/<owner>/xprem-ts`, Helm chart
+> `oci://ghcr.io/<owner>/charts/xprem-ts`, version
+> `vX.Y.Z-ts.N` (tracked upstream version plus fork build
+> number; first release `v3.2.10-ts.1`). The deprecated
+> `expo-open-ota` image/chart copies were removed 2027-01-02
+> (owner decision); only the canonical `xprem-ts` image/chart
+> are published. See `version-compatibility.md`.
 
 
 Options record for legal-review item 4 (`legal-review-checklist.md`).
-**No option is chosen here.** Names, namespaces, and trademark posture
-are bound to the publish decision and remain the repository owner's
-call with counsel. This document only records the measured registry
+The npm options below were superseded by the no-npm-publish
+decision above. This document records the measured registry
 state and the trade-offs so that decision can be made without
 re-measuring. Nothing in the tree was renamed for this record, and no
 publish was performed.

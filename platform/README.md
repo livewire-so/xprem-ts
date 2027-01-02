@@ -102,17 +102,17 @@ Every entry point resolves the build version from the
 (`internal/version/version.ts`) before constructing version
 consumers. It is deployment surface, not app config: `config/`
 never reads it. Set it to the server release tag being deployed
-(`vX.Y.Z`, matching the Docker image tag / Helm appVersion of that
+(`vX.Y.Z-ts.N`, matching the Docker image tag / Helm appVersion of that
 release; see `docs/porting/version-compatibility.md`) and update it
 on every deploy:
 
 | Runtime | Where to set it |
 |---|---|
 | Docker (Node) | Already stamped: `release.yml` passes the git tag as the `VERSION` build arg and the image exports it as `XPREM_VERSION`. Nothing to set. |
-| Node / Bun (bare) | Process env or `.env`: `XPREM_VERSION=vX.Y.Z` (`platform/node/README-deploy.md`). |
+| Node / Bun (bare) | Process env or `.env`: `XPREM_VERSION=vX.Y.Z-ts.N` (`platform/node/README-deploy.md`). |
 | Workers | `[vars]` in `wrangler.toml` (plain var, not a secret; template: `workers/wrangler.toml.example`). Read from bindings. |
 | Vercel | Project environment variables (template comment: `vercel/vercel.json.example`). Read from `process.env`. |
-| Supabase Edge | `supabase secrets set XPREM_VERSION=vX.Y.Z` (template comment: `supabase-edge/config.toml.example`). Read via `Deno.env.get`. |
+| Supabase Edge | `supabase secrets set XPREM_VERSION=vX.Y.Z-ts.N` (template comment: `supabase-edge/config.toml.example`). Read via `Deno.env.get`. |
 
 Absent or blank keeps the `"development"` default. That is a
 development-only state, not a neutral one:

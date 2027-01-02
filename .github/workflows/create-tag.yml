@@ -8,8 +8,8 @@ name: Create tag
 # release.yml.
 # Run it with:
 #
-#   gh workflow run create-tag.yml -f tag=v3.2.0
-#   gh workflow run create-tag.yml -f tag=v2.3.1 -f branch=release/v2.3
+#   gh workflow run create-tag.yml -f tag=v3.2.10-ts.1
+#   gh workflow run create-tag.yml -f tag=v3.2.10-ts.2-beta1 -f branch=release/v3.2
 #
 # The tag is pushed with an App installation token (not GITHUB_TOKEN, whose
 # pushes never trigger other workflows), so release.yml starts as usual.
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to create: vX.Y.Z (server), optionally -beta1 / -alpha2 / -rc1"
+        description: "Tag to create: vX.Y.Z-ts.N (upstream version + fork build), optionally -beta1 / -alpha2 / -rc1"
         required: true
       branch:
         description: "Branch to tag: main or release/*"
@@ -45,12 +45,14 @@ jobs:
           TAG: ${{ inputs.tag }}
           BRANCH: ${{ inputs.branch }}
         run: |
-          # Only the suffixes the release workflow recognises as
-          # pre-releases: anything else (v1.2.3-test) would be routed
+          # The -ts.N suffix is mandatory (upstream version + fork
+          # build number); after it only the suffixes the release
+          # workflow recognises as pre-releases may follow: anything
+          # else (v3.2.10, v3.2.10-ts.1-test) would be routed
           # to a stable GitHub release. Keep in sync with
           # scripts/release/package-release.mjs.
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]*)?$ ]]; then
-            echo "::error::Tag must look like v1.2.3 (optionally -beta1 / -alpha2 / -rc1), got: $TAG"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-ts\.[0-9]+(-(alpha|beta|rc)[0-9]*)?$ ]]; then
+            echo "::error::Tag must look like v3.2.10-ts.1 (optionally -beta1 / -alpha2 / -rc1), got: $TAG"
             exit 1
           fi
           if [[ ! "$BRANCH" =~ ^(main|release/[0-9A-Za-z_-][0-9A-Za-z._-]*(/[0-9A-Za-z_-][0-9A-Za-z._-]*)*)$ ]]; then

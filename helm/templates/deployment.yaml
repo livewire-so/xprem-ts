@@ -1,16 +1,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "xprem.fullname" . }}
+  name: {{ include "xprem-ts.fullname" . }}
   labels:
-    {{- include "xprem.labels" . | nindent 4 }}
+    {{- include "xprem-ts.labels" . | nindent 4 }}
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   selector:
     matchLabels:
-      {{- include "xprem.selectorLabels" . | nindent 6 }}
+      {{- include "xprem-ts.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       {{- if or .Values.podAnnotations .Values.secretEnv }}
@@ -23,13 +23,13 @@ spec:
         {{- end }}
       {{- end }}
       labels:
-        {{- include "xprem.selectorLabels" . | nindent 8 }}
+        {{- include "xprem-ts.selectorLabels" . | nindent 8 }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "xprem.serviceAccountName" . }}
+      serviceAccountName: {{ include "xprem-ts.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
