@@ -24,8 +24,10 @@ still contain ee originals as a public fork, which is why the
 artifact scans, not the tree, are the distribution boundary);
 AI provenance record-retention policy in
 `clean-room-provenance.md`. Residuals: the deprecated
-`expo-open-ota` image/chart copies in `release.yml` still assume
-upstream naming continuity (item 4, undecided); no trademark
+`expo-open-ota` image/chart copies were removed from `release.yml`
+and `promote-latest.yml` (owner decision 2027-01-02: this fork has
+no legacy-name deployments and the name was dropped upstream over
+trademark concerns); no trademark
 register search (USPTO/EUIPO/INPI) has been done; formal counsel
 is still recommended before competitive hosted offerings, any
 actual Enterprise-feature implementation, or if upstream objects.
@@ -159,17 +161,17 @@ decision. No publish was performed.
       name, scope, or provenance identity is needed. The options
       record is retained in
       `docs/porting/publish-namespace-options.md`.
-- [ ] Trademark/namespace review for `xprem` / `expo-open-ota`
-      images and charts published to GHCR under this repository's
-      owner, including the deprecated-name copies in `release.yml`
-      (image and chart), which assume upstream ownership
-      continuity.
+- [x] Deprecated `expo-open-ota` image/chart copies removed
+      (2027-01-02, owner decision): `release.yml` and
+      `promote-latest.yml` publish only the canonical `xprem`
+      image/chart; no upstream naming continuity is assumed.
+- [ ] Trademark/namespace review for the `xprem` image and chart
+      published to GHCR under this repository's owner.
 - [ ] Confirm GHCR namespace and the `helm/values.yaml` image
-      repository for the chosen owner, and whether the
-      `expo-open-ota` deprecated copies continue.
+      repository for the chosen owner.
 - Evidence: `docs/porting/publish-namespace-options.md`,
-  `.github/workflows/release.yml` (deprecated image/chart
-  copies), `helm/Chart.yaml`, `helm/values.yaml`,
+  `.github/workflows/release.yml`, `helm/Chart.yaml`,
+  `helm/values.yaml`,
   `docs/porting/version-compatibility.md`.
 - Decision owner: repository owner with legal counsel
   (trademark/namespace); engineering applies the chosen names.
@@ -178,9 +180,10 @@ decision. No publish was performed.
 - Decision: name kept with strengthened non-affiliation notices
   (owner decision 2027-01-02; 2027-01-02 risk assessment: medium --
   `xprem-ts` could be read as an official TypeScript edition and
-  upstream has renamed over trademark before). GHCR/Helm naming
-  and the deprecated `expo-open-ota` copies remain _open_; npm
-  part closed 2027-01-02 by the no-npm-publish decision
+  upstream has renamed over trademark before). Deprecated
+  `expo-open-ota` copies removed 2027-01-02 (owner decision);
+  GHCR/Helm naming remains _open_; npm part closed 2027-01-02 by
+  the no-npm-publish decision
 ## 5. ee-feature screenshots and test fixtures
 
 - [x] ee-feature screenshots removed (2027-01-01, best-practice

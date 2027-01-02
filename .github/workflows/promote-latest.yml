@@ -1,7 +1,8 @@
 name: Promote release to latest
 
-# Manually promotes an already-released version to the "latest" Docker tag,
-# on the canonical xprem image and the deprecated expo-open-ota path.
+# Manually promotes an already-released version to the "latest" Docker tag
+# on the canonical xprem image. No deprecated expo-open-ota copy is
+# published (owner decision 2027-01-02).
 # The release workflow never touches "latest" anymore. Server line
 # only: this repo publishes no npm packages, so no npm
 # dist-tags are ever moved here.
@@ -36,9 +37,7 @@ jobs:
       - name: Log in to GitHub Container Registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Tag Docker image as latest in every namespace
+      - name: Tag Docker image as latest
         run: |
-          for REPO in "ghcr.io/${{ github.repository_owner }}/xprem" \
-                      "ghcr.io/${{ github.repository_owner }}/expo-open-ota"; do
-            docker buildx imagetools create -t "$REPO:latest" "$REPO:$TAG"
-          done
+          REPO="ghcr.io/${{ github.repository_owner }}/xprem"
+          docker buildx imagetools create -t "$REPO:latest" "$REPO:$TAG"

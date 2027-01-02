@@ -16,13 +16,13 @@
     },
     "mit": {
       "files": 712,
-      "loc": 94121
+      "loc": 94109
     }
   },
   "by_difficulty": {
     "D0": {
       "files": 505,
-      "loc": 84337
+      "loc": 84325
     },
     "D1": {
       "files": 403,
@@ -52,7 +52,7 @@
     },
     ".github": {
       "files": 23,
-      "loc": 2253
+      "loc": 2241
     },
     ".gitignore": {
       "files": 1,
@@ -182,7 +182,7 @@
     },
     "ported": {
       "files": 652,
-      "loc": 144990
+      "loc": 144978
     },
     "stub": {
       "files": 266,
@@ -234,7 +234,7 @@
     },
     ".github/workflows": {
       "files": 4,
-      "loc": 418,
+      "loc": 406,
       "license": "mit",
       "deps": []
     },
@@ -3018,7 +3018,7 @@
     "by_top_dir": {
       "(non-test)": {
         "files": 853,
-        "loc": 131442
+        "loc": 131430
       },
       "config": {
         "files": 2,

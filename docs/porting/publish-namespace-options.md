@@ -5,7 +5,9 @@
 > from upstream npm at the tracked upstream release. The npm
 > namespace options below are retained as the decision record only;
 > the remaining namespace question is GHCR/Helm naming for the
-> server image and chart.
+> server image and chart. The deprecated `expo-open-ota`
+> image/chart copies were removed 2027-01-02 (owner decision);
+> only the canonical `xprem` image/chart are published.
 
 
 Options record for legal-review item 4 (`legal-review-checklist.md`).
@@ -57,9 +59,7 @@ Publish `eoas` and `@xprem/control-center` above 3.2.10, plus
   (npm maintainer rights, trademark posture for "xprem"), version
   policy that continues the 3.2.x line, `repository` fields updated to
   the publishing repository.
-- Keeps: user continuity (`npx eoas`, existing installs, docs), the
-  deprecated `expo-open-ota` image/chart copies in `release.yml` stay
-  meaningful.
+- Keeps: user continuity (`npx eoas`, existing installs, docs).
 - Risk if done without agreement: name/trademark conflict and
   provenance mismatch; the guard already blocks the mechanical path.
 
@@ -97,10 +97,9 @@ Ship only the server image/chart (GHCR under the repository owner's
 namespace, which is already distinct from upstream's) and distribute
 the CLI as a release tarball / from source.
 
-- Needs: decide the deprecated `expo-open-ota` image/chart copies
-  (they assume upstream ownership continuity; dropping them is a
-  one-line-per-copy workflow change), `helm/values.yaml` image
-  repository for the chosen owner.
+- Needs: `helm/values.yaml` image repository for the chosen
+  owner. (The deprecated `expo-open-ota` copies were dropped
+  2027-01-02.)
 - Keeps: zero npm namespace exposure; eoas remains usable from the
   repo.
 - Risk: worse install ergonomics; downstream users pinning `eoas`
@@ -122,8 +121,8 @@ upstream element.
 
 ## Cross-cutting items for whichever option is chosen
 
-- Trademark review for "xprem" (and "expo-open-ota") in package,
-  image, chart, and documentation use -- owner with counsel.
+- Trademark review for "xprem" in package, image, chart, and
+  documentation use -- owner with counsel.
 - `repository` fields, provenance identity, and README badges/links
   updated to the publishing identity in the same change as the first
   publish; not before, to avoid claiming a namespace that is not yet
@@ -132,8 +131,8 @@ upstream element.
   (B/C) vs server-only versioning (D); `version-compatibility.md`
   records the correspondence either way.
 - GHCR: image/chart names live under the repository owner's namespace
-  already; the open question is only the deprecated `expo-open-ota`
-  copies and the chart `name:` they stamp.
+  already; the deprecated `expo-open-ota` copies were removed
+  2027-01-02.
 
 ## Status
 
